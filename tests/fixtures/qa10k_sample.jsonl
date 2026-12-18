@@ -1,0 +1,7 @@
+{"question": "What area did NVIDIA initially focus on?", "answer": "NVIDIA initially focused on PC graphics.", "context": "Since our original focus on PC graphics, we have expanded to several other large markets.", "ticker": "nvda", "filing": "2023_10K"}
+{"question": "What was Apple's total net sales in fiscal 2023?", "answer": "$383.3 billion.", "context": "Total net sales were $383.3 billion in 2023.", "ticker": "AAPL", "filing": "2023_10K"}
+{"question": "What was Apple's total net sales in fiscal 2023?", "answer": "$383.3 billion.", "context": "Total net sales were $383.3 billion in 2023.", "ticker": "AAPL", "filing": "2023_10K"}
+{"question": "", "answer": "Missing question.", "context": "Some context.", "ticker": "MSFT", "filing": "2023_10K"}
+{"question": "What is the context?", "answer": "None.", "context": null, "ticker": "MSFT", "filing": "2023_10K"}
+
+{"question": "Who audits Microsoft?", "answer": "Deloitte & Touche LLP.", "context": "Deloitte & Touche LLP, independent registered public accounting firm.", "ticker": "MSFT"}
