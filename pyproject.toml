@@ -7,13 +7,24 @@ requires-python = ">=3.12,<3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "yoga-suhas-km" }]
-dependencies = []
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "uvicorn[standard]>=0.32",
+]
 
 [dependency-groups]
 # Downloading datasets from the Hugging Face Hub.
 data = [
     "datasets>=3.0",
     "huggingface-hub>=0.25",
+]
+# CPU inference of a GGUF file inside the container. Not installed by default:
+# on Windows it compiles from source, and locally Ollama is used instead.
+llamacpp = [
+    "llama-cpp-python>=0.3.2",
 ]
 dev = [
     "mypy>=1.13",
@@ -37,8 +48,8 @@ packages = ["src/finsight"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "scripts"]
-extend-exclude = ["data", "models", "eda"]
+src = ["src", "tests", "scripts", "eda"]
+extend-exclude = ["data", "models"]
 
 [tool.ruff.lint]
 select = [
@@ -56,10 +67,10 @@ select = [
 python_version = "3.12"
 strict = true
 mypy_path = "src"
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "eda"]
 
 [[tool.mypy.overrides]]
-module = ["datasets", "datasets.*"]
+module = ["datasets", "datasets.*", "llama_cpp", "llama_cpp.*"]
 ignore_missing_imports = true
 
 # ---------- pytest ----------
