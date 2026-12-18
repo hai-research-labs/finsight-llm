@@ -1,0 +1,39 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# --- Environments and secrets ---
+.venv/
+.env
+.env.*
+!.env.example
+
+# --- Tool caches ---
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# --- Large or generated artifacts: never commit ---
+data/*
+!data/.gitkeep
+models/
+outputs/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+unsloth_compiled_cache/
+chroma/
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
