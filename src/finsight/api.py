@@ -34,24 +34,24 @@ SECURITY_HEADERS = {
 }
 
 
-# def build_retriever(settings: Settings) -> Retriever:
-#     """The 10-K library if it has been built (scripts/build_library.py), else none."""
-#     if not (settings.library_dir / "meta.json").exists():
-#         log.warning("no 10-K library at %s: pasted context only", settings.library_dir)
-#         return NoRetriever()
-#     from finsight.rag.index import FastEmbedder, HybridIndex
-#     from finsight.rag.retriever import LibraryRetriever
-
-#     index = HybridIndex.load(settings.library_dir, FastEmbedder())
-#     log.info("10-K library loaded: %d chunks", len(index.chunks))
-#     return LibraryRetriever(index, k=settings.retrieval_k, min_similarity=settings.min_similarity)
-
-
 def build_retriever(settings: Settings) -> Retriever:
-    """No 10-K library yet: questions are answered from pasted context only.
-    The RAG stage replaces this with the EDGAR library retriever."""
-    log.info("no 10-K library in this version: pasted context only")
-    return NoRetriever()
+    """The 10-K library if it has been built (scripts/build_library.py), else none."""
+    if not (settings.library_dir / "meta.json").exists():
+        log.warning("no 10-K library at %s: pasted context only", settings.library_dir)
+        return NoRetriever()
+    from finsight.rag.index import FastEmbedder, HybridIndex
+    from finsight.rag.retriever import LibraryRetriever
+
+    index = HybridIndex.load(settings.library_dir, FastEmbedder())
+    log.info("10-K library loaded: %d chunks", len(index.chunks))
+    return LibraryRetriever(index, k=settings.retrieval_k, min_similarity=settings.min_similarity)
+
+
+# def build_retriever(settings: Settings) -> Retriever:
+#     """No 10-K library yet: questions are answered from pasted context only.
+#     The RAG stage replaces this with the EDGAR library retriever."""
+#     log.info("no 10-K library in this version: pasted context only")
+#     return NoRetriever()
 
 
 def create_app(
