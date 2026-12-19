@@ -12,7 +12,7 @@ class Filters(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=3, max_length=500)
+    question: str = Field(min_length=3, max_length=1000)
     context: str | None = Field(
         default=None, max_length=12_000, description="Optional pasted 10-K excerpt"
     )

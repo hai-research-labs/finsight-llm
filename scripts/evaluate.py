@@ -1,0 +1,116 @@
+"""Evaluate the answer pipeline on FinanceBench.
+
+    uv run python scripts/evaluate.py --limit 10                 # quick check
+    uv run python scripts/evaluate.py --run-name base-ollama     # full 10-K subset
+    $env:FINSIGHT_OLLAMA_MODEL="fin-llama32"; uv run python scripts/evaluate.py --run-name finetuned
+
+Mode "oracle": the gold evidence passages are given as sources. This isolates
+the model (can it answer and cite from the right text?) from retrieval.
+The same AnswerService as the API is used, with output guardrails reporting
+instead of blocking, so raw answers can be scored.
+
+Writes data/eval/<run>/predictions.jsonl and summary.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+
+from finsight.config import get_settings
+from finsight.data import FinanceBenchExample, load_financebench
+from finsight.evaluation import Scored, by_group, number_match, token_f1
+from finsight.llm import DecodingParams, build_llm
+from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
+from finsight.schemas import AskRequest
+from finsight.service import AnswerService
+
+# Companies that also appear in the training data (docs/data.md), for the leakage check.
+TRAIN_OVERLAP = {
+    "AMD", "Amazon", "American Express", "CVS Health", "Coca-Cola", "Costco",
+    "General Mills", "JPMorgan", "Johnson & Johnson", "Microsoft", "Netflix", "Nike", "Walmart",
+}  # fmt: skip
+
+
+def evidence_context(ex: FinanceBenchExample) -> str:
+    return "\n\n".join(ev.text for ev in ex.evidence)[:12_000]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--run-name", default=None)
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--all-doc-types", action="store_true", help="include 10-Q, 8-K, ...")
+    args = parser.parse_args()
+
+    settings = get_settings()
+    llm = build_llm(settings)
+    service = AnswerService(
+        llm=llm, params=DecodingParams.from_settings(settings), enforce_output_checks=False
+    )
+    run_name = args.run_name or f"{settings.backend}-{time.strftime('%Y%m%d-%H%M')}"
+    out_dir = DATA_DIR / "eval" / run_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    examples, _ = load_financebench(FINANCEBENCH_RAW)
+    if not args.all_doc_types:
+        examples = [e for e in examples if e.doc_type == "10k"]
+    examples = examples[: args.limit] if args.limit else examples
+    print(f"Evaluating {llm.name} on {len(examples)} questions -> {out_dir}")
+
+    scored: list[Scored] = []
+    errors: list[dict[str, str]] = []
+    with (out_dir / "predictions.jsonl").open("w", encoding="utf-8") as f:
+        for i, ex in enumerate(examples, start=1):
+            try:
+                res = service.answer(AskRequest(question=ex.question, context=evidence_context(ex)))
+            except Exception as e:  # one bad question must not lose a 10-minute run
+                errors.append({"id": ex.id, "error": f"{type(e).__name__}: {e}"[:300]})
+                print(f"[{i}/{len(examples)}] ERROR {type(e).__name__}: skipped")
+                continue
+            refused = res.reason in {"model_refused", "off_topic", "prompt_injection"}
+            row = Scored(
+                id=ex.id,
+                group=ex.question_type,
+                refused=refused,
+                cited=res.reason != "missing_citation" and not refused,
+                grounded=res.reason is None,
+                number_match=number_match(res.answer, ex.answer),
+                token_f1=token_f1(res.answer, ex.answer),
+            )
+            scored.append(row)
+            record = {
+                "id": ex.id,
+                "company": ex.company,
+                "in_training_companies": ex.company in TRAIN_OVERLAP,
+                "question_type": ex.question_type,
+                "question": ex.question,
+                "gold": ex.answer,
+                "prediction": res.answer,
+                "reason": res.reason,
+                "latency_ms": res.latency_ms,
+                **{k: v for k, v in row.__dict__.items() if k not in {"id", "group"}},
+            }
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            print(f"[{i}/{len(examples)}] {res.latency_ms / 1000:.1f}s reason={res.reason}")
+
+    company = {e.id: e.company for e in examples}
+    overlap = [s for s in scored if company[s.id] in TRAIN_OVERLAP]
+    other = [s for s in scored if company[s.id] not in TRAIN_OVERLAP]
+    summary = {
+        "run_name": run_name,
+        "model": llm.name,
+        "mode": "oracle",
+        "decoding": DecodingParams.from_settings(settings).__dict__,
+        "by_question_type": by_group(scored),
+        "companies_in_training": by_group(overlap)["all"],
+        "companies_not_in_training": by_group(other)["all"],
+        "errors": errors,
+    }
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()

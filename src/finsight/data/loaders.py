@@ -51,6 +51,7 @@ class FinanceBenchExample:
     answer: str
     question_type: str
     evidence: tuple[Evidence, ...]
+    doc_type: str = ""  # "10k", "10q", "8k", "Earnings"
 
 
 @dataclass
@@ -225,6 +226,7 @@ def clean_financebench(
                 answer=fields["answer"],
                 question_type=_text(record, "question_type"),
                 evidence=evidence,
+                doc_type=_text(record, "doc_type").lower(),
             )
         )
 

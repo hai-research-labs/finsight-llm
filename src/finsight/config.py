@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     request_timeout_s: float = 120.0
 
     # ---- limits / guardrails -------------------------------------------------
-    max_question_chars: int = 500
+    max_question_chars: int = 1000
     max_context_chars: int = 12_000
     rate_limit_per_minute: int = 10
     max_concurrent_generations: int = 1

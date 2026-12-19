@@ -1,0 +1,102 @@
+"""Metrics for grounded financial QA.
+
+FinanceBench answers are short and often numeric ("$1577.00"), so the metrics
+are chosen to reward the right fact, not the right wording:
+
+- number_match: a number in the gold answer appears in the prediction
+  (1% relative tolerance, so "$1,577 million" matches "$1577.00"). Fiscal years
+  ("FY2022", "2021") are ignored on both sides: almost every answer mentions the
+  year from the question, so counting them made wrong answers look right.
+- token_f1: word overlap with the gold answer (SQuAD-style), for text answers.
+- refused / cited / grounded: behaviour flags from the guardrails.
+
+ROUGE/BERTScore are left out on purpose: they reward phrasing, which is the
+weakness of the earlier ECTSum evaluation.
+"""
+
+from __future__ import annotations
+
+import re
+import string
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+_NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+# A bare year like "2022" or "FY2022", but not "$2022", "2,022", "2022.5" or "2022%".
+_YEAR = re.compile(r"(?<![\$\d.,])(?:FY\s?)?(?:19[89]\d|20[0-4]\d)(?!\d|%|[.,]\d)", re.IGNORECASE)
+_ARTICLES = re.compile(r"\b(a|an|the)\b")
+
+
+def parse_numbers(text: str) -> list[float]:
+    """Numbers in text, ignoring citation tags like [Source 2]."""
+    text = re.sub(r"\[Source \d+\]", "", text)
+    out = []
+    for raw in _NUM.findall(text):
+        try:
+            out.append(float(raw.replace(",", "")))
+        except ValueError:
+            continue
+    return out
+
+
+def number_match(prediction: str, gold: str, rel_tol: float = 0.01) -> bool | None:
+    """None when the gold answer has no number other than years (metric not applicable)."""
+    gold_nums = parse_numbers(_YEAR.sub(" ", gold))
+    if not gold_nums:
+        return None
+    pred_nums = parse_numbers(_YEAR.sub(" ", prediction))
+    return any(abs(p - g) <= rel_tol * max(abs(g), 1e-9) for g in gold_nums for p in pred_nums)
+
+
+def normalize(text: str) -> list[str]:
+    text = re.sub(r"\[source \d+\]", "", text.lower())
+    text = text.translate(str.maketrans("", "", string.punctuation))
+    return _ARTICLES.sub(" ", text).split()
+
+
+def token_f1(prediction: str, gold: str) -> float:
+    pred, ref = normalize(prediction), normalize(gold)
+    if not pred or not ref:
+        return float(pred == ref)
+    common = Counter(pred) & Counter(ref)
+    overlap = sum(common.values())
+    if overlap == 0:
+        return 0.0
+    precision, recall = overlap / len(pred), overlap / len(ref)
+    return 2 * precision * recall / (precision + recall)
+
+
+@dataclass(frozen=True)
+class Scored:
+    id: str
+    group: str
+    refused: bool
+    cited: bool
+    grounded: bool
+    number_match: bool | None
+    token_f1: float
+
+
+def summarize(rows: Iterable[Scored]) -> dict[str, float | int]:
+    items = list(rows)
+    n = len(items)
+    if n == 0:
+        return {"n": 0}
+    numeric = [r.number_match for r in items if r.number_match is not None]
+    return {
+        "n": n,
+        "refusal_rate": sum(r.refused for r in items) / n,
+        "cited_rate": sum(r.cited for r in items) / n,
+        "grounded_rate": sum(r.grounded for r in items) / n,
+        "number_match": (sum(numeric) / len(numeric)) if numeric else float("nan"),
+        "n_numeric": len(numeric),
+        "token_f1": sum(r.token_f1 for r in items) / n,
+    }
+
+
+def by_group(rows: Sequence[Scored]) -> dict[str, dict[str, float | int]]:
+    groups = sorted({r.group for r in rows})
+    return {"all": summarize(rows)} | {
+        g: summarize(r for r in rows if r.group == g) for g in groups
+    }
