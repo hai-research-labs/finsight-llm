@@ -9,6 +9,10 @@ are chosen to reward the right fact, not the right wording:
   year from the question, so counting them made wrong answers look right.
 - token_f1: word overlap with the gold answer (SQuAD-style), for text answers.
 - refused / cited / grounded: behaviour flags from the guardrails.
+- evidence_overlap / first_hit_rank: retrieval recall. FinanceBench gives the
+  evidence page (PDF text); our chunks come from the HTML filing, so exact
+  matching is impossible. A chunk counts as a hit when enough of its 5-word
+  shingles also occur in the evidence page.
 
 ROUGE/BERTScore are left out on purpose: they reward phrasing, which is the
 weakness of the earlier ECTSum evaluation.
@@ -100,3 +104,33 @@ def by_group(rows: Sequence[Scored]) -> dict[str, dict[str, float | int]]:
     return {"all": summarize(rows)} | {
         g: summarize(r for r in rows if r.group == g) for g in groups
     }
+
+
+# --------------------------------------------------------------------------- #
+# retrieval
+# --------------------------------------------------------------------------- #
+
+_WORD = re.compile(r"[a-z]+|\d[\d,]*(?:\.\d+)?")
+
+
+def _shingles(text: str, n: int) -> set[tuple[str, ...]]:
+    words = [w.replace(",", "") for w in _WORD.findall(text.lower())]
+    return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
+
+
+def evidence_overlap(chunk: str, evidence: str, n: int = 5) -> float:
+    """Share of the smaller text's n-word shingles found in the other (0..1)."""
+    a, b = _shingles(chunk, n), _shingles(evidence, n)
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def first_hit_rank(
+    retrieved: Sequence[str], evidence: Sequence[str], threshold: float = 0.3
+) -> int | None:
+    """1-based rank of the first retrieved chunk that overlaps any evidence page."""
+    for rank, chunk in enumerate(retrieved, start=1):
+        if any(evidence_overlap(chunk, ev) >= threshold for ev in evidence):
+            return rank
+    return None

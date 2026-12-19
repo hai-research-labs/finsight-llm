@@ -4,8 +4,11 @@
     uv run python scripts/evaluate.py --run-name base-ollama     # full 10-K subset
     $env:FINSIGHT_OLLAMA_MODEL="fin-llama32"; uv run python scripts/evaluate.py --run-name finetuned
 
-Mode "oracle": the gold evidence passages are given as sources. This isolates
-the model (can it answer and cite from the right text?) from retrieval.
+Mode "oracle" (default): the gold evidence passages are given as sources. This
+isolates the model (can it answer and cite from the right text?) from retrieval.
+Mode "rag": no sources are given; the 10-K library is searched exactly as in the
+app (needs `scripts/build_library.py --financebench` first). This is the
+end-to-end score a user would see.
 The same AnswerService as the API is used, with output guardrails reporting
 instead of blocking, so raw answers can be scored.
 
@@ -18,13 +21,14 @@ import argparse
 import json
 import time
 
+from finsight.api import build_retriever
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
 from finsight.evaluation import Scored, by_group, number_match, token_f1
 from finsight.llm import DecodingParams, build_llm
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.schemas import AskRequest
-from finsight.service import AnswerService
+from finsight.service import AnswerService, NoRetriever
 
 # Companies that also appear in the training data (docs/data.md), for the leakage check.
 TRAIN_OVERLAP = {
@@ -42,14 +46,21 @@ def main() -> None:
     parser.add_argument("--run-name", default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--all-doc-types", action="store_true", help="include 10-Q, 8-K, ...")
+    parser.add_argument("--mode", choices=["oracle", "rag"], default="oracle")
     args = parser.parse_args()
 
     settings = get_settings()
     llm = build_llm(settings)
+    retriever = build_retriever(settings) if args.mode == "rag" else NoRetriever()
+    if args.mode == "rag" and isinstance(retriever, NoRetriever):
+        raise SystemExit("No 10-K library: run scripts/build_library.py --financebench first.")
     service = AnswerService(
-        llm=llm, params=DecodingParams.from_settings(settings), enforce_output_checks=False
+        llm=llm,
+        params=DecodingParams.from_settings(settings),
+        retriever=retriever,
+        enforce_output_checks=False,
     )
-    run_name = args.run_name or f"{settings.backend}-{time.strftime('%Y%m%d-%H%M')}"
+    run_name = args.run_name or f"{args.mode}-{settings.backend}-{time.strftime('%Y%m%d-%H%M')}"
     out_dir = DATA_DIR / "eval" / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -57,19 +68,24 @@ def main() -> None:
     if not args.all_doc_types:
         examples = [e for e in examples if e.doc_type == "10k"]
     examples = examples[: args.limit] if args.limit else examples
-    print(f"Evaluating {llm.name} on {len(examples)} questions -> {out_dir}")
+    print(f"Evaluating {llm.name} ({args.mode}) on {len(examples)} questions -> {out_dir}")
 
     scored: list[Scored] = []
     errors: list[dict[str, str]] = []
     with (out_dir / "predictions.jsonl").open("w", encoding="utf-8") as f:
         for i, ex in enumerate(examples, start=1):
             try:
-                res = service.answer(AskRequest(question=ex.question, context=evidence_context(ex)))
+                res = service.answer(
+                    AskRequest(
+                        question=ex.question,
+                        context=evidence_context(ex) if args.mode == "oracle" else None,
+                    )
+                )
             except Exception as e:  # one bad question must not lose a 10-minute run
                 errors.append({"id": ex.id, "error": f"{type(e).__name__}: {e}"[:300]})
                 print(f"[{i}/{len(examples)}] ERROR {type(e).__name__}: skipped")
                 continue
-            refused = res.reason in {"model_refused", "off_topic", "prompt_injection"}
+            refused = res.reason in {"model_refused", "off_topic", "prompt_injection", "no_sources"}
             row = Scored(
                 id=ex.id,
                 group=ex.question_type,
@@ -101,7 +117,7 @@ def main() -> None:
     summary = {
         "run_name": run_name,
         "model": llm.name,
-        "mode": "oracle",
+        "mode": args.mode,
         "decoding": DecodingParams.from_settings(settings).__dict__,
         "by_question_type": by_group(scored),
         "companies_in_training": by_group(overlap)["all"],

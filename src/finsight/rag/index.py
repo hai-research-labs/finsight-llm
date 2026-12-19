@@ -24,6 +24,8 @@ import numpy as np
 from numpy.typing import NDArray
 from rank_bm25 import BM25Okapi
 
+from finsight.rag.query import numeric_density
+
 Vector = NDArray[np.float32]
 
 
@@ -95,6 +97,7 @@ class HybridIndex:
         self.embedder = embedder
         self._bm25 = BM25Okapi([tokenize(c.text) for c in self.chunks]) if self.chunks else None
         self._tickers = np.array([c.ticker for c in self.chunks])
+        self._density = np.array([numeric_density(c.text) for c in self.chunks], dtype=np.float32)
         self._years = np.array([c.fiscal_year for c in self.chunks])
 
     # ---- build / persist -------------------------------------------------------
@@ -151,7 +154,12 @@ class HybridIndex:
         year: int | None = None,
         candidates: int = 30,
         rrf_k: int = 60,
+        keyword_query: str | None = None,
+        table_boost: float = 0.0,
     ) -> list[Hit]:
+        """Hybrid search. `keyword_query` (default: the query) feeds BM25 only, so vocabulary
+        expansion cannot blur the dense embedding. `table_boost` > 0 scales BM25 scores up
+        for number-dense chunks (financial statements), for questions that want figures."""
         if not self.chunks:
             return []
         mask = self._mask(tickers, year)
@@ -164,7 +172,10 @@ class HybridIndex:
         dense_by_idx = dict(zip(allowed.tolist(), dense.tolist(), strict=True))
 
         assert self._bm25 is not None
-        bm25_all = np.asarray(self._bm25.get_scores(tokenize(query)))
+        bm25_all = np.asarray(self._bm25.get_scores(tokenize(keyword_query or query)))
+        if table_boost:
+            # density is capped at 0.5 numbers per word, so a full table gets 1 + table_boost
+            bm25_all = bm25_all * (1 + table_boost * np.minimum(self._density, 0.5) / 0.5)
         bm25 = bm25_all[allowed]
         bm25_order = [int(i) for i in allowed[np.argsort(-bm25)[:candidates]] if bm25_all[i] > 0]
 

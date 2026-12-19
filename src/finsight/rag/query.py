@@ -1,0 +1,72 @@
+"""Query understanding for 10-K search: finance vocabulary and "is this a numbers question?".
+
+Why: analysts ask "what was capex?", but the cash-flow statement says "Purchases of
+property, plant and equipment". Keyword search cannot bridge that gap on its own,
+and the dense model only partly does. Measured on FinanceBench (docs/engineering-log.md),
+adding statement vocabulary and preferring number-heavy chunks for numeric questions
+raised keyword-search recall@4 from about 5% to about 38%.
+
+The rules are general accounting vocabulary, not tuned to individual questions.
+"""
+
+from __future__ import annotations
+
+import re
+
+# Question wording -> words that appear in the financial statements.
+GLOSSARY: dict[str, str] = {
+    r"\bcapex\b|capital expenditure": (
+        "purchases of property plant and equipment capital expenditures"
+    ),
+    r"\bcogs\b|cost of goods sold": "cost of sales cost of revenue cost of goods sold",
+    r"\bnet ar\b|accounts receivable": "accounts receivable net receivables",
+    r"working capital|quick ratio|current ratio|liquidity": (
+        "total current assets total current liabilities cash and cash equivalents"
+    ),
+    r"balance sheet|statement of financial position": (
+        "consolidated balance sheets total assets total liabilities"
+    ),
+    r"cash flow": (
+        "consolidated statements of cash flows net cash provided by operating activities "
+        "investing financing"
+    ),
+    r"income statement|statement of income|statements? of operations|\bp&l\b": (
+        "consolidated statements of operations income net revenue"
+    ),
+    r"ebitda|operating margin|operating income": "operating income depreciation and amortization",
+    r"\bppn?e\b|pp&e|fixed assets?": "property plant and equipment net",
+    r"inventor|\bdio\b": "inventories cost of sales",
+    r"\bdpo\b|days payable": "accounts payable cost of sales",
+    r"dividend": "dividends declared per share",
+    r"effective tax rate": "effective tax rate provision for income taxes",
+    r"gross margin|gross profit": "gross margin gross profit cost of sales",
+    r"\brevenue\b|net sales|top line": "total net revenue net sales",
+    r"\bdebt\b|borrowing": "long-term debt borrowings notes",
+}
+
+# Questions whose answer is a figure from the statements.
+_NUMERIC = re.compile(
+    r"balance sheet|financial position|cash flow|income statement"
+    r"|statements? of (income|operations)"
+    r"|ratio|margin|capex|capital expenditure|turnover|cogs|working capital|\bdpo\b|\bdio\b"
+    r"|ebitda|revenue|inventor|receivable|assets|liabilit",
+    re.IGNORECASE,
+)
+
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def expand_keywords(question: str) -> str:
+    """The question plus statement vocabulary for the terms it uses (keyword search only)."""
+    extra = [words for pattern, words in GLOSSARY.items() if re.search(pattern, question, re.I)]
+    return " ".join([question, *extra])
+
+
+def wants_figures(question: str) -> bool:
+    return bool(_NUMERIC.search(question))
+
+
+def numeric_density(text: str) -> float:
+    """Numbers per word: high for financial-statement tables, low for prose."""
+    words = len(text.split())
+    return len(_NUMBER.findall(text)) / words if words else 0.0

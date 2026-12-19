@@ -11,6 +11,7 @@ import pytest
 from finsight.rag.edgar import EdgarClient, EdgarError
 from finsight.rag.index import Chunk, HybridIndex, Vector, tokenize
 from finsight.rag.parse import chunk_text, html_to_text, split_sections
+from finsight.rag.query import expand_keywords, wants_figures
 from finsight.rag.retriever import LibraryRetriever, detect_tickers, detect_year
 from finsight.schemas import Filters
 
@@ -170,8 +171,31 @@ def test_detect_tickers_by_symbol_and_name() -> None:
 
 def test_detect_year() -> None:
     assert detect_year("Revenue in FY2022?") == 2022
-    assert detect_year("revenue in 2019 and 2020") == 2019
+    # the latest year: its filing also reports the earlier ones
+    assert detect_year("revenue in 2019 and 2020") == 2020
+    assert detect_year("FY2015 - FY2017 change in COGS") == 2017
+    assert detect_year("liquidity for FY22?") == 2022
     assert detect_year("no year") is None
+
+
+def test_detect_tickers_handles_edgar_names_and_aliases() -> None:
+    companies = {
+        "AMZN": "AMAZON COM INC",
+        "GLW": "CORNING INC /NY",
+        "COST": "COSTCO WHOLESALE CORP /NEW",
+        "VZ": "VERIZON COMMUNICATIONS INC",
+        "JNJ": "JOHNSON & JOHNSON",
+        "AXP": "AMERICAN EXPRESS CO",
+        "AWK": "AMERICAN WATER WORKS COMPANY, INC.",
+    }
+    assert detect_tickers("What is Amazon's FY2017 DPO?", companies) == ["AMZN"]
+    assert detect_tickers("Corning working capital", companies) == ["GLW"]
+    assert detect_tickers("Costco total assets", companies) == ["COST"]
+    assert detect_tickers("Is Verizon capital intensive?", companies) == ["VZ"]
+    assert detect_tickers("JnJ gross margin", companies) == ["JNJ"]
+    assert detect_tickers("Does AMEX have an improving margin?", companies) == ["AXP"]
+    # a generic first word ("american") must not match both AXP and AWK
+    assert detect_tickers("American Water Works capex", companies) == ["AWK"]
 
 
 def test_retriever_uses_detected_company(index: HybridIndex) -> None:
@@ -187,6 +211,60 @@ def test_retriever_falls_back_when_year_missing(index: HybridIndex) -> None:
 
 def test_retriever_threshold_returns_nothing_for_unrelated(index: HybridIndex) -> None:
     assert LibraryRetriever(index, min_similarity=0.9).retrieve("bake sourdough bread", None) == []
+
+
+class ConstEmbedder:
+    """Every text gets the same vector, so only BM25 decides the ranking."""
+
+    name = "const"
+
+    def embed_passages(self, texts: Sequence[str]) -> Vector:
+        return np.full((len(texts), 4), 0.5, dtype=np.float32)
+
+    def embed_query(self, text: str) -> Vector:
+        return np.full(4, 0.5, dtype=np.float32)
+
+
+def test_table_boost_prefers_statement_chunks() -> None:
+    table = Chunk(
+        "t", "AAPL", "Apple Inc.", 2023, "Item 8",
+        "Purchases of property plant and equipment (10,959) (10,708) (11,085) "
+        "Proceeds 1,234 2,345 3,456 Net cash used 22,354 22,165 14,545",
+    )  # fmt: skip
+    prose = Chunk(
+        "p", "AAPL", "Apple Inc.", 2023, "Item 7",
+        "We expect purchases of property plant and equipment, our capital expenditures, "
+        "to support growth in data centers and retail stores.",
+    )  # fmt: skip
+    # other filings, so BM25 has realistic word statistics
+    filler = [
+        Chunk(f"f{i}", "KO", "Coca-Cola", 2023, "Item 1", f"beverage brands bottlers market {i}")
+        for i in range(6)
+    ]
+    # ConstEmbedder: dense ranks by list order (table first), so BM25 decides any change
+    idx = HybridIndex.build([table, prose, *filler], ConstEmbedder())
+    question = "What was Apple's FY2023 capex?"
+    keywords = expand_keywords(question)
+    # "capex" appears in neither chunk, so keyword search without the glossary finds nothing
+    assert not any(idx._bm25.get_scores(tokenize(question))[:2])  # type: ignore[union-attr]
+
+    plain = idx.search(question, k=2, tickers=["AAPL"], keyword_query=keywords)
+    boosted = idx.search(question, k=2, tickers=["AAPL"], keyword_query=keywords, table_boost=2.0)
+    assert plain[0].score == plain[1].score  # prose wins keywords, table wins dense: a tie
+    assert boosted[0].chunk.id == "t" and boosted[0].score > boosted[1].score
+
+
+def test_expand_keywords_and_wants_figures() -> None:
+    assert "purchases of property plant and equipment" in expand_keywords("FY2018 capex?")
+    assert expand_keywords("Who is the CEO?") == "Who is the CEO?"
+    assert wants_figures("What is the quick ratio?")
+    assert not wants_figures("Who are Boeing's primary customers?")
+
+
+def test_retriever_search_skips_threshold_and_takes_k(index: HybridIndex) -> None:
+    r = LibraryRetriever(index, k=1, min_similarity=0.9)
+    assert len(r.search("bake sourdough bread", None)) == 1  # ranked even if unrelated
+    assert len(r.search("revenue", None, k=3)) == 3
 
 
 # --------------------------------------------------------------------------- #
