@@ -1,0 +1,53 @@
+"""Runtime settings, read from environment variables (prefix FINSIGHT_) or .env.
+
+One set of decoding settings is used by both evaluation and serving, so the
+numbers in docs/results.md describe the model users actually talk to.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from finsight.paths import DATA_DIR, MODELS_DIR
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="FINSIGHT_", env_file=".env", extra="ignore")
+
+    # ---- model backend -------------------------------------------------------
+    # "ollama" for local development (uses your GPU through Ollama),
+    # "llamacpp" inside the container (CPU), "fake" for tests and UI work.
+    backend: Literal["ollama", "llamacpp", "fake"] = "ollama"
+    model_variant: Literal["base", "finetuned"] = "base"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2:3b"
+    gguf_path: Path = MODELS_DIR / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+    n_ctx: int = 4096
+    n_threads: int | None = None
+
+    # ---- retrieval -------------------------------------------------------------
+    library_dir: Path = DATA_DIR / "library" / "index"
+    retrieval_k: int = 4
+    min_similarity: float = 0.5
+
+    # ---- decoding (shared with evaluation) -----------------------------------
+    max_new_tokens: int = 256
+    temperature: float = 0.0
+    repeat_penalty: float = 1.1
+    request_timeout_s: float = 120.0
+
+    # ---- limits / guardrails -------------------------------------------------
+    max_question_chars: int = 500
+    max_context_chars: int = 12_000
+    rate_limit_per_minute: int = 10
+    max_concurrent_generations: int = 1
+    max_queued_requests: int = 4
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
