@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from finsight.api import create_app
+from finsight.config import Settings
+from finsight.llm import FakeLLM
+
+CTX = "Total net sales were $383,285 million in 2023."
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    app = create_app(Settings(backend="fake", rate_limit_per_minute=3), llm=FakeLLM())
+    with TestClient(app) as c:
+        yield c
+
+
+def test_health(client: TestClient) -> None:
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["model"] == "fake"
+
+
+def test_index_serves_chat_page_with_security_headers(client: TestClient) -> None:
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "finsight-llm" in r.text
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+def test_ask_returns_contract(client: TestClient) -> None:
+    r = client.post("/ask", json={"question": "What were net sales in 2023?", "context": CTX})
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {
+        "answer",
+        "citations",
+        "refused",
+        "reason",
+        "model",
+        "request_id",
+        "latency_ms",
+    }
+    assert body["refused"] is False
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"question": "Hi"},  # too short
+        {"question": "x" * 501},  # too long
+        {"question": "What was revenue?", "context": "x" * 12_001},
+        {"question": "What was revenue?", "filters": {"ticker": "AAPL; DROP"}},
+        {},
+    ],
+)
+def test_invalid_requests_are_422(client: TestClient, payload: dict[str, object]) -> None:
+    assert client.post("/ask", json=payload).status_code == 422
+
+
+def test_rate_limit(client: TestClient) -> None:
+    payload = {"question": "What were net sales in 2023?", "context": CTX}
+    codes = [client.post("/ask", json=payload).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]

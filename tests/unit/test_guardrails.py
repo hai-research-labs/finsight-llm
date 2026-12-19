@@ -118,3 +118,20 @@ def test_model_refusal_is_reported() -> None:
 
 def test_cited_sources_unique_sorted() -> None:
     assert cited_sources("a [Source 2] b [Source 1] c [Source 2]") == [1, 2]
+
+
+def test_output_list_numbering_is_not_an_ungrounded_number() -> None:
+    sources = ["The company owns insurance businesses, a freight railroad and utilities."]
+    answer = "It owns:\n1. Insurance businesses\n2) A freight railroad\n3. Utilities [Source 1]"
+    assert check_output(answer, sources).ok
+    inline = "Its segments are: 1. insurance, 2. rail. [Source 1]"
+    assert check_output(inline, sources).ok
+
+
+def test_output_list_numbering_does_not_hide_real_numbers() -> None:
+    sources = ["Revenue was $4.2 billion in 2023."]
+    assert check_output("1. Revenue was $4.2 billion in 2023. [Source 1]", sources).ok
+    bad = check_output("1. Revenue was $5.1 billion in 2023. [Source 1]", sources)
+    assert bad.reason is Reason.UNGROUNDED_NUMBERS
+    # a made-up number at the end of a sentence is not list numbering
+    assert check_output("It grew 9. [Source 1]", sources).reason is Reason.UNGROUNDED_NUMBERS

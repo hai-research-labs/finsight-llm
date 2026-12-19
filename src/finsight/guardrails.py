@@ -235,6 +235,15 @@ def _strip_citations(answer: str) -> str:
     return _CITATION.sub("", answer)
 
 
+# List numbering such as "1. Insurance" or "2) Rail" is formatting, not a figure
+# from the filing, so it must not count as an ungrounded number.
+_LIST_MARKER = re.compile(r"(^|[:;,])[ \t]*\(?\d{1,2}[.)](?=\s+\S)", re.MULTILINE)
+
+
+def _strip_list_markers(answer: str) -> str:
+    return _LIST_MARKER.sub(r"\1 ", answer)
+
+
 def check_output(answer: str, sources: Sequence[str]) -> Verdict:
     if REFUSAL.lower().rstrip(".") in answer.lower():
         return Verdict(False, Reason.MODEL_REFUSED)
@@ -244,6 +253,6 @@ def check_output(answer: str, sources: Sequence[str]) -> Verdict:
         return Verdict(False, Reason.MISSING_CITATION)
 
     evidence = " ".join(sources).replace(",", "")
-    if any(n not in evidence for n in numbers_in(_strip_citations(answer))):
+    if any(n not in evidence for n in numbers_in(_strip_list_markers(_strip_citations(answer)))):
         return Verdict(False, Reason.UNGROUNDED_NUMBERS)
     return PASS
