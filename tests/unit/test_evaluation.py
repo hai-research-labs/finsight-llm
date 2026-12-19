@@ -1,0 +1,77 @@
+import math
+
+import pytest
+
+from finsight.evaluation import (
+    Scored,
+    by_group,
+    normalize,
+    number_match,
+    parse_numbers,
+    summarize,
+    token_f1,
+)
+
+
+def test_parse_numbers_ignores_citations() -> None:
+    assert parse_numbers("Capex was $1,577 million. [Source 2]") == [1577.0]
+
+
+@pytest.mark.parametrize(
+    ("pred", "gold", "expected"),
+    [
+        ("Capex was $1,577 million [Source 1]", "$1577.00", True),
+        ("Capex was $1,590 million", "$1577.00", True),  # within 1%
+        ("Capex was $1,700 million", "$1577.00", False),
+        ("Margin was 24.5%", "24.5%", True),
+        ("No idea", "$1577.00", False),
+        ("Anything", "Yes, it improved.", None),
+        # years are context, not answers
+        ("In FY2022 the ratio rose.", "The ratio was 5.1% in FY2022.", False),
+        ("Revenue grew in 2022 and 2021.", "Yes, it grew 13% from 2021 to 2022.", False),
+        ("It grew 13% from 2021 to 2022.", "Yes, it grew 13% from 2021 to 2022.", True),
+        ("Only years: 2021", "Compared with FY2021", None),
+        ("Capex was $2,022 million", "$2022.00", True),
+    ],
+)
+def test_number_match(pred: str, gold: str, expected: bool | None) -> None:
+    assert number_match(pred, gold) is expected
+
+
+def test_normalize_and_token_f1() -> None:
+    assert normalize("The Revenue, grew! [Source 1]") == ["revenue", "grew"]
+    assert token_f1("revenue grew", "Revenue grew.") == 1.0
+    assert token_f1("cats", "revenue grew") == 0.0
+    assert 0 < token_f1("revenue grew fast", "revenue grew") < 1
+    assert token_f1("", "") == 1.0
+
+
+def row(group: str, refused: bool = False, nm: bool | None = True, f1: float = 1.0) -> Scored:
+    return Scored(
+        id="x",
+        group=group,
+        refused=refused,
+        cited=not refused,
+        grounded=not refused,
+        number_match=nm,
+        token_f1=f1,
+    )
+
+
+def test_summarize_rates() -> None:
+    s = summarize([row("a"), row("a", refused=True, nm=False, f1=0.0), row("a", nm=None)])
+    assert s["n"] == 3
+    assert s["refusal_rate"] == pytest.approx(1 / 3)
+    assert s["number_match"] == 0.5 and s["n_numeric"] == 2
+    assert s["token_f1"] == pytest.approx(2 / 3)
+
+
+def test_summarize_empty_and_no_numeric() -> None:
+    assert summarize([]) == {"n": 0}
+    assert math.isnan(float(summarize([row("a", nm=None)])["number_match"]))
+
+
+def test_by_group_has_all_and_each_group() -> None:
+    groups = by_group([row("a"), row("b")])
+    assert set(groups) == {"all", "a", "b"}
+    assert groups["all"]["n"] == 2

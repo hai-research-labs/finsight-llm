@@ -53,7 +53,7 @@ def test_ask_returns_contract(client: TestClient) -> None:
     "payload",
     [
         {"question": "Hi"},  # too short
-        {"question": "x" * 501},  # too long
+        {"question": "x" * 1001},  # too long
         {"question": "What was revenue?", "context": "x" * 12_001},
         {"question": "What was revenue?", "filters": {"ticker": "AAPL; DROP"}},
         {},
