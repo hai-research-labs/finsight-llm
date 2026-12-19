@@ -1,0 +1,149 @@
+"""FastAPI app: chat page at /, JSON API at /ask, health at /health.
+
+uv run uvicorn finsight.api:create_app --factory --reload   # local, Ollama by default
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from importlib.resources import files
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+from finsight import __version__
+from finsight.config import Settings, get_settings
+from finsight.limits import GenerationGate, RateLimiter
+from finsight.llm import LLM, DecodingParams, build_llm
+from finsight.schemas import AskRequest, AskResponse
+from finsight.service import AnswerService, NoRetriever, Retriever
+
+log = logging.getLogger("finsight")
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
+    ),
+}
+
+
+# def build_retriever(settings: Settings) -> Retriever:
+#     """The 10-K library if it has been built (scripts/build_library.py), else none."""
+#     if not (settings.library_dir / "meta.json").exists():
+#         log.warning("no 10-K library at %s: pasted context only", settings.library_dir)
+#         return NoRetriever()
+#     from finsight.rag.index import FastEmbedder, HybridIndex
+#     from finsight.rag.retriever import LibraryRetriever
+
+#     index = HybridIndex.load(settings.library_dir, FastEmbedder())
+#     log.info("10-K library loaded: %d chunks", len(index.chunks))
+#     return LibraryRetriever(index, k=settings.retrieval_k, min_similarity=settings.min_similarity)
+
+
+def build_retriever(settings: Settings) -> Retriever:
+    """No 10-K library yet: questions are answered from pasted context only.
+    The RAG stage replaces this with the EDGAR library retriever."""
+    log.info("no 10-K library in this version: pasted context only")
+    return NoRetriever()
+
+
+def create_app(
+    settings: Settings | None = None,
+    llm: LLM | None = None,
+    retriever: Retriever | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Load the model and the index once, at startup.
+        model = llm or build_llm(settings)
+        app.state.service = AnswerService(
+            llm=model,
+            params=DecodingParams.from_settings(settings),
+            retriever=retriever or build_retriever(settings),
+        )
+        log.info("model ready: %s", model.name)
+        yield
+
+    app = FastAPI(
+        title="finsight-llm",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs",
+        redoc_url=None,
+    )
+    limiter = RateLimiter(settings.rate_limit_per_minute)
+    gate = GenerationGate(settings.max_concurrent_generations, settings.max_queued_requests)
+    page = files("finsight").joinpath("static/index.html").read_text(encoding="utf-8")
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def index() -> str:
+        return page
+
+    @app.get("/health")
+    def health(request: Request) -> dict[str, str]:
+        service: AnswerService = request.app.state.service
+        return {"status": "ok", "model": service.llm.name, "version": __version__}
+
+    @app.get("/library")
+    def library(request: Request) -> list[dict[str, object]]:
+        """Companies and fiscal years available for questions without pasted context."""
+        service: AnswerService = request.app.state.service
+        index = getattr(service.retriever, "index", None)
+        if index is None:
+            return []
+        years: dict[tuple[str, str], set[int]] = {}
+        for c in index.chunks:
+            years.setdefault((c.ticker, c.company), set()).add(c.fiscal_year)
+        return [
+            {"ticker": t, "company": name, "fiscal_years": sorted(y)}
+            for (t, name), y in sorted(years.items())
+        ]
+
+    @app.post("/ask", response_model=AskResponse)
+    async def ask(req: AskRequest, request: Request) -> AskResponse:
+        client = request.client.host if request.client else "unknown"
+        if not limiter.allow(client):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many questions. Please wait a minute.",
+                headers={"Retry-After": str(limiter.retry_after(client))},
+            )
+        if not gate.try_enter():
+            raise HTTPException(status_code=503, detail="Busy. Please try again shortly.")
+        try:
+            async with gate.semaphore:
+                service: AnswerService = request.app.state.service
+                # Generation blocks for seconds: run it off the event loop.
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(service.answer, req), timeout=settings.request_timeout_s
+                )
+        except TimeoutError as e:
+            raise HTTPException(status_code=504, detail="The model took too long.") from e
+        finally:
+            gate.leave()
+
+        log.info(
+            "ask id=%s refused=%s reason=%s latency_ms=%d",
+            result.request_id,
+            result.refused,
+            result.reason,
+            result.latency_ms,
+        )
+        return result
+
+    return app
