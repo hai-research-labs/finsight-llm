@@ -4,6 +4,41 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · The fine-tune lost to the base model (negative result)
+
+**Setup.** Same harness, same 112 FinanceBench 10-K questions, same decoding;
+only the model changed (base `llama3.2:3b` vs `finsight-ft`, both Q4_K_M).
+
+| | base oracle | fine-tune oracle | base RAG | fine-tune RAG |
+|---|---|---|---|---|
+| number_match | **48.3%** | 20.2% | **25.8%** | 13.5% |
+| refused | 10% | 62% | 22% | 63% |
+| cited a source | 66% | 25% | 48% | 37% |
+
+**What happened.** The fine-tune learned to refuse. On 23 questions that base
+answered correctly with the right page in hand, the fine-tune replied
+"Insufficient verified data in the provided sources." It answered only one
+question that base got wrong. Validation loss had improved (0.397 -> 0.379),
+because the validation set looks like the training set; FinanceBench does not.
+
+**Cause: training data did not look like the real task.**
+- Context: training prompts were short paragraphs (median 711 characters);
+  FinanceBench evidence is whole 10-K pages with tables (up to 12,000).
+- Answers: training answers are one extracted sentence (median 127 characters);
+  most FinanceBench questions need a number read from a table or computed.
+- Refusals: 16% of training examples taught "refuse when the answer sentence
+  is not there". On long table pages the model never sees such a sentence, so
+  it refuses.
+
+**Decision.** Serve the base model (`MODEL_VARIANT=base`) and keep the
+fine-tune out of production. This is why the eval gate exists: a lower loss is
+not a better model.
+
+**Next training run (v2).** Train on prompts shaped like serving: retrieved
+10-K chunks including tables, questions that need reading tables and simple
+calculations, fewer refusal examples, and gate on the FinanceBench oracle score,
+not validation loss.
+
 ## 2026-12-19 · Exporting the fine-tune: merge worked, Ollama quantization did not
 
 **Goal.** One ~2 GB Q4_K_M file that runs on CPU in the container and in Ollama
