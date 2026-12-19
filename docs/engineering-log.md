@@ -4,6 +4,22 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · First QLoRA fine-tune (qlora-r16-v1)
+
+**Setup.** Llama 3.2 3B Instruct (unsloth 4-bit), LoRA r16/alpha16 on all 7
+projection layers (24.3M trainable params, 0.75%), lr 2e-4 cosine, batch 2 x
+accum 4, 1 epoch, fp16, max_seq 2048. Data: 6,014 answer + 1,157 refusal
+examples; validation on 7 held-out companies.
+
+**Hardware.** RTX 2080 Super Max-Q (8 GB, Windows). 897 steps in 28 min
+(1.9 s/step). A 20-step smoke run (46 s) checked memory and saving first.
+
+**Result.** Validation loss 0.397 -> 0.379; train loss 0.398. Answer quality
+on FinanceBench is measured separately (next entry).
+
+**Gotcha.** `Copy-Item -Recurse src dst` nests into `dst\src` when `dst` exists,
+and `uv sync --project training` then silently synced the root project instead.
+
 ## 2026-12-18 · First end-to-end RAG score (baseline)
 
 **Setup.** Base Llama 3.2 3B, questions asked with no evidence given: the app

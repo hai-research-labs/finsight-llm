@@ -1,0 +1,28 @@
+# Separate uv project for GPU training, so CUDA/unsloth never enter the
+# serving environment or CI. Tested target: Windows + RTX 2080 (CUDA 12.6).
+#
+#   uv sync --project training
+#   uv run --project training python training/train_sft.py --smoke
+[project]
+name = "finsight-training"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.6",
+    "unsloth",
+    "trl",
+    "datasets",
+    "pyyaml",
+    "triton-windows; sys_platform == 'win32'",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
