@@ -5,6 +5,8 @@ import pytest
 from finsight.evaluation import (
     Scored,
     by_group,
+    evidence_overlap,
+    first_hit_rank,
     normalize,
     number_match,
     parse_numbers,
@@ -75,3 +77,27 @@ def test_by_group_has_all_and_each_group() -> None:
     groups = by_group([row("a"), row("b")])
     assert set(groups) == {"all", "a", "b"}
     assert groups["all"]["n"] == 2
+
+
+EVIDENCE = (
+    "Purchases of property, plant and equipment (PP&E) (1,577) (1,373) (1,420) "
+    "Proceeds from sale of PP&E and other assets 262 49 58"
+)
+
+
+def test_evidence_overlap_survives_formatting_differences() -> None:
+    # same table as parsed from HTML: pipes, dollar signs, different spacing
+    html_chunk = (
+        "Purchases of property, plant and equipment (PP&E) | $ | (1,577) | (1,373) | (1,420)\n"
+        "Proceeds from sale of PP&E and other assets | 262 | 49 | 58"
+    )
+    assert evidence_overlap(html_chunk, EVIDENCE) > 0.8
+    assert evidence_overlap("Risk factors include competition and regulation.", EVIDENCE) == 0.0
+    assert evidence_overlap("", EVIDENCE) == 0.0
+
+
+def test_first_hit_rank() -> None:
+    other = "Our employees are our most important asset and we invest in them."
+    assert first_hit_rank([other, EVIDENCE], [EVIDENCE]) == 2
+    assert first_hit_rank([other], [EVIDENCE]) is None
+    assert first_hit_rank([], [EVIDENCE]) is None

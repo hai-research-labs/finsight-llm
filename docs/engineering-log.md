@@ -4,6 +4,67 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-18 · Retrieval found the right filing but not the right page (improved)
+
+**Symptom.** First retrieval evaluation on FinanceBench (73 filings, 20,268
+chunks, bge-small + BM25): the evidence page was in the top 4 chunks for only
+**14%** of questions (top 8: 23%).
+
+**Diagnosis, step by step.**
+1. *Is the hit check too strict?* No. For 97 of 112 questions some chunk in the
+   library matches the evidence page, so the evidence is there to be found.
+2. *Is it finding the company and year?* Mostly. The right filing appeared in the
+   top 8 for 96 of 107 questions, but company detection missed 16% of questions:
+   EDGAR names like "AMAZON COM INC", "CORNING INC /NY", "COSTCO WHOLESALE CORP
+   /NEW", and nicknames like "JnJ" and "AMEX". Multi-year questions ("FY2015 -
+   FY2017") searched the first year's filing instead of the latest.
+3. *Is it ranking the right chunk inside the filing?* This was the main problem.
+   Questions use analyst words ("capex", "COGS", "quick ratio"); the statements
+   use accounting words ("Purchases of property, plant and equipment", "Cost of
+   sales", "Total current assets"). And numeric questions were answered from
+   prose in MD&A instead of the statement tables.
+
+**Fixes.**
+- Company detection: strip EDGAR suffixes, match distinctive first words
+  ("Costco", "Verizon"), add a small alias list (JnJ, AMEX, Google, Facebook,
+  Square). Now 107/112 (the other 5 are companies not in the library).
+- Year: use the latest year in the question; also read "FY22" as 2022.
+- Finance glossary (`rag/query.py`): analyst terms add statement vocabulary to
+  the keyword query only, so the dense embedding stays clean.
+- Table boost: for questions that want figures, keyword scores of number-dense
+  chunks (statement tables) are scaled up to 3x.
+
+**Measured** (keyword search alone, because the dense model can't run in the
+sandbox; same 112 questions):
+
+| Change | recall@1 | recall@4 | recall@8 |
+|---|---|---|---|
+| Before (old company + first-year detection) | – | 4.5% | 8.9% |
+| New company + year detection | 2.7% | 5.4% | 10.7% |
+| + finance glossary | 7.1% | 19.6% | 29.5% |
+| + table boost | **19.6%** | **38.4%** | **50.0%** |
+
+**Full hybrid search (bge-small + BM25), run on the dev machine:**
+
+| | recall@1 | recall@4 | recall@8 | MRR |
+|---|---|---|---|---|
+| retrieval-v1 (before) | 5.4% | 13.4% | 22.3% | 0.09 |
+| retrieval-v2 (after) | **20.5%** | **44.6%** | **53.6%** | **0.31** |
+
+By question type (v2, recall@4): metrics questions (figures from statements)
+68%, domain questions (explanations, prose) 28%, novel questions 36%. Prose
+questions are now the weakest part and the next thing to improve.
+
+**Overfitting check.** Tuned on the same 112 questions, so the result was checked
+on two halves separately: recall@4 34% and 43%, recall@8 46% and 54%; both halves
+improve about equally. The rules are general accounting vocabulary, not
+per-question fixes. A rule that only helped FinanceBench's phrasing (stripping
+"You are an analyst..." boilerplate) was tested and dropped: once the other fixes
+were in, it made results slightly worse.
+
+Tests: `test_detect_year`, `test_detect_tickers_handles_edgar_names_and_aliases`,
+`test_table_boost_prefers_statement_chunks`, `test_expand_keywords_and_wants_figures`.
+
 ## 2026-12-18 · Eval metric counted fiscal years as correct answers (fixed)
 
 **Symptom.** Reading the first baseline predictions, answers that missed the point

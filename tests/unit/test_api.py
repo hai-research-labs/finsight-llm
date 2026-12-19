@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from finsight.api import create_app
+from finsight.api import build_retriever, create_app
 from finsight.config import Settings
 from finsight.llm import FakeLLM
+from finsight.service import NoRetriever
 
 CTX = "Total net sales were $383,285 million in 2023."
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    app = create_app(Settings(backend="fake", rate_limit_per_minute=3), llm=FakeLLM())
+    # An explicit retriever keeps the tests independent of any library built in data/.
+    settings = Settings(backend="fake", rate_limit_per_minute=3)
+    app = create_app(settings, llm=FakeLLM(), retriever=NoRetriever())
     with TestClient(app) as c:
         yield c
 
@@ -67,3 +71,7 @@ def test_rate_limit(client: TestClient) -> None:
     payload = {"question": "What were net sales in 2023?", "context": CTX}
     codes = [client.post("/ask", json=payload).status_code for _ in range(4)]
     assert codes == [200, 200, 200, 429]
+
+
+def test_build_retriever_without_library_uses_pasted_context_only(tmp_path: Path) -> None:
+    assert isinstance(build_retriever(Settings(library_dir=tmp_path)), NoRetriever)

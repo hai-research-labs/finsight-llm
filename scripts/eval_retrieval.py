@@ -1,0 +1,129 @@
+"""Measure retrieval on FinanceBench: does the 10-K library return the evidence page?
+
+    uv run python scripts/build_library.py --financebench      # once: adds the cited filings
+    uv run python scripts/eval_retrieval.py --run-name bge-k8
+
+For each 10-K question the retriever runs exactly as in the app (company and year
+detected from the question, hybrid search), and we record the rank of the first
+chunk that overlaps FinanceBench's evidence page. No model is involved, so this
+takes about a minute.
+
+Reported:
+- coverage: the cited filing is in the library at all (else retrieval cannot win)
+- company_detected: the question's company was recognised (filters the search)
+- recall@k: evidence found in the top k chunks, for k = 1, 4 (the app's k) and max k
+- mrr: mean reciprocal rank of the first hit
+
+Writes data/eval/<run>/retrieval.jsonl and retrieval_summary.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import time
+from collections.abc import Sequence
+
+from finsight.config import get_settings
+from finsight.data import FinanceBenchExample, load_financebench
+from finsight.data.companies import FINANCEBENCH_TICKERS
+from finsight.evaluation import first_hit_rank
+from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
+from finsight.rag.index import FastEmbedder, HybridIndex
+from finsight.rag.retriever import LibraryRetriever, detect_tickers
+
+
+def target_filing(ex: FinanceBenchExample) -> tuple[str, int] | None:
+    m = re.search(r"_(\d{4})_10K$", ex.doc_name, re.IGNORECASE)
+    ticker = FINANCEBENCH_TICKERS.get(ex.company)
+    return (ticker, int(m.group(1))) if m and ticker else None
+
+
+def summarize(rows: Sequence[dict[str, object]], ks: Sequence[int]) -> dict[str, float | int]:
+    n = len(rows)
+    if n == 0:
+        return {"n": 0}
+    ranks = [r["rank"] for r in rows]
+    out: dict[str, float | int] = {
+        "n": n,
+        "coverage": sum(bool(r["in_library"]) for r in rows) / n,
+        "company_detected": sum(bool(r["company_detected"]) for r in rows) / n,
+    }
+    for k in ks:
+        out[f"recall@{k}"] = sum(isinstance(x, int) and x <= k for x in ranks) / n
+    out["mrr"] = sum(1 / x for x in ranks if isinstance(x, int)) / n
+    return out
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--run-name", default=None)
+    parser.add_argument("--max-k", type=int, default=8)
+    parser.add_argument("--threshold", type=float, default=0.3, help="shingle overlap for a hit")
+    args = parser.parse_args()
+
+    settings = get_settings()
+    index = HybridIndex.load(settings.library_dir, FastEmbedder())
+    retriever = LibraryRetriever(index, k=settings.retrieval_k)
+    library = {(c.ticker, c.fiscal_year) for c in index.chunks}
+    ks = sorted({1, settings.retrieval_k, args.max_k})
+
+    examples, _ = load_financebench(FINANCEBENCH_RAW)
+    examples = [e for e in examples if e.doc_type == "10k"]
+    run_name = args.run_name or f"retrieval-{time.strftime('%Y%m%d-%H%M')}"
+    out_dir = DATA_DIR / "eval" / run_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"{len(index.chunks)} chunks, {len(library)} filings; {len(examples)} questions")
+
+    rows: list[dict[str, object]] = []
+    for ex in examples:
+        target = target_filing(ex)
+        ticker, year = target if target else ("", 0)
+        # Retailers' fiscal years end in January, so FY2022 can be filed as 2023.
+        in_library = target is not None and (
+            (ticker, year) in library or (ticker, year + 1) in library
+        )
+        hits = retriever.search(ex.question, None, k=args.max_k)
+        rank = first_hit_rank(
+            [h.chunk.text for h in hits], [ev.text for ev in ex.evidence], args.threshold
+        )
+        rows.append(
+            {
+                "id": ex.id,
+                "company": ex.company,
+                "question_type": ex.question_type,
+                "question": ex.question,
+                "target": f"{ticker} FY{year}" if target else None,
+                "in_library": in_library,
+                "company_detected": ticker in detect_tickers(ex.question, index.companies),
+                "rank": rank,
+                "top_dense": round(max((h.dense for h in hits), default=0.0), 3),
+                "retrieved": [h.chunk.label for h in hits],
+            }
+        )
+
+    with (out_dir / "retrieval.jsonl").open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    covered = [r for r in rows if r["in_library"]]
+    summary = {
+        "run_name": run_name,
+        "embedder": index.embedder.name,
+        "chunks": len(index.chunks),
+        "max_k": args.max_k,
+        "threshold": args.threshold,
+        "all": summarize(rows, ks),
+        "filing_in_library": summarize(covered, ks),
+        "by_question_type": {
+            t: summarize([r for r in covered if r["question_type"] == t], ks)
+            for t in sorted({str(r["question_type"]) for r in covered})
+        },
+    }
+    (out_dir / "retrieval_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()
