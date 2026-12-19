@@ -4,6 +4,28 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-18 · First end-to-end RAG score (baseline)
+
+**Setup.** Base Llama 3.2 3B, questions asked with no evidence given: the app
+searches the 10-K library itself (retrieval-v2), 112 FinanceBench 10-K questions.
+
+| | oracle (right pages given) | RAG (app as users see it) |
+|---|---|---|
+| number_match | 48.3% | **25.8%** |
+| cited a source | 66% | 48% |
+| refused | 10% | 22% |
+
+**What it means.**
+- Retrieval costs about half the accuracy: with perfect pages the model gets 48%,
+  with our search 26%. Retrieval recall@4 is 45%, which matches.
+- With the app's output guardrails on, only 38 of 112 answers would be shown;
+  9 of those are correct numeric answers, 16 quote a real number from the
+  sources but the wrong one. 14 correct answers are blocked, 11 of them only
+  because the model did not write a citation.
+- Next levers, in order: citations and refusal behaviour (the SFT data targets
+  exactly this), accepting computed numbers in the output check, and better
+  retrieval for prose questions.
+
 ## 2026-12-18 · Retrieval found the right filing but not the right page (improved)
 
 **Symptom.** First retrieval evaluation on FinanceBench (73 filings, 20,268
