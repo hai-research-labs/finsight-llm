@@ -43,3 +43,4 @@ def test_ollama_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     assert gen.text == "hi" and gen.completion_tokens == 2
     assert seen["path"] == "/api/chat"
     assert '"num_predict":7' in seen["body"]
+    assert '"num_ctx":8192' in seen["body"]

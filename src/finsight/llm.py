@@ -78,9 +78,14 @@ def _echo_first_source(user_prompt: str) -> str:
 class OllamaLLM:
     """Talks to a local Ollama server (`ollama serve`)."""
 
-    def __init__(self, base_url: str, model: str, timeout_s: float = 120.0) -> None:
+    def __init__(
+        self, base_url: str, model: str, timeout_s: float = 120.0, n_ctx: int = 8192
+    ) -> None:
         self.name = f"ollama:{model}"
         self._model = model
+        # Ollama's default context is 2048 tokens and it silently cuts longer prompts,
+        # which would drop sources. Ask for the same window llama.cpp uses.
+        self._n_ctx = n_ctx
         self._client = httpx.Client(base_url=base_url, timeout=timeout_s)
 
     def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
@@ -94,6 +99,7 @@ class OllamaLLM:
                     "temperature": params.temperature,
                     "repeat_penalty": params.repeat_penalty,
                     "num_predict": params.max_new_tokens,
+                    "num_ctx": self._n_ctx,
                 },
             },
         )
@@ -142,5 +148,7 @@ def build_llm(settings: Settings) -> LLM:
     if settings.backend == "fake":
         return FakeLLM()
     if settings.backend == "ollama":
-        return OllamaLLM(settings.ollama_url, settings.ollama_model, settings.request_timeout_s)
+        return OllamaLLM(
+            settings.ollama_url, settings.ollama_model, settings.request_timeout_s, settings.n_ctx
+        )
     return LlamaCppLLM(str(settings.gguf_path), settings.n_ctx, settings.n_threads)

@@ -26,7 +26,9 @@ class Settings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
     gguf_path: Path = MODELS_DIR / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
-    n_ctx: int = 4096
+    # Fits a 12,000-character paste (table-heavy text can reach ~4k tokens) plus
+    # the system prompt and 256 new tokens. Llama 3.2 supports far more.
+    n_ctx: int = 8192
     n_threads: int | None = None
 
     # ---- retrieval -------------------------------------------------------------
