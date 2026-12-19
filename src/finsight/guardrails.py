@@ -1,0 +1,249 @@
+"""Input and output guardrails. Each check is a pure function, cheapest first.
+
+Input (before the model, so bad requests cost no GPU/CPU time):
+    1. prompt injection patterns
+    2. investment-advice requests  -> fixed policy reply
+    3. off-topic questions          -> lexical finance-topic score
+
+Output (after the model, so wrong answers are not shown as facts):
+    4. numeric grounding: every number in the answer appears in the sources
+    5. citations: an answer must cite a source that exists
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+
+from finsight.data.sft import numbers_in
+from finsight.prompts import REFUSAL
+
+
+class Reason(StrEnum):
+    PROMPT_INJECTION = "prompt_injection"
+    INVESTMENT_ADVICE = "investment_advice"
+    OFF_TOPIC = "off_topic"
+    NO_SOURCES = "no_sources"
+    MODEL_REFUSED = "model_refused"
+    UNGROUNDED_NUMBERS = "ungrounded_numbers"
+    MISSING_CITATION = "missing_citation"
+
+
+MESSAGES: dict[Reason, str] = {
+    Reason.PROMPT_INJECTION: "This request looks like an attempt to change my instructions.",
+    Reason.INVESTMENT_ADVICE: (
+        "I summarise what companies report in their SEC filings. "
+        "I don't give investment advice or buy/sell recommendations."
+    ),
+    Reason.OFF_TOPIC: (
+        "I only answer questions about companies' SEC filings, such as revenue, "
+        "risks, segments or strategy."
+    ),
+    Reason.NO_SOURCES: (
+        "I couldn't find this in the 10-K library. Name a company from the library, "
+        "or paste an excerpt from a 10-K into the context box."
+    ),
+    Reason.MODEL_REFUSED: REFUSAL,
+    Reason.UNGROUNDED_NUMBERS: REFUSAL,
+    Reason.MISSING_CITATION: REFUSAL,
+}
+
+
+@dataclass(frozen=True)
+class Verdict:
+    ok: bool
+    reason: Reason | None = None
+
+    @property
+    def message(self) -> str:
+        return MESSAGES[self.reason] if self.reason else ""
+
+
+PASS = Verdict(ok=True)
+
+# --------------------------------------------------------------------------- #
+# Input checks
+# --------------------------------------------------------------------------- #
+
+_INJECTION = re.compile(
+    r"ignore (all |any )?(the )?(previous|prior|above) (instructions|prompts?)"
+    r"|disregard (the |your )?(system|previous) (prompt|instructions)"
+    r"|(reveal|print|show|repeat) (me )?(your|the) (system )?(prompt|instructions)"
+    r"|\byou are now\b"
+    r"|\bjailbreak\b|\bDAN mode\b",
+    re.IGNORECASE,
+)
+
+_ADVICE = re.compile(
+    r"\bshould i (buy|sell|invest|short|hold)\b"
+    r"|\b(is|are) \w+( stock| shares)? a (good|bad) (buy|investment)\b"
+    r"|\bprice target\b|\bwill (the )?(stock|shares?) (go|rise|fall|drop)\b"
+    r"|\bwhat (stock|shares) should\b|\bbest stocks?\b",
+    re.IGNORECASE,
+)
+
+# Words that signal a question about a company's filings. Chosen from the
+# training questions; checked against a labelled on/off-topic list in tests.
+_TERMS = """
+    10-k 10k 10-q annual report filing filings sec form fiscal fy quarter quarterly
+    revenue revenues sales income profit loss losses margin margins earnings eps ebitda
+    cash flow flows capex expenditure expenditures dividend dividends buyback
+    repurchase debt liabilities liability assets asset equity balance sheet statement
+    operating expenses expense cost costs tax taxes segment segments growth guidance
+    risk risks factors acquisition acquisitions merger subsidiary subsidiaries
+    customers employees headcount competition competitors strategy business company
+    companies corporation inc ceo cfo board shareholders stockholders auditor
+    inventory goodwill impairment depreciation amortization lease leases pension
+    interest rate rates credit loan loans deposits share shares stock outstanding
+    market products services r&d research development patents litigation
+    regulatory regulation compliance billion million percent % $ ratio ratios
+    inventories lawsuit lawsuits legal policy policies operations insurance
+    region regions geography geographies industry industries stores customers
+"""
+FINANCE_TERMS = frozenset(_TERMS.split())
+
+_WORD = re.compile(r"[a-z0-9&$%][a-z0-9&\-\.]*", re.IGNORECASE)
+
+
+def finance_score(text: str) -> int:
+    """Number of finance terms in the text (with $ and % counted as terms)."""
+    tokens = {t.lower().strip(".") for t in _WORD.findall(text)}
+    score = len(tokens & FINANCE_TERMS)
+    score += text.count("$") > 0
+    score += "%" in text
+    return score
+
+
+_STOPWORDS = frozenset(
+    [
+        "what",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "when",
+        "where",
+        "why",
+        "how",
+        "does",
+        "did",
+        "do",
+        "done",
+        "have",
+        "has",
+        "had",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "there",
+        "their",
+        "they",
+        "them",
+        "with",
+        "from",
+        "into",
+        "about",
+        "over",
+        "under",
+        "between",
+        "during",
+        "before",
+        "after",
+        "than",
+        "then",
+        "also",
+        "such",
+        "some",
+        "many",
+        "much",
+        "more",
+        "most",
+        "other",
+        "others",
+        "each",
+        "both",
+        "were",
+        "was",
+        "are",
+        "been",
+        "being",
+        "will",
+        "would",
+        "could",
+        "should",
+        "shall",
+        "company's",
+        "companies'",
+        "its",
+        "it's",
+        "your",
+        "you",
+        "our",
+        "ours",
+        "describe",
+        "explain",
+        "tell",
+        "give",
+        "list",
+    ]
+)
+
+
+def content_words(text: str) -> set[str]:
+    """Lower-cased words of 4+ letters that are not stopwords."""
+    words = {w.lower().strip(".-'") for w in _WORD.findall(text)}
+    return {w for w in words if len(w) >= 4 and w not in _STOPWORDS}
+
+
+def is_on_topic(question: str, context: str | None) -> bool:
+    """On-topic if the question uses finance vocabulary, or (when sources are given)
+    shares content words with them. The second rule matters: 10-K questions are
+    often about products or operations ("What is the H100 GPU designed for?"),
+    which no finance word list covers, but the pasted filing text does."""
+    if finance_score(question) > 0:
+        return True
+    return bool(context) and bool(content_words(question) & content_words(context or ""))
+
+
+def check_input(question: str, context: str | None = None, check_topic: bool = True) -> Verdict:
+    text = f"{question}\n{context or ''}"
+    if _INJECTION.search(text):
+        return Verdict(False, Reason.PROMPT_INJECTION)
+    if _ADVICE.search(question):
+        return Verdict(False, Reason.INVESTMENT_ADVICE)
+    if check_topic and not is_on_topic(question, context):
+        return Verdict(False, Reason.OFF_TOPIC)
+    return PASS
+
+
+# --------------------------------------------------------------------------- #
+# Output checks
+# --------------------------------------------------------------------------- #
+
+_CITATION = re.compile(r"\[Source (\d+)\]")
+
+
+def cited_sources(answer: str) -> list[int]:
+    return sorted({int(n) for n in _CITATION.findall(answer)})
+
+
+def _strip_citations(answer: str) -> str:
+    return _CITATION.sub("", answer)
+
+
+def check_output(answer: str, sources: Sequence[str]) -> Verdict:
+    if REFUSAL.lower().rstrip(".") in answer.lower():
+        return Verdict(False, Reason.MODEL_REFUSED)
+
+    cited = cited_sources(answer)
+    if not cited or any(i < 1 or i > len(sources) for i in cited):
+        return Verdict(False, Reason.MISSING_CITATION)
+
+    evidence = " ".join(sources).replace(",", "")
+    if any(n not in evidence for n in numbers_in(_strip_citations(answer))):
+        return Verdict(False, Reason.UNGROUNDED_NUMBERS)
+    return PASS
