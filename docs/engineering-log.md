@@ -4,6 +4,34 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · Exporting the fine-tune: merge worked, Ollama quantization did not
+
+**Goal.** One ~2 GB Q4_K_M file that runs on CPU in the container and in Ollama
+for the eval, so the numbers we report come from the exact weights users get.
+
+**Step 1, merge (worked).** The LoRA adapter was trained on a 4-bit base. Merging
+it into those 4-bit weights would stack two rounds of quantization error (4-bit
+base, then 4-bit again for serving). Instead `training/export.py` merges into the
+original 16-bit weights and saves 16-bit safetensors (`merged/`, 6.4 GB), so the
+only quantization is the final one.
+
+**Step 2, quantize (first try failed).** The plan was to let Ollama import the
+16-bit model and quantize it: `ollama create -q q4_K_M`. The installed Ollama
+refused: `supported types are int4, int8, nvfp4, mxfp4, mxfp8`. Q4_K_M is a
+llama.cpp "K-quant" GGUF format, and this Ollama version no longer offers it when
+importing safetensors. Even if it had, the quantized model would live only
+inside Ollama's store, and the container needs a plain GGUF file.
+
+**Fix.** Do the GGUF step with llama.cpp itself, which is where the format comes
+from: `convert_hf_to_gguf.py` (16-bit safetensors -> f16 GGUF), then the prebuilt
+`llama-quantize` (f16 -> Q4_K_M). Ollama then loads that file with `FROM` in a
+Modelfile that reuses the base model's chat template. Result: one file,
+`models/finsight-ft-Q4_K_M.gguf`, used by both the eval and the container.
+
+**Lesson.** Pin the artifact, not the tool: the deliverable is a GGUF file with a
+known quantization, produced by the reference implementation, and every runtime
+loads that same file.
+
 ## 2026-12-19 · First QLoRA fine-tune (qlora-r16-v1)
 
 **Setup.** Llama 3.2 3B Instruct (unsloth 4-bit), LoRA r16/alpha16 on all 7
