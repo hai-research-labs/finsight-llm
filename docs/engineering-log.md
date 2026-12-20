@@ -4,6 +4,29 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · Uncited figures are now attributed by code (improved)
+
+**Symptom.** Missing citations hid more answers than anything else: 33 of 112
+in the RAG baseline, e.g. a correct 3M capex figure with no `[Source n]` tag.
+
+**Fix.** If an answer has no citation, the service checks which retrieved
+source contains *all* of its figures (years ignored) and cites that one. An
+invented figure is in no source, so it is still blocked; prose without figures
+is not attributed (`guardrails.attribute_citation`; tests
+`test_uncited_figures_are_attributed_to_the_source_that_holds_them`,
+`test_attribution_never_rescues_an_invented_figure`).
+
+**Result (base, RAG, 112 questions, identical model answers).**
+
+| | baseline | + computed numbers | + attribution |
+|---|---|---|---|
+| answers shown | 38 | 49 | **54** |
+| shown and correct | 9 | 11 | **14** |
+| blocked: missing citation | 33 | 33 | 28 |
+
+Correct answers shown went from 9 to 14 without touching the model. Most shown
+answers that are wrong come from retrieval handing the model the wrong page.
+
 ## 2026-12-19 · Output guardrail: computed numbers are no longer blocked (fixed, with a caveat)
 
 **Symptom.** Correct calculations such as `123,216 / 391,035 = 31.5%` were
