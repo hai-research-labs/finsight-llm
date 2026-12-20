@@ -1,0 +1,9 @@
+# Only what the image needs: pyproject, lock, src, and the built library index.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!data/library/index/
+**/__pycache__

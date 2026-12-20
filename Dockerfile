@@ -1,0 +1,82 @@
+# syntax=docker/dockerfile:1.7
+# finsight-llm: FastAPI + llama.cpp (CPU) + 10-K library, in one image.
+#
+#   docker build -t finsight-llm .
+#   docker run -p 7860:7860 finsight-llm
+#
+# Model and embedding weights are baked in at build time, so the container
+# starts without network access and every instance serves identical weights.
+
+ARG PYTHON_VERSION=3.12
+
+# ---------------------------------------------------------------- builder ----
+FROM python:${PYTHON_VERSION}-slim AS builder
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /bin/uv
+
+# llama-cpp-python compiles llama.cpp from source: needs a C/C++ toolchain.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential cmake git \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+# Portable CPU build (no -march=native), so the image runs on any x86-64 host.
+ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_BLAS=OFF"
+WORKDIR /app
+
+# Dependencies first (cached layer), then the project itself.
+COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-default-groups --group llamacpp --no-install-project
+COPY src ./src
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-default-groups --group llamacpp --no-editable
+
+# ---------------------------------------------------------------- weights ----
+FROM python:${PYTHON_VERSION}-slim AS weights
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+ARG MODEL_REPO=bartowski/Llama-3.2-3B-Instruct-GGUF
+ARG MODEL_FILE=Llama-3.2-3B-Instruct-Q4_K_M.gguf
+ARG DOWNLOAD_WEIGHTS=1
+COPY --from=builder /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH" FASTEMBED_CACHE_PATH=/weights/fastembed
+RUN mkdir -p /weights/models /weights/fastembed \
+ && if [ "$DOWNLOAD_WEIGHTS" = "1" ]; then \
+      python -c "from huggingface_hub import hf_hub_download as d; d('${MODEL_REPO}', '${MODEL_FILE}', local_dir='/weights/models')" \
+   && python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')" ; \
+    fi
+
+# ---------------------------------------------------------------- runtime ----
+FROM python:${PYTHON_VERSION}-slim AS runtime
+ARG MODEL_FILE=Llama-3.2-3B-Instruct-Q4_K_M.gguf
+
+# libgomp: OpenMP runtime used by llama.cpp.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
+# Non-root user with uid 1000 (what Hugging Face Spaces expects).
+RUN useradd --create-home --uid 1000 app
+WORKDIR /app
+
+COPY --from=builder --chown=app:app /app/.venv /app/.venv
+COPY --from=weights --chown=app:app /weights /weights
+COPY --chown=app:app data/library/index /app/data/library/index
+
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PORT=7860 \
+    FASTEMBED_CACHE_PATH=/weights/fastembed \
+    HF_HUB_OFFLINE=1 \
+    FINSIGHT_BACKEND=llamacpp \
+    FINSIGHT_GGUF_PATH=/weights/models/${MODEL_FILE} \
+    FINSIGHT_LIBRARY_DIR=/app/data/library/index
+
+USER app
+EXPOSE 7860
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/health', timeout=4)"
+
+# --proxy-headers: behind a load balancer, rate limits apply to the real client IP.
+CMD ["sh", "-c", "uvicorn finsight.api:create_app --factory --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*' --workers 1"]
