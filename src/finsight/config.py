@@ -22,10 +22,14 @@ class Settings(BaseSettings):
     # "ollama" for local development (uses your GPU through Ollama),
     # "llamacpp" inside the container (CPU), "fake" for tests and UI work.
     backend: Literal["ollama", "llamacpp", "fake"] = "ollama"
+    # Which weights to serve. "base" until a fine-tune beats it on the same eval
+    # (docs/engineering-log.md); switching is this one setting, no code change.
     model_variant: Literal["base", "finetuned"] = "base"
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
     gguf_path: Path = MODELS_DIR / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+    finetuned_ollama_model: str = "finsight-qlora-r16-v3"
+    finetuned_gguf_path: Path = MODELS_DIR / "qlora-r16-v3-Q4_K_M.gguf"
     # Fits a 12,000-character paste (table-heavy text can reach ~4k tokens) plus
     # the system prompt and 256 new tokens. Llama 3.2 supports far more.
     n_ctx: int = 8192

@@ -135,3 +135,33 @@ def test_output_list_numbering_does_not_hide_real_numbers() -> None:
     assert bad.reason is Reason.UNGROUNDED_NUMBERS
     # a made-up number at the end of a sentence is not list numbering
     assert check_output("It grew 9. [Source 1]", sources).reason is Reason.UNGROUNDED_NUMBERS
+
+
+TABLE = ["Total net sales 391,035 383,285. Operating income 123,216 114,301."]
+
+
+def test_output_accepts_computed_ratios_and_growth() -> None:
+    margin = "Operating margin = 123,216 / 391,035 = 31.5%. [Source 1]"
+    assert check_output(margin, TABLE).ok
+    growth = "Revenue grew (391,035 - 383,285) / 383,285 = 2.0% year over year. [Source 1]"
+    assert check_output(growth, TABLE).ok
+    diff = "Operating income rose by 8,915 million, from 114,301 to 123,216. [Source 1]"
+    assert check_output(diff, TABLE).ok
+
+
+def test_output_accepts_chained_steps_and_unit_changes() -> None:
+    sources = ["Inventories 2,721 2,667. Cost of products sold 26,076."]
+    chain = (
+        "Average inventory = (2,721 + 2,667) / 2 = 2,694; "
+        "turnover = 26,076 / 2,694 = 9.68. [Source 1]"
+    )
+    assert check_output(chain, sources).ok
+    billions = "Capital expenditure was 4,625 million, about $4.6 billion. [Source 1]"
+    assert check_output(billions, ["Capital spending 4,625"]).ok
+
+
+def test_output_still_blocks_numbers_that_do_not_follow() -> None:
+    wrong = "Operating margin = 123,216 / 391,035 = 35.2%. [Source 1]"
+    assert check_output(wrong, TABLE).reason is Reason.UNGROUNDED_NUMBERS
+    bare = "The operating margin was 31.5%. [Source 1]"  # operands not shown: unverifiable
+    assert check_output(bare, TABLE).reason is Reason.UNGROUNDED_NUMBERS

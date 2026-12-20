@@ -147,8 +147,9 @@ class LlamaCppLLM:
 def build_llm(settings: Settings) -> LLM:
     if settings.backend == "fake":
         return FakeLLM()
+    finetuned = settings.model_variant == "finetuned"
     if settings.backend == "ollama":
-        return OllamaLLM(
-            settings.ollama_url, settings.ollama_model, settings.request_timeout_s, settings.n_ctx
-        )
-    return LlamaCppLLM(str(settings.gguf_path), settings.n_ctx, settings.n_threads)
+        model = settings.finetuned_ollama_model if finetuned else settings.ollama_model
+        return OllamaLLM(settings.ollama_url, model, settings.request_timeout_s, settings.n_ctx)
+    gguf = settings.finetuned_gguf_path if finetuned else settings.gguf_path
+    return LlamaCppLLM(str(gguf), settings.n_ctx, settings.n_threads)
