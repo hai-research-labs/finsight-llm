@@ -4,6 +4,83 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · Live demo: timeouts (fixed), then "revenue" vs "net sales" (open)
+
+**Symptom 1: every answer timed out** on the Space ("The model took too long",
+> 120 s), while the same image answered in ~26 s on a laptop.
+
+**Cause.** The Space gets 2 vCPUs, but the container sees all of the host's
+cores. With no thread count set, llama.cpp started one thread per visible core,
+and they fought over 2 CPUs.
+
+**Fix.** `FINSIGHT_N_THREADS=2` (Space variable, then the Dockerfile default).
+**Result:** 16 s per answer on the Space.
+
+**Symptom 2: "What was Apple's total revenue in fiscal 2026?" was refused**
+(`model_refused`), though an earlier local run answered $478,834 million.
+
+**First hypothesis, disproved.** Fewer threads change the order of float sums in
+llama.cpp and could flip a borderline greedy decision. Tested: the local image
+refused with 2 threads *and* with default threads, so threads were not the cause.
+
+**Real cause, found by looking at what the model saw** (`scripts/debug_answer.py`
+prints the retrieved passages and the raw output). Retrieval was right:
+Source 4 contained `Total net sales | $478,834`. The model failed twice:
+1. It anchored on Source 1 (the balance sheet) and ignored the others; small
+   models favour what comes first.
+2. Vocabulary mismatch: the question says *revenue*, Apple says *net sales*.
+   The model wrote that revenue "is not explicitly stated", guessed revenue =
+   total assets, then refused.
+
+The output guardrails did their job here: a confused answer became an honest
+refusal instead of a wrong number on screen.
+
+**Tried fix.** Two sentences in the shared system prompt (`prompts.py`): check
+every source, not only the first; filings name items differently (revenue = net
+sales / total net sales, profit = net income). On the Apple question it worked:
+the model found $478,834 million and explained revenue = total net sales
+(though it cited Source 3 instead of 4, see below).
+
+**Result on the full eval (base llama3.2:3b, 112 questions): rejected.**
+
+| | old prompt | new prompt |
+|---|---|---|
+| oracle number_match | **48.3%** | 41.6% |
+| RAG number_match | **25.8%** | 22.5% |
+| oracle cited | 66% | 77% |
+| RAG refused | 22% | 20% |
+
+It cited more often and refused a little less, but got fewer numbers right in
+both modes, so the prompt change was reverted. A fix that clearly repairs the
+one question you are looking at can still make the system worse overall; only
+the eval shows that. (89 numeric questions: the drop is 6 oracle / 3 RAG
+answers, small but in the same direction in both modes.)
+
+**Still open.**
+- The demo question ("revenue" vs "net sales") is still refused by base.
+  Candidates, each to be checked on the eval: put the passage holding the
+  query's synonym first, or the v3 fine-tune.
+- Citation precision: the guardrail checks a figure is in *some* source, not
+  in the *cited* one. Next guardrail item: verify figure-to-cited-source and
+  relabel or block.
+
+## 2026-12-19 · Going live on Hugging Face Spaces: five deploy failures (fixed)
+
+The Docker image built and answered locally; getting the same image onto a
+Hugging Face Docker Space failed five different ways before it went live.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `WinError 10054` (connection reset) from Python on Windows | Something on the Windows network path (security / network software) resets TLS to huggingface.co; Docker and WSL reach it fine | Run `scripts/deploy_space.py` inside a throwaway `python:3.12-slim` container |
+| `401 Invalid username or password` | Token was revoked / not set in that shell | New token, read with `Read-Host -MaskInput`, checked with `hf auth whoami` |
+| `403 no rights to create a space` | Fine-grained token has no write scopes by default | Classic **Write** token |
+| `402 Payment Required` | HF now requires PRO for Docker Spaces on cpu-basic | Subscribed to PRO (fixed monthly cost, so abuse cannot run up a bill) |
+| Build `exit 137 OOMKilled` while compiling `llama-cpp-python` | CMake compiles one llama.cpp file per core; the HF builder has far less RAM than a laptop | `ENV CMAKE_BUILD_PARALLEL_LEVEL=2` in the Dockerfile builder stage |
+
+**Result.** Space `yogasuhas/finsight-llm` running (Uvicorn on 7860, `/health`
+ok). Lesson: "works in Docker locally" proves the image, not the build host;
+the build host's memory is part of the environment.
+
 ## 2026-12-19 · Uncited figures are now attributed by code (improved)
 
 **Symptom.** Missing citations hid more answers than anything else: 33 of 112

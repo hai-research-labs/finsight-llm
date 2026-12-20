@@ -21,6 +21,9 @@ RUN apt-get update \
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 # Portable CPU build (no -march=native), so the image runs on any x86-64 host.
 ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_BLAS=OFF"
+# Compile with 2 jobs, not one per core: the HF Spaces builder has little RAM and
+# a fully parallel llama.cpp build was OOM-killed (exit 137) there.
+ENV CMAKE_BUILD_PARALLEL_LEVEL=2
 WORKDIR /app
 
 # Dependencies first (cached layer), then the project itself.
@@ -71,7 +74,11 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HF_HUB_OFFLINE=1 \
     FINSIGHT_BACKEND=llamacpp \
     FINSIGHT_GGUF_PATH=/weights/models/${MODEL_FILE} \
-    FINSIGHT_LIBRARY_DIR=/app/data/library/index
+    FINSIGHT_LIBRARY_DIR=/app/data/library/index \
+    # The container sees every host core but may only get a few (HF cpu-basic: 2).
+    # Too many llama.cpp threads on 2 vCPUs made answers time out (>120 s -> 16 s).
+    # Override with -e FINSIGHT_N_THREADS=... on bigger machines.
+    FINSIGHT_N_THREADS=2
 
 USER app
 EXPOSE 7860
