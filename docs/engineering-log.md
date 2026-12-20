@@ -4,6 +4,76 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · Fine-tune v2: closer, still below base (template overfitting)
+
+**Setup.** v2 data (`build_sft_v2.py`): 874 XBRL-verified answers + 104 honest
+refusals over retrieved 10-K chunks from 50 companies, plus 419 v1 examples.
+175 steps, 34 min. Same FinanceBench harness as before.
+
+| oracle (112 q) | base | v1 | v2 |
+|---|---|---|---|
+| number_match | **48.3%** | 20.2% | 30.3% |
+| refused | 10% | 62% | 21% |
+| cited a source | 66% | 25% | **79%** |
+
+| RAG (112 q) | base | v1 | v2 |
+|---|---|---|---|
+| number_match | **25.8%** | 13.5% | 16.9% |
+
+**What improved.** Over-refusal mostly fixed (62% -> 21%), and v2 cites a
+source more often than base. Honest refusal labels mattered: an earlier build
+labelled 18 of 75 refusals wrongly (the number was in the sources, written
+differently); those were dropped before training.
+
+**Why it still loses (19 questions base got right, 3 the other way).**
+- Template copying: training answers were one-line formulas, so v2 forces every
+  question into "a / b = x". For "net working capital" it wrote
+  `19,815 - 13,997` and never stated 5,818; for a 3-term formula it dropped
+  terms; for inventory turnover it used the wrong operands.
+- Lost step-by-step reasoning: base answers average 464 characters and work
+  through the steps; v2 averages 110. Arithmetic itself was rarely the
+  problem (3 of 22 checked calculations wrong); choosing the right numbers and
+  formula was.
+- Units: asked "in USD billions", v2 answered "$4,625 million" (all training
+  answers were in millions).
+
+**Lesson.** SFT teaches the *form* of the answers you show it. Hand-written
+terse templates removed the reasoning the base model already had. The next
+design keeps the base model's own reasoning: generate base answers on these
+prompts and keep only those verified correct against XBRL (rejection-sampling
+self-distillation), so training adds grounding without replacing reasoning.
+
+**Decision.** v2 fails the gate (30.3% < 48.3%). Base stays in production.
+
+## 2026-12-19 · Why the fine-tune lost: SFT worked, the data did not match the task
+
+**Question.** Was the training setup broken, or did it learn the wrong task?
+
+**Test.** `scripts/eval_sft_val.py`: base vs fine-tune on 300 held-out
+validation examples, same shape as training, from 7 companies never trained on.
+
+| held-out val (300) | base | fine-tune |
+|---|---|---|
+| cites the right source | 82% | **95%** |
+| wrong refusals | 8.5% | **1.2%** |
+| correct refusals | 86% | **93%** |
+| token F1 | 0.58 | **0.69** |
+| number match | 94.5% | 92.1% |
+
+**Conclusion.** In distribution, the fine-tune is clearly better at what SFT
+should teach (citing, refusing correctly, concise answers). The same model
+refuses 1.2% of short-paragraph questions but 62% of FinanceBench questions:
+distribution shift, not a broken pipeline. So a v2 has evidence behind it.
+
+**v2 design (`scripts/build_sft_v2.py`, `finsight/data/sft_v2.py`).** Make
+training look like serving: prompts are the top-4 chunks from our own
+retriever over real 10-Ks (tables included); gold numbers come from SEC XBRL
+data, so answers are correct by construction; direct metrics plus computed ones
+(margins, growth, free cash flow, current ratio) with the calculation shown;
+refusal only when the number is truly absent from the retrieved chunks; no
+FinanceBench company in training; 30% v1 examples mixed in. Gate unchanged:
+beat base's 48.3% oracle number_match or do not ship.
+
 ## 2026-12-19 · The fine-tune lost to the base model (negative result)
 
 **Setup.** Same harness, same 112 FinanceBench 10-K questions, same decoding;

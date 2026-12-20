@@ -16,6 +16,7 @@ TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 EXTRA_URL = "https://data.sec.gov/submissions/{name}"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{document}"
+FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 
 
 @dataclass(frozen=True)
@@ -104,3 +105,8 @@ class EdgarClient:
 
     def fetch_html(self, ref: FilingRef) -> str:
         return self._get(ref.url).text
+
+    def company_facts(self, cik: int) -> dict[str, Any]:
+        """All XBRL facts the company has reported (every 10-K/10-Q), as JSON."""
+        facts: dict[str, Any] = self._get(FACTS_URL.format(cik=cik)).json()
+        return facts
