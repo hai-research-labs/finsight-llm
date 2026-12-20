@@ -165,3 +165,16 @@ def test_output_still_blocks_numbers_that_do_not_follow() -> None:
     assert check_output(wrong, TABLE).reason is Reason.UNGROUNDED_NUMBERS
     bare = "The operating margin was 31.5%. [Source 1]"  # operands not shown: unverifiable
     assert check_output(bare, TABLE).reason is Reason.UNGROUNDED_NUMBERS
+
+
+def test_attribute_citation_only_for_uncited_figures_found_in_one_source() -> None:
+    from finsight.guardrails import attribute_citation
+
+    sources = ["Net sales 391,035 in fiscal 2024.", "Employees: 164,000."]
+    assert attribute_citation("Net sales were 391,035 in 2024.", sources).endswith("[Source 1]")
+    already = "Net sales were 391,035. [Source 2]"
+    assert attribute_citation(already, sources) == already  # the model's own tag is kept
+    prose = "The company designs phones."
+    assert attribute_citation(prose, sources) == prose  # nothing to verify against
+    mixed = "Net sales were 391,035 and 164,000 people work there."
+    assert attribute_citation(mixed, sources) == mixed  # no single source holds both

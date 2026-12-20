@@ -12,7 +12,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from finsight.guardrails import Reason, Verdict, check_input, check_output, cited_sources
+from finsight.guardrails import (
+    Reason,
+    Verdict,
+    attribute_citation,
+    check_input,
+    check_output,
+    cited_sources,
+)
 from finsight.llm import LLM, DecodingParams
 from finsight.prompts import build_messages
 from finsight.schemas import AskRequest, AskResponse, Citation, Filters
@@ -88,12 +95,13 @@ class AnswerService:
             return respond(verdict.message, [], verdict)
 
         generation = self.llm.generate(build_messages(req.question, sources), self.params)
+        text = attribute_citation(generation.text, sources)
 
-        out = check_output(generation.text, sources)
+        out = check_output(text, sources)
         if not out.ok and self.enforce_output_checks:
             return respond(out.message, passages, out)
         # With checks off (evaluation), keep the raw answer but still report the reason.
-        return respond(generation.text, passages, out)
+        return respond(text, passages, out)
 
 
 def _citations(answer: str, passages: Sequence[Passage]) -> list[Citation]:

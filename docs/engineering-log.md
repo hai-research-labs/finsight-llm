@@ -4,6 +4,34 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-19 · Output guardrail: computed numbers are no longer blocked (fixed, with a caveat)
+
+**Symptom.** Correct calculations such as `123,216 / 391,035 = 31.5%` were
+refused as `ungrounded_numbers`, because 31.5 does not appear in the filing.
+
+**Fix.** A number counts as grounded if it is in the sources, or follows from
+grounded numbers written in the same answer by one arithmetic step (ratio, %,
+growth, difference, sum, average, thousand/million/billion scaling); steps can
+chain. Wrong results and bare unexplained figures are still blocked
+(`guardrails.py`; tests `test_output_accepts_computed_ratios_and_growth`,
+`..._chained_steps_and_unit_changes`, `..._still_blocks_numbers_that_do_not_follow`).
+
+**Result (base model, RAG, same 112 questions, identical answers).**
+
+| | before | after |
+|---|---|---|
+| blocked as ungrounded | 16 | **5** |
+| answers shown | 38 | **49** |
+| shown and correct | 9 | 11 |
+
+**Caveat, honestly.** Of the 11 answers it unblocked, only 2 are correct. The
+other 9 do valid arithmetic on the wrong inputs (wrong line item, wrong year)
+or answer in another unit (80.11% vs gold 0.8). The check verifies that the
+math follows from the filing, not that the right numbers were chosen. That is
+the job of retrieval and the model, which remain the bottleneck: 33 answers are
+blocked for missing citations and 25 are refusals, mostly when retrieval missed
+the right page.
+
 ## 2026-12-19 · Fine-tune v2: closer, still below base (template overfitting)
 
 **Setup.** v2 data (`build_sft_v2.py`): 874 XBRL-verified answers + 104 honest
