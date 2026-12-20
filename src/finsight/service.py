@@ -112,3 +112,17 @@ def _citations(answer: str, passages: Sequence[Passage]) -> list[Citation]:
             text = p.text if len(p.text) <= 400 else p.text[:400] + "..."
             out.append(Citation(tag=f"Source {i}", text=text, source=p.source))
     return out
+
+
+def library_contents(retriever: Retriever) -> list[dict[str, object]]:
+    """Companies and fiscal years the retriever can answer about ([] without a library)."""
+    index = getattr(retriever, "index", None)
+    if index is None:
+        return []
+    years: dict[tuple[str, str], set[int]] = {}
+    for c in index.chunks:
+        years.setdefault((c.ticker, c.company), set()).add(c.fiscal_year)
+    return [
+        {"ticker": t, "company": name, "fiscal_years": sorted(y)}
+        for (t, name), y in sorted(years.items())
+    ]

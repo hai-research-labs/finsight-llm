@@ -19,7 +19,7 @@ from finsight.config import Settings, get_settings
 from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
 from finsight.schemas import AskRequest, AskResponse
-from finsight.service import AnswerService, NoRetriever, Retriever
+from finsight.service import AnswerService, NoRetriever, Retriever, library_contents
 
 log = logging.getLogger("finsight")
 
@@ -108,16 +108,7 @@ def create_app(
     def library(request: Request) -> list[dict[str, object]]:
         """Companies and fiscal years available for questions without pasted context."""
         service: AnswerService = request.app.state.service
-        index = getattr(service.retriever, "index", None)
-        if index is None:
-            return []
-        years: dict[tuple[str, str], set[int]] = {}
-        for c in index.chunks:
-            years.setdefault((c.ticker, c.company), set()).add(c.fiscal_year)
-        return [
-            {"ticker": t, "company": name, "fiscal_years": sorted(y)}
-            for (t, name), y in sorted(years.items())
-        ]
+        return library_contents(service.retriever)
 
     @app.post("/ask", response_model=AskResponse)
     async def ask(req: AskRequest, request: Request) -> AskResponse:

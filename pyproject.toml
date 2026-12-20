@@ -37,9 +37,13 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.8",
 ]
+# MCP server (python -m finsight.mcp_server). Not in the web image.
+mcp = [
+    "mcp>=2.4",
+]
 
 [tool.uv]
-default-groups = ["data", "dev"]
+default-groups = ["data", "dev", "mcp"]
 
 [build-system]
 requires = ["hatchling"]

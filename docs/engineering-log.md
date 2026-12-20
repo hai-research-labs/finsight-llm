@@ -4,6 +4,56 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-20 · MCP server: finsight as a tool for agents (added)
+
+**What.** `finsight.mcp_server` (official `mcp` SDK 2.4, where `FastMCP` became
+`MCPServer`) exposes `ask_10k`, `search_filings` and `list_library` over stdio.
+It reuses `AnswerService`, the retriever and the guardrails, so an agent gets
+the same answers as the chat page; `/library` and `list_library` share one
+function. Model and index load on the first tool call.
+
+**Tested.** `tests/unit/test_mcp_server.py` talks to the server through a real
+in-process MCP client (tools listed, filters, k capped at 10, citations,
+advice refusal kept). A stdio subprocess session was checked by hand. Live,
+from Claude Desktop: "Microsoft's cloud revenue growth in FY2023" -> Claude
+called the tools and answered +22% to $111.6B; every figure (Azure +29%,
+server products +19% / $80.0B, Intelligent Cloud +17% / $87.9B, FY2022 $91.4B)
+matched the FY2023 10-K passages finsight returned.
+
+**Not done on purpose.** No public `/mcp` endpoint on the Space yet: it would
+bypass the per-IP rate limits that protect `/ask`.
+
+**Gotchas.** Claude Desktop ignores the whole config if the JSON is invalid
+(the `mcpServers` block must be inside the single top-level object). On this
+Windows machine a global `SSLKEYLOGFILE` crashed Python (`OPENSSL_Applink`).
+
+## 2026-12-20 · Continuous delivery to the Space (added)
+
+**Before.** Deploying = uploading source to Hugging Face, which rebuilt the
+image on its own (small) builder: slow, OOM-prone, and not the image we tested.
+
+**Now** (`.github/workflows/deploy.yml`, `scripts/space_release.py`): after CI
+passes on main, build the image once (tagged with the commit), smoke-test it on
+the runner (health reports the commit, advice refused, one real answer), push
+it to GHCR, set the Space's Dockerfile to `FROM ghcr.io/...:<sha>`, then wait
+until the live `/health` reports the new commit and a real question is
+answered. On failure the previous image line is restored (automatic rollback);
+a manual run with an old SHA redeploys it without rebuilding.
+
+**Enablers.** `/health` reports `commit` (build arg `GIT_SHA`), so a deploy can
+tell the new version from the old one. The 63 MB 10-K index is not in git; it
+is published as a versioned HF dataset (`scripts/publish_index.py`) and pinned
+by revision in the Dockerfile, so CI can build the image from git alone.
+
+**First run.** Build ~20 min uncached (llama.cpp compile), smoke test passed
+(commit reported, advice refused, Netflix 2017 risks answered), then stopped at
+"image is public": GHCR creates packages private. Made public, re-ran failed
+jobs (no rebuild): Space deployed and verified in ~5 min, `/health` reporting
+`e6926ec`. Open: the live Space *refused* the Netflix question that the runner
+(4 threads) answered; verify only requires a non-empty reply, so a refusal
+passes. Same flavour as the Apple refusal: answers on the edge flip between
+machines. Tighten verify to a question the base model answers reliably.
+
 ## 2026-12-19 · Live demo: timeouts (fixed), then "revenue" vs "net sales" (open)
 
 **Symptom 1: every answer timed out** on the Space ("The model took too long",
