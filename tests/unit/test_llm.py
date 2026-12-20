@@ -26,6 +26,12 @@ def test_build_llm_fake_and_ollama() -> None:
     assert build_llm(Settings(backend="ollama", ollama_model="m")).name == "ollama:m"
 
 
+def test_model_variant_switches_weights_without_code_changes() -> None:
+    ft = Settings(backend="ollama", model_variant="finetuned", finetuned_ollama_model="ft")
+    assert build_llm(ft).name == "ollama:ft"
+    assert build_llm(Settings(backend="ollama", model_variant="base")).name == "ollama:llama3.2:3b"
+
+
 def test_ollama_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, str] = {}
 

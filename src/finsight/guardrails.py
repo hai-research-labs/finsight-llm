@@ -6,7 +6,8 @@ Input (before the model, so bad requests cost no GPU/CPU time):
     3. off-topic questions          -> lexical finance-topic score
 
 Output (after the model, so wrong answers are not shown as facts):
-    4. numeric grounding: every number in the answer appears in the sources
+    4. numeric grounding: every number in the answer appears in the sources, or is
+       computed from numbers that do (ratios, margins, growth, sums, averages)
     5. citations: an answer must cite a source that exists
 """
 
@@ -244,6 +245,64 @@ def _strip_list_markers(answer: str) -> str:
     return _LIST_MARKER.sub(r"\1 ", answer)
 
 
+# --- computed numbers ---------------------------------------------------------
+# A correct "operating margin = 123,216 / 391,035 = 31.5%" contains 31.5, which is
+# not in the filing. Blocking it hid correct answers (engineering log, RAG
+# baseline), so a number also counts as grounded when it follows from two
+# grounded numbers of the same answer by one arithmetic step. Chains work
+# (average first, then a ratio), but the operands must be written in the answer:
+# a bare "the margin was 31.5%" stays unverifiable and is still blocked.
+
+
+def _value(token: str) -> float:
+    return float(token)
+
+
+def _decimals(token: str) -> int:
+    return len(token.split(".")[1]) if "." in token else 0
+
+
+def _one_step(a: float, b: float) -> list[float]:
+    out = [a + b, a - b, b - a, (a + b) / 2, a * b]
+    if b:
+        out += [a / b, 100 * a / b, 100 * (a - b) / b]
+    if a:
+        out += [b / a, 100 * b / a, 100 * (b - a) / a]
+    return out
+
+
+def _scaled(a: float) -> list[float]:
+    """Unit changes: 4,625 (millions) <-> 4.6 (billions); 0.315 <-> 31.5%."""
+    return [a / 1000, a * 1000, a / 100, a * 100]
+
+
+def _matches(target: float, decimals: int, candidate: float) -> bool:
+    rounding = 0.5 * 10 ** (-decimals)  # "2.0%" may be a rounded 2.02
+    return abs(candidate - target) <= max(rounding, 0.01 * abs(target))
+
+
+def ungrounded_numbers(answer_numbers: Sequence[str], evidence: str) -> list[str]:
+    """Numbers of the answer that are neither in the evidence nor computed from
+    numbers that are. `evidence` must have its thousands separators removed."""
+    grounded = [n for n in answer_numbers if n in evidence]
+    pending = [n for n in answer_numbers if n not in evidence]
+    known = [_value(n) for n in grounded]
+    changed = True
+    while pending and changed:
+        changed = False
+        for token in list(pending):
+            target, dec = _value(token), _decimals(token)
+            candidates = [c for a in known for c in _scaled(a)]
+            candidates += [
+                c for i, a in enumerate(known) for b in known[i + 1 :] for c in _one_step(a, b)
+            ]
+            if any(_matches(target, dec, c) for c in candidates):
+                pending.remove(token)
+                known.append(target)
+                changed = True
+    return pending
+
+
 def check_output(answer: str, sources: Sequence[str]) -> Verdict:
     if REFUSAL.lower().rstrip(".") in answer.lower():
         return Verdict(False, Reason.MODEL_REFUSED)
@@ -253,6 +312,7 @@ def check_output(answer: str, sources: Sequence[str]) -> Verdict:
         return Verdict(False, Reason.MISSING_CITATION)
 
     evidence = " ".join(sources).replace(",", "")
-    if any(n not in evidence for n in numbers_in(_strip_list_markers(_strip_citations(answer)))):
+    numbers = numbers_in(_strip_list_markers(_strip_citations(answer)))
+    if ungrounded_numbers(numbers, evidence):
         return Verdict(False, Reason.UNGROUNDED_NUMBERS)
     return PASS
