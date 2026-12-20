@@ -295,6 +295,8 @@ def edgar_handler(request: httpx.Request) -> httpx.Response:
         )
     if request.url.path.endswith("aapl-20230930.htm"):
         return httpx.Response(200, text="<p>10-K body</p>")
+    if request.url.path == "/api/xbrl/companyfacts/CIK0000320193.json":
+        return httpx.Response(200, json={"cik": 320193, "facts": {"us-gaap": {}}})
     return httpx.Response(404)
 
 
@@ -305,6 +307,7 @@ def test_edgar_finds_and_fetches_10k() -> None:
     assert (ref.fiscal_year, ref.accession) == (2023, "0000320193-23-000106")
     assert ref.url.endswith("/320193/000032019323000106/aapl-20230930.htm")
     assert "10-K body" in client.fetch_html(ref)
+    assert client.company_facts(ref.cik)["cik"] == 320193
     assert client.find_10k("AAPL", 2022).primary_document == "aapl-20220924.htm"
     with pytest.raises(EdgarError):
         client.find_10k("AAPL", 2010)

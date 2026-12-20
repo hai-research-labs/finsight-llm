@@ -32,7 +32,6 @@ from unsloth import FastLanguageModel
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_OLLAMA_MODEL = "llama3.2:3b"
-GGUF_NAME = "finsight-ft-Q4_K_M.gguf"  # written to models/ by llama-quantize
 STOP_TOKENS = ["<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"]
 
 
@@ -65,6 +64,11 @@ def write_modelfile(run_dir: Path, gguf: Path) -> Path:
     return path
 
 
+def rel(path: Path) -> str:
+    """Repo-relative path with backslashes, ready to paste into PowerShell."""
+    return str(path.relative_to(ROOT)).replace("/", "\\")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Merge LoRA adapter for Ollama/GGUF")
     parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train.yaml")
@@ -86,13 +90,20 @@ def main() -> None:
         load_in_4bit=True,
     )
     model.save_pretrained_merged(str(merged_dir), tokenizer, save_method="merged_16bit")
-    gguf = ROOT / "models" / GGUF_NAME
+    # v1 predates this naming and is models/finsight-ft-Q4_K_M.gguf
+    gguf = ROOT / "models" / f"{run_name}-Q4_K_M.gguf"
+    f16 = ROOT / "models" / f"{run_name}-f16.gguf"
     modelfile = write_modelfile(run_dir, gguf)
 
     print(f"Merged model: {merged_dir}")
     print(f"Modelfile:    {modelfile} (FROM {gguf.name})")
-    print("Next: convert + quantize to that GGUF (training/README.md), then")
-    print(f"      ollama create finsight-ft -f {modelfile.relative_to(ROOT)}")
+    print("Next (PowerShell, repo root):")
+    print(
+        "  uv run --project training --with sentencepiece python "
+        f"..\\llama.cpp\\convert_hf_to_gguf.py {rel(merged_dir)} --outtype f16 --outfile {rel(f16)}"
+    )
+    print(f"  ..\\llama-bin\\llama-quantize.exe {rel(f16)} {rel(gguf)} Q4_K_M")
+    print(f"  ollama create finsight-{run_name} -f {rel(modelfile)}")
 
 
 if __name__ == "__main__":
