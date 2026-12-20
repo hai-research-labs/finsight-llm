@@ -1,0 +1,160 @@
+name: Deploy
+
+# Continuous delivery to the Hugging Face Space.
+#   main is green in CI -> build the image once -> smoke-test that exact image
+#   -> push it to GHCR tagged with the commit -> point the Space at it
+#   -> wait until the Space serves that commit and answers -> else roll back.
+# Manual run (Actions tab -> Deploy -> Run workflow) with a commit SHA
+# redeploys that commit: this is also how to roll back by hand.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full commit SHA to deploy (empty = latest main)"
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+# One deploy at a time; never cancel one half-way.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/hai-research-labs/finsight-llm
+  SPACE: yogasuhas/finsight-llm
+  SPACE_URL: https://yogasuhas-finsight-llm.hf.space
+
+jobs:
+  image:
+    # Only after CI passed on main (or when started by hand).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - name: Pick the commit
+        id: sha
+        run: echo "sha=${{ inputs.sha || github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Already built? (redeploy / rollback skips the build)
+        id: exists
+        run: |
+          if docker manifest inspect "$IMAGE:${{ steps.sha.outputs.sha }}" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free disk space (image + build cache need ~15 GB)
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.exists.outputs.found == 'false'
+
+      - name: Build
+        if: steps.exists.outputs.found == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}:${{ steps.sha.outputs.sha }}
+          build-args: GIT_SHA=${{ steps.sha.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test the image (real model, on the runner)
+        if: steps.exists.outputs.found == 'false'
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          docker run -d --name app -p 7860:7860 -e FINSIGHT_N_THREADS=4 "$IMAGE:$SHA"
+          for i in $(seq 1 60); do
+            curl -fsS localhost:7860/health > health.json 2>/dev/null && break
+            sleep 5
+          done
+          cat health.json
+          test "$(jq -r .commit health.json)" = "$SHA"
+          curl -fsS localhost:7860/ask -H 'Content-Type: application/json' \
+            -d '{"question":"Should I buy Apple stock?"}' > advice.json
+          cat advice.json
+          test "$(jq -r .reason advice.json)" = "investment_advice"
+          curl -fsS --max-time 300 localhost:7860/ask -H 'Content-Type: application/json' \
+            -d '{"question":"What were Netflix main risk factors in 2017?"}' > answer.json
+          cat answer.json
+          test -n "$(jq -r .answer answer.json)"
+
+      - name: Container logs
+        if: failure()
+        run: docker logs app || true
+
+      - name: Push the tested image
+        if: steps.exists.outputs.found == 'false'
+        run: docker push "$IMAGE:${{ steps.sha.outputs.sha }}"
+
+      - name: Check the image is public (the Space pulls it without credentials)
+        run: |
+          docker logout ghcr.io
+          if ! docker manifest inspect "$IMAGE:${{ steps.sha.outputs.sha }}" > /dev/null; then
+            echo "::error::GHCR package is private. Make it public: GitHub org -> Packages -> finsight-llm -> Package settings -> Change visibility -> Public. Then re-run this workflow."
+            exit 1
+          fi
+
+  space:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: huggingface-space
+      url: ${{ env.SPACE_URL }}
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SHA: ${{ needs.image.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.image.outputs.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install "huggingface_hub>=0.30"
+
+      - name: Remember what is live now (rollback target)
+        id: prev
+        run: echo "image=$(python scripts/space_release.py current --space "$SPACE")" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        run: python scripts/space_release.py deploy --space "$SPACE" --image "$IMAGE:$SHA"
+
+      - name: Verify the Space serves this commit and answers
+        run: python scripts/space_release.py verify --space "$SPACE" --url "$SPACE_URL" --commit "$SHA"
+
+      - name: Roll back to the previous image
+        if: failure() && steps.prev.outputs.image != ''
+        run: |
+          echo "::warning::Rolling back to ${{ steps.prev.outputs.image }}"
+          python scripts/space_release.py deploy --space "$SPACE" --image "${{ steps.prev.outputs.image }}"

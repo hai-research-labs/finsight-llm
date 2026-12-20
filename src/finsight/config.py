@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # the system prompt and 256 new tokens. Llama 3.2 supports far more.
     n_ctx: int = 8192
     n_threads: int | None = None
+    # Commit the image was built from (Docker build arg). /health reports it so a
+    # deploy can check that the new version, not the old one, is serving.
+    git_sha: str = "dev"
 
     # ---- retrieval -------------------------------------------------------------
     library_dir: Path = DATA_DIR / "library" / "index"

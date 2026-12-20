@@ -4,8 +4,10 @@
 #   docker build -t finsight-llm .
 #   docker run -p 7860:7860 finsight-llm
 #
-# Model and embedding weights are baked in at build time, so the container
-# starts without network access and every instance serves identical weights.
+# Model weights, embedding weights and the 10-K index are baked in at build
+# time, so the container starts without network access and every instance
+# serves identical data. The index is not in git (63 MB of derived data): it is
+# a versioned Hugging Face dataset, pinned below (scripts/publish_index.py).
 
 ARG PYTHON_VERSION=3.12
 
@@ -49,6 +51,12 @@ RUN mkdir -p /weights/models /weights/fastembed \
       python -c "from huggingface_hub import hf_hub_download as d; d('${MODEL_REPO}', '${MODEL_FILE}', local_dir='/weights/models')" \
    && python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')" ; \
     fi
+# The 10-K index, in its own layer: a new index does not re-download the model.
+ARG INDEX_REPO=yogasuhas/finsight-10k-index
+# Pinned dataset commit (20,268 chunks), so the image is reproducible. Re-pin after
+# scripts/publish_index.py uploads a rebuilt index.
+ARG INDEX_REVISION=e30d6349deed146fcbafea552b01b0f4820d83f6
+RUN python -c "from huggingface_hub import snapshot_download as s; s('${INDEX_REPO}', repo_type='dataset', revision='${INDEX_REVISION}', local_dir='/weights/index', allow_patterns=['*.json', '*.jsonl', '*.npy'])"
 
 # ---------------------------------------------------------------- runtime ----
 FROM python:${PYTHON_VERSION}-slim AS runtime
@@ -65,7 +73,6 @@ WORKDIR /app
 
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --from=weights --chown=app:app /weights /weights
-COPY --chown=app:app data/library/index /app/data/library/index
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
@@ -74,11 +81,15 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HF_HUB_OFFLINE=1 \
     FINSIGHT_BACKEND=llamacpp \
     FINSIGHT_GGUF_PATH=/weights/models/${MODEL_FILE} \
-    FINSIGHT_LIBRARY_DIR=/app/data/library/index \
-    # The container sees every host core but may only get a few (HF cpu-basic: 2).
-    # Too many llama.cpp threads on 2 vCPUs made answers time out (>120 s -> 16 s).
-    # Override with -e FINSIGHT_N_THREADS=... on bigger machines.
+    FINSIGHT_LIBRARY_DIR=/weights/index \
     FINSIGHT_N_THREADS=2
+# FINSIGHT_N_THREADS: the container sees every host core but may get only a few
+# (HF cpu-basic: 2). Too many llama.cpp threads on 2 vCPUs made answers time out
+# (>120 s -> 16 s). Override with -e FINSIGHT_N_THREADS=... on bigger machines.
+
+# Last, so a new commit does not invalidate the cached layers above.
+ARG GIT_SHA=dev
+ENV FINSIGHT_GIT_SHA=${GIT_SHA}
 
 USER app
 EXPOSE 7860

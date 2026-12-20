@@ -1,10 +1,14 @@
-"""Publish the app to a Hugging Face Docker Space.
+"""Publish the app to a Hugging Face Docker Space by uploading its source.
+
+Manual fallback only. Normal releases go through CD
+(.github/workflows/deploy.yml + scripts/space_release.py), which deploys the
+exact image CI built and tested instead of rebuilding on Hugging Face.
 
     $env:HF_TOKEN="hf_..."   # a write token
     uv run python scripts/deploy_space.py --space hai-research-labs/finsight-llm
 
-Uploads the Dockerfile, the source, the lock file and the built 10-K library
-index. Hugging Face then builds the image and serves it at
+Uploads the Dockerfile, the source and the lock file (the Docker build fetches
+the 10-K index from its Hugging Face dataset). Hugging Face then builds the image and serves it at
 https://huggingface.co/spaces/<space>. The Space README carries the metadata
 HF needs (Docker SDK, port 7860).
 """
@@ -45,7 +49,6 @@ UPLOAD = [
     "uv.lock",
     "LICENSE",
     "src/**",
-    "data/library/index/**",
 ]
 
 
@@ -54,10 +57,6 @@ def main() -> None:
     parser.add_argument("--space", required=True, help="owner/name of the Space")
     parser.add_argument("--private", action="store_true")
     args = parser.parse_args()
-
-    index = PROJECT_ROOT / "data/library/index/meta.json"
-    if not index.exists():
-        raise SystemExit("Build the library first: uv run python scripts/build_library.py")
 
     api = HfApi(token=os.environ.get("HF_TOKEN"))
     api.create_repo(

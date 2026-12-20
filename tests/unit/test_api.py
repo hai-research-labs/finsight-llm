@@ -27,6 +27,7 @@ def test_health(client: TestClient) -> None:
     r = client.get("/health")
     assert r.status_code == 200
     assert r.json()["model"] == "fake"
+    assert r.json()["commit"] == "dev"
 
 
 def test_index_serves_chat_page_with_security_headers(client: TestClient) -> None:

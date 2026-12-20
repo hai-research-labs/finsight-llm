@@ -97,7 +97,12 @@ def create_app(
     @app.get("/health")
     def health(request: Request) -> dict[str, str]:
         service: AnswerService = request.app.state.service
-        return {"status": "ok", "model": service.llm.name, "version": __version__}
+        return {
+            "status": "ok",
+            "model": service.llm.name,
+            "version": __version__,
+            "commit": settings.git_sha,
+        }
 
     @app.get("/library")
     def library(request: Request) -> list[dict[str, object]]:
