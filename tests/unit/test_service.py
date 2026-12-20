@@ -74,3 +74,16 @@ def test_split_context_on_blank_lines_and_caps_count() -> None:
     many = "\n\n".join(str(i) for i in range(10))
     parts = split_context(many, max_passages=3)
     assert len(parts) == 3 and parts[-1].text == "2\n3\n4\n5\n6\n7\n8\n9"
+
+
+def test_uncited_figures_are_attributed_to_the_source_that_holds_them() -> None:
+    llm = FakeLLM(reply="The company had about 161,000 employees in 2023.")
+    out = ask(AnswerService(llm=llm), "How many employees did the company have?")
+    assert out["refused"] is False
+    assert str(out["answer"]).endswith("[Source 2]")
+
+
+def test_attribution_never_rescues_an_invented_figure() -> None:
+    llm = FakeLLM(reply="The company had about 250,000 employees.")
+    out = ask(AnswerService(llm=llm), "How many employees did the company have?")
+    assert out["refused"] is True and out["reason"] == "missing_citation"

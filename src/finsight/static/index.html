@@ -47,7 +47,7 @@
     <span class="hint" id="status"></span>
   </form>
 
-  <footer>Llama 3.2 3B + QLoRA fine-tune, guardrails, FastAPI. <a href="/docs">API docs</a></footer>
+  <footer>Llama 3.2 3B Instruct (Q4_K_M, CPU) + hybrid 10-K retrieval + guardrails, FastAPI. Fine-tuning experiments are in the <a href="https://github.com/hai-research-labs/finsight-llm/blob/main/docs/engineering-log.md">engineering log</a>. <a href="/docs">API docs</a></footer>
 </main>
 <script>
   // All server text is inserted with textContent, never innerHTML, so nothing
@@ -87,7 +87,7 @@
     if (!question) return;
     bubble(question, "q");
     send.disabled = true;
-    status.textContent = "Thinking... (CPU inference can take 10-30 s)";
+    status.textContent = "Thinking... this demo runs on a small shared CPU, answers take 30-90 s.";
     try {
       const res = await fetch("/ask", {
         method: "POST",

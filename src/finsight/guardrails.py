@@ -303,6 +303,30 @@ def ungrounded_numbers(answer_numbers: Sequence[str], evidence: str) -> list[str
     return pending
 
 
+def attribute_citation(answer: str, sources: Sequence[str]) -> str:
+    """If the model gave figures but forgot the [Source n] tag, cite the source
+    that contains them, checked by code rather than trusted from the model.
+
+    Missing citations were the largest single reason correct answers were hidden
+    (33 of 112 in the RAG baseline). Only answers whose quoted figures all appear
+    in one source are attributed; prose without figures is left as it is.
+    """
+    if cited_sources(answer) or REFUSAL.lower().rstrip(".") in answer.lower():
+        return answer
+    # Ignore years: "in fiscal 2026" is in every source and identifies none.
+    numbers = [n for n in numbers_in(_strip_list_markers(answer)) if not _YEAR_TOKEN.fullmatch(n)]
+    if not numbers:
+        return answer
+    for i, source in enumerate(sources, start=1):
+        evidence = source.replace(",", "")
+        if all(n in evidence for n in numbers):
+            return f"{answer.rstrip()} [Source {i}]"
+    return answer
+
+
+_YEAR_TOKEN = re.compile(r"(19|20)\d\d")
+
+
 def check_output(answer: str, sources: Sequence[str]) -> Verdict:
     if REFUSAL.lower().rstrip(".") in answer.lower():
         return Verdict(False, Reason.MODEL_REFUSED)
