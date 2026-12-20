@@ -1,9 +1,9 @@
-# Only what the image needs: pyproject, lock, src, and the built library index.
+# Only what the image needs: pyproject, lock and src. The 10-K index comes from
+# a versioned Hugging Face dataset (see Dockerfile).
 *
 !pyproject.toml
 !uv.lock
 !README.md
 !LICENSE
 !src/
-!data/library/index/
 **/__pycache__
