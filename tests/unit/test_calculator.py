@@ -142,3 +142,12 @@ def test_input_citing_several_sources_and_formula_using_labels() -> None:
     assert result.calculation.operands[1].sources == (1, 2)
     assert result.answer == "24.0%" and result.ungrounded == ()
     assert rewrite(answer, result).endswith("Answer: 24.0% [Source 1, Source 2]")
+
+
+def test_rewrite_keeps_the_models_units() -> None:
+    answer = (
+        "Inputs:\nA = 6,773,478 [Source 1]\nFormula: A / 1000\nAnswer: $6.77 million [Source 1]"
+    )
+    result = check(answer, ["Gross profit 6,773,478"])
+    assert result is not None
+    assert rewrite(answer, result).endswith("Answer: $6,773.48 million [Source 1]")

@@ -247,10 +247,20 @@ def rewrite(answer: str, checked: Checked) -> str:
     """Replace the model's Answer line value with the recomputed one, keeping citations."""
     cites = sorted({i for o in checked.calculation.operands for i in o.sources})
     tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
-    line = f"Answer: {checked.answer} {tag}"
+    line = f"Answer: {_with_units(checked)} {tag}"
     if _ANSWER_RE.search(answer):
         return _ANSWER_RE.sub(lambda _: line, answer, count=1)
     return f"{answer.rstrip()}\n{line}"
+
+
+def _with_units(checked: Checked) -> str:
+    """The recomputed value in the model's own wording: '$6,773 million' stays
+    '$<value> million', so units and currency are not lost."""
+    model = _CITATION_RE.sub("", checked.calculation.model_answer or "").strip()
+    number = re.search(r"-?\d[\d,]*(?:\.\d+)?%?", model)
+    if number is None:
+        return checked.answer
+    return model[: number.start()] + checked.answer + model[number.end() :]
 
 
 def final_answer(text: str) -> str:
