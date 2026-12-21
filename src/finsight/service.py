@@ -126,7 +126,10 @@ def _verify(text: str, sources: Sequence[str]) -> tuple[str, Verdict, Calculatio
     calc = checked.calculation
     info = CalculationInfo(
         inputs={
-            o.name: f"{o.label + ': ' if o.label else ''}{o.text} [Source {o.source}]"
+            o.name: f"{o.label + ': ' if o.label else ''}{o.text} "
+            + "["
+            + ", ".join(f"Source {i}" for i in o.sources)
+            + "]"
             for o in calc.operands
         },
         formula=calc.formula,

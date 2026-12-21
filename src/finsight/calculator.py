@@ -23,7 +23,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 _INPUT_RE = re.compile(
-    r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*\[Source\s+(?P<src>\d+)\]\s*$",
+    r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*"
+    r"\[(?P<src>Source\s+\d+(?:\s*,\s*(?:Source\s+)?\d+)*)\]\s*$",
     re.MULTILINE,
 )
 _FORMULA_RE = re.compile(r"^\s*Formula:\s*(?P<f>.+?)\s*$", re.MULTILINE)
@@ -55,8 +56,13 @@ class Operand:
     name: str
     text: str  # as written by the model, e.g. "$391,035 million"
     value: float
-    source: int  # 1-based [Source n]
+    source: int  # 1-based [Source n]; the first one when several are cited
     label: str = ""  # "Net income, FY2026" when the model names the line item
+    also: tuple[int, ...] = ()  # further sources cited: [Source 1, Source 2]
+
+    @property
+    def sources(self) -> tuple[int, ...]:
+        return (self.source, *self.also)
 
 
 def _operand(name: str, value: str, source: str) -> Operand:
@@ -64,7 +70,8 @@ def _operand(name: str, value: str, source: str) -> Operand:
     after the colon, so the year in the label is never taken as the number."""
     label, _, figure = value.rpartition(":")
     figure = figure.strip()
-    return Operand(name, figure, parse_number(figure), int(source), label.strip())
+    cited = [int(n) for n in re.findall(r"\d+", source)]
+    return Operand(name, figure, parse_number(figure), cited[0], label.strip(), tuple(cited[1:]))
 
 
 @dataclass(frozen=True)
@@ -109,9 +116,20 @@ def parse(answer: str) -> Calculation | None:
     if len(set(names)) != len(names):
         raise CalculationError(f"duplicate input names {names}")
     final = _ANSWER_RE.search(answer)
-    return Calculation(
-        operands, clean_formula(formula.group("f")), final.group("a") if final else None
-    )
+    expression = _labels_to_names(clean_formula(formula.group("f")), operands)
+    return Calculation(operands, expression, final.group("a") if final else None)
+
+
+def _labels_to_names(formula: str, operands: Sequence[Operand]) -> str:
+    """'Net income / Revenue * 100' -> 'A / B * 100' when A and B are labelled
+    'Net income, 2026' and 'Revenue, 2026'. Longest labels first."""
+    names = {op.name for op in operands}
+    items = {op.label.split(",")[0].strip(): op.name for op in operands if op.label}
+    for item in sorted(items, key=len, reverse=True):
+        if item and item not in names:
+            pattern = rf"(?<!\w){re.escape(item)}(?!\w)"
+            formula = re.sub(pattern, items[item], formula, flags=re.IGNORECASE)
+    return formula
 
 
 def clean_formula(formula: str) -> str:
@@ -177,12 +195,12 @@ def ungrounded_operands(calc: Calculation, sources: Sequence[str]) -> list[Opera
         if value not in CONSTANTS and literal not in in_sources:
             bad.append(Operand(literal, literal, value, 0))
     for op in calc.operands:
-        if not 1 <= op.source <= len(sources):
+        if not all(1 <= i <= len(sources) for i in op.sources):
             bad.append(op)
             continue
         number = _NUMBER_RE.search(op.text)
         wanted = _digits(number.group(0)) if number else ""
-        found = {_digits(t) for t in _NUMBER_RE.findall(sources[op.source - 1])}
+        found = {_digits(t) for i in op.sources for t in _NUMBER_RE.findall(sources[i - 1])}
         if wanted not in found:
             bad.append(op)
     return bad
@@ -227,7 +245,7 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
 
 def rewrite(answer: str, checked: Checked) -> str:
     """Replace the model's Answer line value with the recomputed one, keeping citations."""
-    cites = sorted({o.source for o in checked.calculation.operands})
+    cites = sorted({i for o in checked.calculation.operands for i in o.sources})
     tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
     line = f"Answer: {checked.answer} {tag}"
     if _ANSWER_RE.search(answer):

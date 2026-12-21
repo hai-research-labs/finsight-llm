@@ -127,3 +127,18 @@ def test_labelled_input_reads_the_figure_after_the_colon() -> None:
     first = result.calculation.operands[0]
     assert (first.label, first.value) == ("Total net sales, FY2024", 391035.0)
     assert result.answer == "2.0%" and result.ungrounded == ()
+
+
+def test_input_citing_several_sources_and_formula_using_labels() -> None:
+    answer = (
+        "Inputs:\nA = Net income, 2024: $93,736 million [Source 1]\n"
+        "B = Total net sales, 2024: $391,035 million [Source 1, Source 2]\n"
+        "Formula: Net income / Total net sales * 100\nAnswer: 24%"
+    )
+    sources = ["Net income was $93,736 million.", "Total net sales were $391,035 million."]
+    result = check(answer, sources)
+    assert result is not None
+    assert result.calculation.formula == "A / B * 100"
+    assert result.calculation.operands[1].sources == (1, 2)
+    assert result.answer == "24.0%" and result.ungrounded == ()
+    assert rewrite(answer, result).endswith("Answer: 24.0% [Source 1, Source 2]")
