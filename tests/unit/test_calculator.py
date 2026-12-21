@@ -1,0 +1,73 @@
+import pytest
+
+from finsight.calculator import CalculationError, check, evaluate, parse, parse_number, rewrite
+
+SOURCES = [
+    "Total net sales were $391,035 million in 2024.",
+    "Total net sales were $383,285 million in 2023.",
+]
+
+ANSWER = """Inputs:
+A = $391,035 million [Source 1]
+B = $383,285 million [Source 2]
+Formula: (A - B) / B * 100
+Answer: 2.5% [Source 1, Source 2]"""
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [("$1,234.5 million", 1234.5), ("(56)", -56.0), ("-3.2%", -3.2), ("42", 42.0)],
+)
+def test_parse_number(text: str, value: float) -> None:
+    assert parse_number(text) == value
+
+
+def test_plain_lookup_has_no_calculation() -> None:
+    assert parse("Net sales were $391,035 million. [Source 1]") is None
+
+
+def test_parse_reads_operands_and_formula() -> None:
+    calc = parse(ANSWER)
+    assert calc is not None
+    assert [(o.name, o.value, o.source) for o in calc.operands] == [
+        ("A", 391035.0, 1),
+        ("B", 383285.0, 2),
+    ]
+    assert calc.formula == "(A - B) / B * 100"
+    assert calc.is_percent
+
+
+def test_check_recomputes_and_flags_wrong_model_arithmetic() -> None:
+    result = check(ANSWER, SOURCES)
+    assert result is not None
+    assert result.answer == "2.0%"
+    assert not result.model_was_right
+    assert result.ungrounded == ()
+    assert "Answer: 2.0% [Source 1, Source 2]" in rewrite(ANSWER, result)
+
+
+def test_operand_not_in_cited_source_is_ungrounded() -> None:
+    wrong_source = ANSWER.replace(
+        "B = $383,285 million [Source 2]", "B = $383,285 million [Source 1]"
+    )
+    result = check(wrong_source, SOURCES)
+    assert result is not None
+    assert [o.name for o in result.ungrounded] == ["B"]
+
+
+def test_source_out_of_range_is_ungrounded() -> None:
+    result = check(ANSWER.replace("[Source 2]\nFormula", "[Source 9]\nFormula"), SOURCES)
+    assert result is not None
+    assert [o.name for o in result.ungrounded] == ["B"]
+
+
+@pytest.mark.parametrize(
+    "formula", ["__import__('os')", "A ** 2", "max(A, B)", "A.real", "C + A", "A / (B - B)"]
+)
+def test_evaluate_rejects_anything_but_arithmetic(formula: str) -> None:
+    with pytest.raises(CalculationError):
+        evaluate(formula, {"A": 1.0, "B": 2.0})
+
+
+def test_evaluate_arithmetic() -> None:
+    assert evaluate("-(A + B) * 2 / 4", {"A": 1.0, "B": 3.0}) == -2.0

@@ -1,0 +1,186 @@
+"""Show-your-work answers: parse operands + formula, recompute, check sources.
+
+The model writes calculations in a fixed format:
+
+    Inputs:
+    A = $391,035 million [Source 1]
+    B = $383,285 million [Source 2]
+    Formula: (A - B) / B * 100
+    Answer: 2.0% [Source 1, Source 2]
+
+The service never trusts the model's arithmetic. It parses the inputs,
+checks that each input figure appears in the source it cites, evaluates
+the formula with a tiny safe evaluator (no eval()), and replaces the
+model's answer with the recomputed value.
+"""
+
+from __future__ import annotations
+
+import ast
+import operator
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+
+_INPUT_RE = re.compile(
+    r"^\s*([A-Z])\s*=\s*(?P<value>.+?)\s*\[Source\s+(?P<src>\d+)\]\s*$", re.MULTILINE
+)
+_FORMULA_RE = re.compile(r"^\s*Formula:\s*(?P<f>.+?)\s*$", re.MULTILINE)
+_ANSWER_RE = re.compile(r"^\s*Answer:\s*(?P<a>.+?)\s*$", re.MULTILINE)
+_NUMBER_RE = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
+
+_BINARY: Mapping[type[ast.operator], Callable[[float, float], float]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+}
+
+
+class CalculationError(ValueError):
+    """The show-your-work block could not be parsed or evaluated."""
+
+
+@dataclass(frozen=True)
+class Operand:
+    name: str
+    text: str  # as written by the model, e.g. "$391,035 million"
+    value: float
+    source: int  # 1-based [Source n]
+
+
+@dataclass(frozen=True)
+class Calculation:
+    operands: tuple[Operand, ...]
+    formula: str
+    model_answer: str | None
+
+    @property
+    def is_percent(self) -> bool:
+        return bool(re.search(r"\*\s*100\b", self.formula)) or (
+            self.model_answer is not None and "%" in self.model_answer
+        )
+
+
+def parse_number(text: str) -> float:
+    """First number in text: '$1,234.5 million' -> 1234.5, '(56)' -> -56."""
+    m = _NUMBER_RE.search(text)
+    if not m:
+        raise CalculationError(f"no number in {text!r}")
+    token = m.group(0)
+    negative = (token.startswith("(") and token.endswith(")")) or "-" in token
+    digits = re.sub(r"[^\d.]", "", token)
+    value = float(digits)
+    return -value if negative else value
+
+
+def parse(answer: str) -> Calculation | None:
+    """Parse a show-your-work block. None if the answer has no formula (plain lookup)."""
+    formula = _FORMULA_RE.search(answer)
+    if formula is None:
+        return None
+    operands = tuple(
+        Operand(m.group(1), m.group("value"), parse_number(m.group("value")), int(m.group("src")))
+        for m in _INPUT_RE.finditer(answer)
+    )
+    if not operands:
+        raise CalculationError("formula without inputs")
+    names = [o.name for o in operands]
+    if len(set(names)) != len(names):
+        raise CalculationError(f"duplicate input names {names}")
+    final = _ANSWER_RE.search(answer)
+    return Calculation(operands, formula.group("f"), final.group("a") if final else None)
+
+
+def evaluate(formula: str, variables: Mapping[str, float]) -> float:
+    """Evaluate + - * / and parentheses over named variables and literals. Nothing else."""
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except SyntaxError as exc:
+        raise CalculationError(f"bad formula {formula!r}") from exc
+
+    def walk(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id not in variables:
+                raise CalculationError(f"unknown input {node.id!r}")
+            return variables[node.id]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -walk(node.operand)
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+            right = walk(node.right)
+            if isinstance(node.op, ast.Div) and right == 0:
+                raise CalculationError("division by zero")
+            return _BINARY[type(node.op)](walk(node.left), right)
+        raise CalculationError(f"unsupported expression in {formula!r}")
+
+    return walk(tree)
+
+
+def _digits(text: str) -> str:
+    return re.sub(r"[^\d.]", "", text).rstrip(".")
+
+
+def ungrounded_operands(calc: Calculation, sources: Sequence[str]) -> list[Operand]:
+    """Operands whose figure does not appear in the source they cite."""
+    bad = []
+    for op in calc.operands:
+        if not 1 <= op.source <= len(sources):
+            bad.append(op)
+            continue
+        number = _NUMBER_RE.search(op.text)
+        wanted = _digits(number.group(0)) if number else ""
+        found = {_digits(t) for t in _NUMBER_RE.findall(sources[op.source - 1])}
+        if wanted not in found:
+            bad.append(op)
+    return bad
+
+
+def _decimals(text: str | None, default: int) -> int:
+    if text:
+        m = re.search(r"\d[\d,]*\.(\d+)", text)
+        if m:
+            return len(m.group(1))
+        if re.search(r"\d", text):
+            return 0 if "%" not in text else 1
+    return default
+
+
+def format_result(calc: Calculation, value: float) -> str:
+    decimals = _decimals(calc.model_answer, default=1 if calc.is_percent else 2)
+    body = f"{value:,.{decimals}f}"
+    return f"{body}%" if calc.is_percent else body
+
+
+@dataclass(frozen=True)
+class Checked:
+    calculation: Calculation
+    value: float
+    answer: str  # recomputed, formatted
+    model_was_right: bool
+    ungrounded: tuple[Operand, ...]
+
+
+def check(answer: str, sources: Sequence[str]) -> Checked | None:
+    """Parse, ground and recompute. None for answers without a formula."""
+    calc = parse(answer)
+    if calc is None:
+        return None
+    value = evaluate(calc.formula, {o.name: o.value for o in calc.operands})
+    shown = format_result(calc, value)
+    model_number = _NUMBER_RE.search(calc.model_answer or "")
+    model_right = model_number is not None and _digits(model_number.group(0)) == _digits(shown)
+    return Checked(calc, value, shown, model_right, tuple(ungrounded_operands(calc, sources)))
+
+
+def rewrite(answer: str, checked: Checked) -> str:
+    """Replace the model's Answer line value with the recomputed one, keeping citations."""
+    cites = sorted({o.source for o in checked.calculation.operands})
+    tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
+    line = f"Answer: {checked.answer} {tag}"
+    if _ANSWER_RE.search(answer):
+        return _ANSWER_RE.sub(line, answer, count=1)
+    return f"{answer.rstrip()}\n{line}"
