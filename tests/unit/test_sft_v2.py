@@ -95,3 +95,20 @@ def test_messages_use_the_serving_prompt() -> None:
     msgs = to_messages("Q?", ["chunk one", "chunk two"], "A [Source 1]")
     assert [m["role"] for m in msgs] == ["system", "user", "assistant"]
     assert "[Source 2]\nchunk two" in msgs[1]["content"]
+
+
+def test_two_year_average_metric_shows_every_operand() -> None:
+    facts = {
+        ("revenue", 2024): 391_035e6,
+        ("ppe", 2024): 45_680e6,
+        ("ppe", 2023): 43_715e6,
+    }
+    items = {i.key: i for i in items_for("Apple", facts, 2024)}
+    assert "ppe" not in items  # operand only: never asked as a lookup question
+    item = items["fixed_asset_turnover"]
+    assert "between FY2023 and FY2024" in item.question
+    balance = "Property, plant and equipment, net 45,680 43,715"
+    answer = answer_for(item, [TABLE, balance])
+    assert answer is not None
+    assert "391,035 / ((45,680 + 43,715) / 2)" in answer
+    assert "= 8.75." in answer and answer.endswith("[Source 1] [Source 2]")

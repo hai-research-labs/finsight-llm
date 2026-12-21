@@ -4,6 +4,47 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-20 · SFT v3: root cause found, teacher distillation, near miss
+
+**Root cause (read, not guessed).** All 46 questions base got wrong in oracle
+mode were read by hand: ~20 multi-step calculations (wrong operands, years,
+arithmetic or rounding), ~12 yes/no judgment questions that `number_match`
+scores badly, ~5 unit/scale slips, ~4 wrong line items, ~4 refusals with the
+answer present. Short answers (<300 chars) were right 68% of the time, long
+ones (>800) 33%. The weakness is multi-step calculation over tables.
+
+**Why plain self-distillation could not fix it.** v3 first kept only base
+answers that pass a strict check (final number = XBRL result within 1%,
+cited, no hedges, <=700 chars, <=8 numbers). Base passed 290/610 lookups but
+only 85/264 calculations: self-distillation hands back what the model can
+already do.
+
+**Teacher step.** For the 576 v2 questions base failed, qwen2.5:7b (local
+Ollama) answered the same prompt under the same check: 325 kept (56
+calculations), 11 more rejected for LaTeX (the chat page shows plain text).
+Train set 705 -> 1,010 examples. QLoRA r16, 1 epoch, 126 steps, 23 min; eval
+loss 0.43 -> 0.39, no overfitting.
+
+**Result (FinanceBench 10-K, 112 q, 89 numeric).**
+
+| | oracle number_match | RAG number_match | RAG refused | RAG wrong numbers | shown in app: correct / wrong |
+|---|---|---|---|---|---|
+| base | 48.3% | 25.8% | 22% | 51 | 14 / 27 |
+| v1 | 20% | 13.5% | | | |
+| v2 | 30.3% | 16.9% | | | |
+| v3 | 44.9% | 23.6% | 52% | 24 | 16 / 20 |
+
+v3 misses the gate on raw number_match but halves wrong numbers: 55 of its
+57 RAG refusals were questions base also got wrong. In the app (after
+guardrails) it shows more correct and fewer wrong numbers than base. Kept the
+strict gate anyway (decided not to move the goalposts after seeing results).
+
+**Why v3 still refuses.** Its oracle refusals are mostly FinanceBench's
+multi-step metrics (DPO, fixed asset turnover, 3-year averages, quick ratio,
+effective tax rate). v2/v3 training only had single-step ratios, so the
+model had never seen one and declined. Next: v3.1 adds those question types,
+XBRL-verified, answered by base or teacher.
+
 ## 2026-12-20 · MCP server: finsight as a tool for agents (added)
 
 **What.** `finsight.mcp_server` (official `mcp` SDK 2.4, where `FastMCP` became
