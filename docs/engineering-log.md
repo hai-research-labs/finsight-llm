@@ -4,6 +4,29 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-20 · SFT v3.1: ties base on accuracy, fewer wrong numbers
+
+**Change.** v3.1 adds the multi-step metrics v3 refused (quick ratio, effective
+tax rate, fixed asset / inventory turnover, ROA, DSO, DPO, 3-year averages),
+XBRL-verified, answered by base or the qwen2.5:7b teacher. Calculation examples
+133 -> 177; 1,106 train rows; 139 steps, 26 min; eval loss 0.397 -> 0.373.
+Trained after the template fix (the new guard in `train_sft.py` passed).
+
+**Result (51 number questions, fixed template).**
+
+| | oracle correct / refused / wrong | RAG correct / refused / wrong |
+|---|---|---|
+| base | 25 / 0 / 26 | 14 / 5 / 32 |
+| v3 | 22 / 9 / 20 | 12 / 19 / 20 |
+| v3.1 | 25 / 5 / 21 | 14 / 17 / 20 |
+
+v3.1 ties base on correct answers in both modes (6 vs 6 and 1 vs 1 questions
+only one of them gets right) and gives 19% (oracle) and 37% (RAG) fewer wrong
+numbers; oracle refusals on number questions fell 9 -> 5. Caveat: after
+guardrails, in RAG mode v3.1 shows 10 correct / 16 wrong vs base 9 / 12: its
+wrong answers look clean (cited, grounded operands), so the guardrails block
+fewer of them. To confirm on a larger held-out test set before shipping.
+
 ## 2026-12-20 · Chat template mismatch, and how noisy the gate is
 
 **Symptom.** Before tuning SFT further, an audit of the whole pipeline (data,
@@ -41,6 +64,46 @@ questions, differences under ~10 points are noise. The robust differences:
 v3 gives ~25-35% fewer wrong numbers, and with the evidence in hand it still
 refuses 9 number questions, 7 of them multi-step metrics (DPO, turnover,
 3-year averages, cash conversion cycle) that v3.1 data adds.
+## 2026-12-20 · SFT v3: root cause found, teacher distillation, near miss
+
+**Root cause (read, not guessed).** All 46 questions base got wrong in oracle
+mode were read by hand: ~20 multi-step calculations (wrong operands, years,
+arithmetic or rounding), ~12 yes/no judgment questions that `number_match`
+scores badly, ~5 unit/scale slips, ~4 wrong line items, ~4 refusals with the
+answer present. Short answers (<300 chars) were right 68% of the time, long
+ones (>800) 33%. The weakness is multi-step calculation over tables.
+
+**Why plain self-distillation could not fix it.** v3 first kept only base
+answers that pass a strict check (final number = XBRL result within 1%,
+cited, no hedges, <=700 chars, <=8 numbers). Base passed 290/610 lookups but
+only 85/264 calculations: self-distillation hands back what the model can
+already do.
+
+**Teacher step.** For the 576 v2 questions base failed, qwen2.5:7b (local
+Ollama) answered the same prompt under the same check: 325 kept (56
+calculations), 11 more rejected for LaTeX (the chat page shows plain text).
+Train set 705 -> 1,010 examples. QLoRA r16, 1 epoch, 126 steps, 23 min; eval
+loss 0.43 -> 0.39, no overfitting.
+
+**Result (FinanceBench 10-K, 112 q, 89 numeric).**
+
+| | oracle number_match | RAG number_match | RAG refused | RAG wrong numbers | shown in app: correct / wrong |
+|---|---|---|---|---|---|
+| base | 48.3% | 25.8% | 22% | 51 | 14 / 27 |
+| v1 | 20% | 13.5% | | | |
+| v2 | 30.3% | 16.9% | | | |
+| v3 | 44.9% | 23.6% | 52% | 24 | 16 / 20 |
+
+v3 misses the gate on raw number_match but halves wrong numbers: 55 of its
+57 RAG refusals were questions base also got wrong. In the app (after
+guardrails) it shows more correct and fewer wrong numbers than base. Kept the
+strict gate anyway (decided not to move the goalposts after seeing results).
+
+**Why v3 still refuses.** Its oracle refusals are mostly FinanceBench's
+multi-step metrics (DPO, fixed asset turnover, 3-year averages, quick ratio,
+effective tax rate). v2/v3 training only had single-step ratios, so the
+model had never seen one and declined. Next: v3.1 adds those question types,
+XBRL-verified, answered by base or teacher.
 
 ## 2026-12-20 · MCP server: finsight as a tool for agents (added)
 

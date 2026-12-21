@@ -38,6 +38,7 @@ class Metric:
     kind: Literal["duration", "instant"]  # income/cash-flow item vs balance-sheet item
     statement: str  # where FinanceBench would point you
     keywords: tuple[str, ...]  # the chunk holding the number must mention one of these
+    direct: bool = True  # False: only an operand of computed metrics, no lookup question
 
 
 METRICS: dict[str, Metric] = {
@@ -90,6 +91,36 @@ METRICS: dict[str, Metric] = {
     ),
     "inventory": Metric(
         "inventory", ("InventoryNet",), "instant", "balance sheet", ("inventor",)
+    ),
+    # Operands of the multi-step metrics below (v3.1), not asked directly.
+    "ppe": Metric(
+        "net property, plant and equipment", ("PropertyPlantAndEquipmentNet",), "instant",
+        "balance sheet", ("property", "equipment"), direct=False,
+    ),
+    "cogs": Metric(
+        "cost of goods sold",
+        ("CostOfGoodsAndServicesSold", "CostOfRevenue", "CostOfGoodsSold"),
+        "duration", "income statement", ("cost of",), direct=False,
+    ),
+    "accounts_payable": Metric(
+        "accounts payable", ("AccountsPayableCurrent",), "instant", "balance sheet",
+        ("payable",), direct=False,
+    ),
+    "accounts_receivable": Metric(
+        "accounts receivable", ("AccountsReceivableNetCurrent",), "instant", "balance sheet",
+        ("receivable",), direct=False,
+    ),
+    "income_tax": Metric(
+        "income tax expense", ("IncomeTaxExpenseBenefit",), "duration", "income statement",
+        ("income tax", "taxes"), direct=False,
+    ),
+    "pretax_income": Metric(
+        "income before income taxes",
+        (
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+        ),
+        "duration", "income statement", ("before income taxes", "before taxes"), direct=False,
     ),
 }  # fmt: skip
 
@@ -182,10 +213,15 @@ def millions(value: float) -> float:
 @dataclass(frozen=True)
 class Computed:
     label: str  # "operating margin"
-    question_hint: str  # how FinanceBench phrases the formula
+    question_hint: str  # how FinanceBench phrases the formula; {y}, {p}, {pp} = FY, FY-1, FY-2
     operands: tuple[tuple[str, int], ...]  # (metric, year offset): 0 = this year, -1 = prior
     compute: Callable[[Sequence[float]], float]
     fmt: Literal["pct", "ratio", "usd_m"]
+    formula: str = "{0} / {1}"  # the calculation shown in the answer, {i} = operand i as written
+
+
+def _avg(a: float, b: float) -> float:
+    return (a + b) / 2
 
 
 COMPUTED: dict[str, Computed] = {
@@ -204,6 +240,7 @@ COMPUTED: dict[str, Computed] = {
     "revenue_growth": Computed(
         "year-over-year revenue growth", "change in total revenue from the prior year, in %",
         (("revenue", 0), ("revenue", -1)), lambda v: 100 * (v[0] - v[1]) / v[1], "pct",
+        "({0} - {1}) / {1}",
     ),
     "capex_to_revenue": Computed(
         "capital expenditure as a percentage of revenue", "capex / total revenue, in %",
@@ -212,10 +249,71 @@ COMPUTED: dict[str, Computed] = {
     "free_cash_flow": Computed(
         "free cash flow", "cash from operations minus capital expenditure, in USD millions",
         (("operating_cash_flow", 0), ("capex", 0)), lambda v: (v[0] - v[1]) / 1e6, "usd_m",
+        "{0} - {1}",
     ),
     "current_ratio": Computed(
         "current ratio", "total current assets / total current liabilities",
         (("current_assets", 0), ("current_liabilities", 0)), lambda v: v[0] / v[1], "ratio",
+    ),
+    # v3.1: multi-step metrics as FinanceBench asks them (two-year averages, three-year
+    # averages, several operands). v3 refused most of these: it had never seen one.
+    "quick_ratio": Computed(
+        "quick ratio", "(total current assets - inventory) / total current liabilities",
+        (("current_assets", 0), ("inventory", 0), ("current_liabilities", 0)),
+        lambda v: (v[0] - v[1]) / v[2], "ratio", "({0} - {1}) / {2}",
+    ),
+    "effective_tax_rate": Computed(
+        "effective tax rate", "income tax expense / income before income taxes, as a percentage",
+        (("income_tax", 0), ("pretax_income", 0)), lambda v: 100 * v[0] / v[1], "pct",
+    ),
+    "fixed_asset_turnover": Computed(
+        "fixed asset turnover ratio",
+        "FY{y} revenue / average net PP&E between FY{p} and FY{y}",
+        (("revenue", 0), ("ppe", 0), ("ppe", -1)),
+        lambda v: v[0] / _avg(v[1], v[2]), "ratio", "{0} / (({1} + {2}) / 2)",
+    ),
+    "inventory_turnover": Computed(
+        "inventory turnover ratio",
+        "FY{y} cost of goods sold / average inventory between FY{p} and FY{y}",
+        (("cogs", 0), ("inventory", 0), ("inventory", -1)),
+        lambda v: v[0] / _avg(v[1], v[2]), "ratio", "{0} / (({1} + {2}) / 2)",
+    ),
+    "return_on_assets": Computed(
+        "return on assets (ROA)",
+        "FY{y} net income / average total assets between FY{p} and FY{y}, as a percentage",
+        (("net_income", 0), ("total_assets", 0), ("total_assets", -1)),
+        lambda v: 100 * v[0] / _avg(v[1], v[2]), "pct", "{0} / (({1} + {2}) / 2)",
+    ),
+    "days_sales_outstanding": Computed(
+        "days sales outstanding (DSO)",
+        "365 * average accounts receivable between FY{p} and FY{y} / FY{y} revenue",
+        (("accounts_receivable", 0), ("accounts_receivable", -1), ("revenue", 0)),
+        lambda v: 365 * _avg(v[0], v[1]) / v[2], "ratio", "365 * (({0} + {1}) / 2) / {2}",
+    ),
+    "days_payable_outstanding": Computed(
+        "days payable outstanding (DPO)",
+        "365 * average accounts payable between FY{p} and FY{y} / (FY{y} cost of goods sold"
+        " + change in inventory between FY{p} and FY{y})",
+        (("accounts_payable", 0), ("accounts_payable", -1), ("cogs", 0), ("inventory", 0),
+         ("inventory", -1)),
+        lambda v: 365 * _avg(v[0], v[1]) / (v[2] + v[3] - v[4]), "ratio",
+        "365 * (({0} + {1}) / 2) / ({2} + {3} - {4})",
+    ),
+    "avg_net_margin_3y": Computed(
+        "3-year average net profit margin",
+        "average of net income / total revenue for FY{pp}, FY{p} and FY{y}, as a percentage",
+        (("net_income", 0), ("revenue", 0), ("net_income", -1), ("revenue", -1),
+         ("net_income", -2), ("revenue", -2)),
+        lambda v: 100 * (v[0] / v[1] + v[2] / v[3] + v[4] / v[5]) / 3, "pct",
+        "({0} / {1} + {2} / {3} + {4} / {5}) / 3",
+    ),
+    "avg_capex_to_revenue_3y": Computed(
+        "3-year average capital expenditure as a percentage of revenue",
+        "average of capex / total revenue for FY{pp}, FY{p} and FY{y}, in %",
+        (("capex", 0), ("revenue", 0), ("capex", -1), ("revenue", -1),
+         ("capex", -2), ("revenue", -2)),
+        lambda v: 100 * (v[0] / v[1] + v[2] / v[3] + v[4] / v[5]) / 3, "pct",
+        "({0} / {1} + {2} / {3} + {4} / {5}) / 3",
     ),
 }  # fmt: skip
 
@@ -256,7 +354,8 @@ def computed_question(company: str, key: str, year: int) -> str:
     tail = "Round to two decimal places." if c.fmt == "ratio" else "Round to one decimal place."
     if c.fmt == "usd_m":
         tail = "Round to the nearest million."
-    return f"What is {company}'s FY{year} {c.label} ({c.question_hint})? {tail}"
+    hint = c.question_hint.format(y=year, p=year - 1, pp=year - 2)
+    return f"What is {company}'s FY{year} {c.label} ({hint})? {tail}"
 
 
 def items_for(company: str, facts: Facts, year: int) -> list[Item]:
@@ -264,7 +363,7 @@ def items_for(company: str, facts: Facts, year: int) -> list[Item]:
     out = []
     for key, m in METRICS.items():
         v = facts.get((key, year))
-        if v is not None and v > 0:
+        if m.direct and v is not None and v > 0:
             out.append(Item(key, direct_question(company, key, year), (v,), (m.keywords,)))
     for key, c in COMPUTED.items():
         vals = [facts.get((metric, year + offset)) for metric, offset in c.operands]
@@ -302,16 +401,8 @@ def answer_for(item: Item, chunks: Sequence[str]) -> str | None:
         label = METRICS[item.key].label.capitalize()
         return f"{label} was {money(f)}{extra}. {cite_all([f.source])}"
     c = COMPUTED[item.key]
-    names = [METRICS[metric].label for metric, _ in c.operands]
-    if c.operands[1][1] == -1:
-        names = [f"{names[0]} this year", f"{names[1]} prior year"]
     result = format_result(c.compute(item.values), c.fmt)
-    if item.key == "revenue_growth":
-        formula = f"({hits[0].shown} - {hits[1].shown}) / {hits[1].shown}"
-    elif item.key == "free_cash_flow":
-        formula = f"{hits[0].shown} - {hits[1].shown}"
-    else:
-        formula = f"{hits[0].shown} / {hits[1].shown}"
+    formula = c.formula.format(*(h.shown for h in hits))
     unit_note = f" (figures in USD {hits[0].unit}s)"
     return (
         f"{c.label.capitalize()} = {formula}{unit_note} = {result}. "
