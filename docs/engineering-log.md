@@ -4,6 +4,44 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-20 · Chat template mismatch, and how noisy the gate is
+
+**Symptom.** Before tuning SFT further, an audit of the whole pipeline (data,
+training, export, eval, serving) looked for bugs rather than better numbers.
+
+**Bug: three different prompts.** Training (unsloth `llama-3.1`) puts
+`Cutting Knowledge Date: December 2023 / Today Date: 26 July 2024` in the
+system header; the Ollama Modelfile used for eval has no "Today Date" line; the
+container's llama.cpp (`chat_format="llama-3"`) has no header at all. So the
+fine-tune was evaluated, and the base model served, on prompts that differ
+from training and from each other.
+
+**Fix.** `finsight.prompts.render_chat` renders the chat once; Ollama gets it
+with `raw: true`, llama.cpp as tokens (`add_bos=True, special=True`). Checked
+byte-for-byte against unsloth's template on a real training row.
+`train_sft.py` now refuses to start if the tokenizer's template ever differs;
+`scripts/check_template.py` checks Ollama still adds BOS in raw mode.
+
+**Measurement flaw.** 38 of the 89 "numeric" FinanceBench questions are yes/no
+or explanations; `number_match` passes them when any gold number appears, so
+long answers score higher. Eval now reports `by_answer_kind`; the gate is
+number_match on the 51 `number` questions.
+
+**Re-run on the fixed template (51 number questions).**
+
+| | oracle correct | oracle answered wrong | RAG correct | RAG answered wrong |
+|---|---|---|---|---|
+| base | 25 (49.0%) | 26 | 14 (27.5%) | 32 |
+| v3 | 22 (43.1%) | 20 | 12 (23.5%) | 21 |
+
+**What the numbers can and cannot say.** Base and v3 disagree on only 11
+oracle questions (7 base-only, 4 v3-only) and 4 RAG questions (3 vs 1); the
+template change itself moved scores by 2-3 questions either way. With 51
+questions, differences under ~10 points are noise. The robust differences:
+v3 gives ~25-35% fewer wrong numbers, and with the evidence in hand it still
+refuses 9 number questions, 7 of them multi-step metrics (DPO, turnover,
+3-year averages, cash conversion cycle) that v3.1 data adds.
+
 ## 2026-12-20 · MCP server: finsight as a tool for agents (added)
 
 **What.** `finsight.mcp_server` (official `mcp` SDK 2.4, where `FastMCP` became

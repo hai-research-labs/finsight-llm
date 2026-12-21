@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
-from finsight.prompts import Message
+from finsight.prompts import Message, render_chat
 
 if TYPE_CHECKING:
     from finsight.config import Settings
@@ -89,11 +89,14 @@ class OllamaLLM:
         self._client = httpx.Client(base_url=base_url, timeout=timeout_s)
 
     def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
+        # raw=True: send our own rendering of the chat (finsight.prompts.render_chat),
+        # not the model's Modelfile template, so eval sees what training saw.
         resp = self._client.post(
-            "/api/chat",
+            "/api/generate",
             json={
                 "model": self._model,
-                "messages": list(messages),
+                "prompt": render_chat(messages),
+                "raw": True,
                 "stream": False,
                 "options": {
                     "temperature": params.temperature,
@@ -106,7 +109,7 @@ class OllamaLLM:
         resp.raise_for_status()
         data: dict[str, Any] = resp.json()
         return Generation(
-            text=str(data["message"]["content"]).strip(),
+            text=str(data["response"]).strip(),
             model=self.name,
             prompt_tokens=data.get("prompt_eval_count"),
             completion_tokens=data.get("eval_count"),
@@ -120,24 +123,24 @@ class LlamaCppLLM:
         from llama_cpp import Llama  # optional dependency: `uv sync --group llamacpp`
 
         self.name = f"llamacpp:{gguf_path.rsplit('/', 1)[-1]}"
-        self._llm = Llama(
-            model_path=gguf_path,
-            n_ctx=n_ctx,
-            n_threads=n_threads,
-            chat_format="llama-3",
-            verbose=False,
-        )
+        self._llm = Llama(model_path=gguf_path, n_ctx=n_ctx, n_threads=n_threads, verbose=False)
 
     def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
-        out: Any = self._llm.create_chat_completion(
-            messages=list(messages),
+        # Same raw prompt as Ollama and training; llama.cpp's built-in "llama-3"
+        # chat format leaves out the system header the model was trained with.
+        tokens = self._llm.tokenize(
+            render_chat(messages).encode("utf-8"), add_bos=True, special=True
+        )
+        out: Any = self._llm.create_completion(
+            prompt=tokens,
             max_tokens=params.max_new_tokens,
             temperature=params.temperature,
             repeat_penalty=params.repeat_penalty,
+            stop=["<|eot_id|>"],
         )
         usage = out.get("usage", {})
         return Generation(
-            text=str(out["choices"][0]["message"]["content"]).strip(),
+            text=str(out["choices"][0]["text"]).strip(),
             model=self.name,
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
