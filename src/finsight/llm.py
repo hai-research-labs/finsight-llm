@@ -7,6 +7,7 @@ Ollama on your GPU locally, and lets the container run llama.cpp on CPU.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
@@ -75,41 +76,80 @@ def _echo_first_source(user_prompt: str) -> str:
     return f"{first.strip()} [Source 1]"
 
 
+_THINK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL)
+
+
 class OllamaLLM:
     """Talks to a local Ollama server (`ollama serve`)."""
 
     def __init__(
-        self, base_url: str, model: str, timeout_s: float = 120.0, n_ctx: int = 8192
+        self,
+        base_url: str,
+        model: str,
+        timeout_s: float = 120.0,
+        n_ctx: int = 8192,
+        prompt_format: str = "llama3",
+        think: bool | None = None,
+        num_gpu: int | None = None,
+        num_thread: int | None = None,
     ) -> None:
         self.name = f"ollama:{model}"
         self._model = model
         # Ollama's default context is 2048 tokens and it silently cuts longer prompts,
         # which would drop sources. Ask for the same window llama.cpp uses.
         self._n_ctx = n_ctx
+        self._format = prompt_format
+        self._think = think
+        self._num_gpu = num_gpu
+        self._num_thread = num_thread
         self._client = httpx.Client(base_url=base_url, timeout=timeout_s)
 
+    def _options(self, params: DecodingParams) -> dict[str, Any]:
+        options: dict[str, Any] = {
+            "temperature": params.temperature,
+            "repeat_penalty": params.repeat_penalty,
+            "num_predict": params.max_new_tokens,
+            "num_ctx": self._n_ctx,
+        }
+        if self._num_gpu is not None:
+            options["num_gpu"] = self._num_gpu
+        if self._num_thread is not None:
+            options["num_thread"] = self._num_thread
+        return options
+
     def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
-        # raw=True: send our own rendering of the chat (finsight.prompts.render_chat),
-        # not the model's Modelfile template, so eval sees what training saw.
-        resp = self._client.post(
-            "/api/generate",
-            json={
+        if self._format == "native":
+            # The model's own chat template (other model families).
+            body: dict[str, Any] = {
                 "model": self._model,
-                "prompt": render_chat(messages),
-                "raw": True,
+                "messages": list(messages),
                 "stream": False,
-                "options": {
-                    "temperature": params.temperature,
-                    "repeat_penalty": params.repeat_penalty,
-                    "num_predict": params.max_new_tokens,
-                    "num_ctx": self._n_ctx,
+                "options": self._options(params),
+            }
+            if self._think is not None:
+                body["think"] = self._think
+            resp = self._client.post("/api/chat", json=body)
+            resp.raise_for_status()
+            data: dict[str, Any] = resp.json()
+            text = _THINK.sub("", str(data["message"]["content"]))
+        else:
+            # raw=True: send our own rendering of the chat (finsight.prompts.render_chat),
+            # not the model's Modelfile template, so eval sees what training saw.
+            resp = self._client.post(
+                "/api/generate",
+                json={
+                    "model": self._model,
+                    "prompt": render_chat(messages),
+                    "raw": True,
+                    "stream": False,
+                    "options": self._options(params),
                 },
-            },
-        )
-        resp.raise_for_status()
-        data: dict[str, Any] = resp.json()
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            text = str(data["response"])
         return Generation(
-            text=str(data["response"]).strip(),
+            text=text.strip(),
             model=self.name,
             prompt_tokens=data.get("prompt_eval_count"),
             completion_tokens=data.get("eval_count"),
@@ -153,6 +193,17 @@ def build_llm(settings: Settings) -> LLM:
     finetuned = settings.model_variant == "finetuned"
     if settings.backend == "ollama":
         model = settings.finetuned_ollama_model if finetuned else settings.ollama_model
-        return OllamaLLM(settings.ollama_url, model, settings.request_timeout_s, settings.n_ctx)
+        return OllamaLLM(
+            settings.ollama_url,
+            model,
+            settings.request_timeout_s,
+            settings.n_ctx,
+            prompt_format=settings.prompt_format,
+            think=settings.ollama_think,
+            num_gpu=settings.ollama_num_gpu,
+            num_thread=settings.n_threads,
+        )
+    if settings.prompt_format != "llama3":
+        raise ValueError("The llama.cpp backend only supports prompt_format='llama3'.")
     gguf = settings.finetuned_gguf_path if finetuned else settings.gguf_path
     return LlamaCppLLM(str(gguf), settings.n_ctx, settings.n_threads)

@@ -4,6 +4,85 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-21 · Choosing a base we can fine-tune on the laptop (skill screen)
+
+**Constraint.** Fine-tuning must run on the RTX 2080 (8 GB, fp16 only). Gemma 4
+E4B (10 GB+ for LoRA) and Qwen3.5 4B (4-bit QLoRA not recommended, 16-bit LoRA
+~10 GB) cannot be trained there, so they stay as reference points only.
+
+**Idea.** Split the held-out test by skill. A good base for a fine-tuning story
+already has the *complementary* skills (read one figure from a filing; say "not
+enough data" instead of inventing) and lacks the *target* skill (calculations),
+which SFT then adds.
+
+| held-out (40 unseen companies) | lookup (208) | invented (of 93) | calc (239) | multi-step (83) | fits 8 GB QLoRA |
+|---|---|---|---|---|---|
+| Llama 3.2 3B | 69% | 73 | 56% | 31% | yes |
+| Gemma 4 E2B | 85% | 34 | 54% | 16% | yes (~6-8 GB) |
+| Qwen3 4B Instruct 2507 | 87% | 19 | 78% | 59% | yes |
+| Phi-4-mini | 78% | 30 | 48% | 0% | yes |
+| Ministral 3 3B | 77% | 26 | 56% | 14% | yes |
+| Granite 4.1 3B | 68% | 19 | 31% | 8% | yes |
+| *Gemma 4 E4B (reference)* | *79%* | *24* | *67%* | *47%* | *no* |
+| *Qwen3.5 4B (reference)* | *93%* | *24* | *66%* | *30%* | *no* |
+
+**Reading.** Llama 3.2 3B was the worst starting point for our first SFT: weak
+at lookups *and* the worst at inventing numbers, so SFT had to teach two
+skills at once and traded accuracy for caution. Gemma 4 E2B has the clearest
+profile (lookups 85%, multi-step 16%). Qwen3 4B 2507 is the strongest overall
+and still has room on multi-step (59%).
+
+**Plan.** One "show your work" dataset (operands with citations + formula,
+labels from SEC XBRL, training companies only), a prompting baseline in the
+same format, then QLoRA on Gemma 4 E2B and Qwen3 4B; ship the best measured
+model.
+
+## 2026-12-21 · Base-model study: the base model mattered more than our fine-tune
+
+**Question.** Llama 3.2 3B was inherited from the first prototype, never
+compared. Our failures are multi-step arithmetic and table reading, and our
+goal is "never show a made-up number". Is there a better base for that?
+
+**Setup.** Same prompts, sources, decoding (temperature 0, 256 tokens) and
+tests for every model; thinking off; each model with its own chat template
+(`FINSIGHT_PROMPT_FORMAT=native`, Llama with our byte-identical template).
+CPU timing: 20 FinanceBench questions, GPU off, 2 threads, on the laptop.
+Table produced by `scripts/model_report.py` (no hand-copied numbers).
+
+| held-out (530 number q, 40 unseen companies) | correct | wrong | refused | multi-step | invented (of 93 unanswerable) |
+|---|---|---|---|---|---|
+| Llama 3.2 3B (base) | 304 | 222 | 4 | 26/83 | 73 |
+| Llama 3.2 3B + our SFT v3.1 | 284 | 182 | 64 | 11/83 | 32 |
+| Qwen3.5 4B | 375 | 152 | 3 | 25/83 | 24 |
+| Gemma 4 E4B | 363 | 117 | 50 | 39/83 | 24 |
+
+| FinanceBench (51 number q) | oracle correct / wrong | RAG correct / wrong |
+|---|---|---|
+| Llama 3.2 3B | 22 / 29 | 14 / 31 |
+| Qwen3.5 4B | 24 / 26 | 17 / 15 |
+| Gemma 4 E4B | 30 / 14 | 16 / 8 |
+
+CPU seconds per answer (avg / p90): Llama 44 / 74, Qwen 49 / 84 (3 of 20
+timed out at 120 s and are not in the average), Gemma 34 / 70 (it refuses more,
+and refusals are short).
+
+**Paired tests (exact McNemar).** Both new models beat Llama on held-out
+accuracy (p < 0.001). Qwen vs Gemma accuracy is a tie (71 vs 59 questions only
+one gets right, p = 0.34), but Gemma gives fewer wrong answers (93 vs 58
+questions only one gets wrong, p = 0.006; FinanceBench oracle p = 0.017).
+Gemma 4 E4B with no training beats our fine-tuned Llama on every held-out
+column (101 vs 22 questions only one gets right, p < 1e-6).
+Noise floor: re-running Llama base on the same questions changed 219 answer
+texts but only 9 net correct (295 -> 304, p = 0.19).
+
+**Reading.** Choosing a newer base gained more than all our SFT work: the
+"don't invent numbers" behaviour SFT taught Llama (73 -> 32) comes built in
+(24). RAG accuracy is ~30% for all three, so retrieval is the bottleneck there.
+
+**Decision.** Gemma 4 E4B is the candidate base: same accuracy as Qwen, fewest
+wrong answers, best multi-step, refuses rather than guesses, Apache 2.0, runs
+in our llama-cpp-python 0.3.38 (vendored llama.cpp has the `gemma4` arch).
+
 ## 2026-12-20 · Retrieval ceiling: why a reranker (decision with evidence)
 
 **Question.** RAG answers trail oracle answers (FinanceBench plain-number

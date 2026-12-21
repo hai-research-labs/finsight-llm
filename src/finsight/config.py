@@ -27,6 +27,16 @@ class Settings(BaseSettings):
     model_variant: Literal["base", "finetuned"] = "base"
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
+    # How the chat reaches Ollama. "llama3": our own Llama 3.1 rendering
+    # (finsight.prompts, byte-identical to training) sent raw. "native": Ollama's
+    # /api/chat with the model's own template, for comparing other base models
+    # (Qwen, Gemma, ...). Only "llama3" is supported by the llama.cpp backend.
+    prompt_format: Literal["llama3", "native"] = "llama3"
+    # Thinking models (Qwen3.5, Gemma 4): False turns reasoning traces off. None
+    # sends nothing, for models that do not support the flag.
+    ollama_think: bool | None = None
+    # 0 forces CPU-only generation, to compare latency the way the Space serves.
+    ollama_num_gpu: int | None = None
     gguf_path: Path = MODELS_DIR / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
     finetuned_ollama_model: str = "finsight-qlora-r16-v3"
     finetuned_gguf_path: Path = MODELS_DIR / "qlora-r16-v3-Q4_K_M.gguf"

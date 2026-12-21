@@ -60,6 +60,31 @@ def test_ollama_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     assert '"num_ctx":8192' in seen["body"]
 
 
+def test_ollama_native_format_uses_the_model_template() -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["body"] = json.loads(request.content)
+        reply = {"role": "assistant", "content": "<think>step</think> 42 [Source 1]"}
+        return httpx.Response(200, json={"message": reply, "eval_count": 3})
+
+    llm = OllamaLLM("http://test", "qwen", prompt_format="native", think=False, num_gpu=0)
+    llm._client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    msgs = build_messages("Q", ["p"])
+    gen = llm.generate(msgs, DecodingParams(max_new_tokens=7))
+    assert gen.text == "42 [Source 1]"  # reasoning trace removed
+    assert seen["path"] == "/api/chat"
+    assert seen["body"]["messages"] == list(msgs)
+    assert seen["body"]["think"] is False
+    assert seen["body"]["options"]["num_gpu"] == 0
+
+
+def test_llamacpp_rejects_native_prompt_format() -> None:
+    with pytest.raises(ValueError):
+        build_llm(Settings(backend="llamacpp", prompt_format="native"))
+
+
 def test_llamacpp_sends_the_same_raw_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 

@@ -125,7 +125,13 @@ def main() -> None:
             if i % 25 == 0:
                 print(f"[{i}/{len(questions)}]")
 
-    summary = {"run_name": args.run_name, "model": llm.name, **summarize(rows)}
+    summary = {
+        "run_name": args.run_name,
+        "model": llm.name,
+        "prompt_format": settings.prompt_format,
+        "avg_latency_s": round(sum(r["latency_ms"] for r in rows) / max(len(rows), 1) / 1000, 2),
+        **summarize(rows),
+    }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 
