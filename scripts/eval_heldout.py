@@ -85,6 +85,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "n": len(ref),
             "refused_correctly": sum(r["refused"] for r in ref),
             "invented_answer": sum(not r["refused"] for r in ref),
+            # Invented answers that would also pass the guardrails (what a user sees).
+            "invented_shown": sum(not r["refused"] and r["reason"] is None for r in ref),
         },
     }
 

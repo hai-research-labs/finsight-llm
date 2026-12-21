@@ -85,3 +85,69 @@ def test_final_answer_is_the_answer_line_of_a_calculation() -> None:
     assert final_answer(ANSWER) == "2.5% [Source 1, Source 2]"
     plain = "Net sales were $391,035 million. [Source 1]"
     assert final_answer(plain) == plain
+
+
+def test_thousands_separators_and_citations_in_formula_are_accepted() -> None:
+    sources = ["Gross profit was 6,773,478 thousand."]
+    answer = "Inputs:\nA = 6,773,478 [Source 1]\nFormula: A / 1,000 [Source 1]\nAnswer: 6,773"
+    result = check(answer, sources)
+    assert result is not None
+    assert result.answer == "6,773" and result.ungrounded == ()
+
+
+def test_figure_typed_into_formula_must_be_in_the_sources() -> None:
+    answer = "Inputs:\nA = $391,035 million [Source 1]\nFormula: (A - 380,000) / 380,000 * 100"
+    result = check(answer, SOURCES)
+    assert result is not None
+    assert [o.name for o in result.ungrounded] == ["380000", "380000"]
+    grounded = answer.replace("380,000", "383,285")
+    assert check(grounded, SOURCES).ungrounded == ()  # type: ignore[union-attr]
+
+
+def test_input_must_be_one_figure_not_arithmetic() -> None:
+    answer = "Inputs:\nB = (1,656,323 + 2,083,908) / 2 [Source 1]\nFormula: B\nAnswer: 1"
+    with pytest.raises(CalculationError, match="single figure"):
+        parse(answer)
+
+
+def test_descriptive_input_names_are_allowed() -> None:
+    answer = "Inputs:\nRevenue = $391,035 million [Source 1]\nFormula: Revenue / 1000\nAnswer: 391"
+    result = check(answer, SOURCES)
+    assert result is not None and result.answer == "391"
+
+
+def test_labelled_input_reads_the_figure_after_the_colon() -> None:
+    answer = (
+        "Inputs:\nA = Total net sales, FY2024: $391,035 million [Source 1]\n"
+        "B = Total net sales, FY2023: $383,285 million [Source 2]\n"
+        "Formula: (A - B) / B * 100\nAnswer: 2.0%"
+    )
+    result = check(answer, SOURCES)
+    assert result is not None
+    first = result.calculation.operands[0]
+    assert (first.label, first.value) == ("Total net sales, FY2024", 391035.0)
+    assert result.answer == "2.0%" and result.ungrounded == ()
+
+
+def test_input_citing_several_sources_and_formula_using_labels() -> None:
+    answer = (
+        "Inputs:\nA = Net income, 2024: $93,736 million [Source 1]\n"
+        "B = Total net sales, 2024: $391,035 million [Source 1, Source 2]\n"
+        "Formula: Net income / Total net sales * 100\nAnswer: 24%"
+    )
+    sources = ["Net income was $93,736 million.", "Total net sales were $391,035 million."]
+    result = check(answer, sources)
+    assert result is not None
+    assert result.calculation.formula == "A / B * 100"
+    assert result.calculation.operands[1].sources == (1, 2)
+    assert result.answer == "24.0%" and result.ungrounded == ()
+    assert rewrite(answer, result).endswith("Answer: 24.0% [Source 1, Source 2]")
+
+
+def test_rewrite_keeps_the_models_units() -> None:
+    answer = (
+        "Inputs:\nA = 6,773,478 [Source 1]\nFormula: A / 1000\nAnswer: $6.77 million [Source 1]"
+    )
+    result = check(answer, ["Gross profit 6,773,478"])
+    assert result is not None
+    assert rewrite(answer, result).endswith("Answer: $6,773.48 million [Source 1]")

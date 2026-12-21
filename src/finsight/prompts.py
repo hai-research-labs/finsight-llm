@@ -29,14 +29,16 @@ SHOW_WORK_PROMPT = (
     "end with the source you used, like [Source 2].\n"
     "If the answer needs a calculation, do not do the arithmetic yourself. Write:\n"
     "Inputs:\n"
-    "A = <figure exactly as written in the source> [Source n]\n"
-    "B = <figure exactly as written in the source> [Source n]\n"
+    "A = <line item, fiscal year>: <figure exactly as written in the source> [Source n]\n"
+    "B = <line item, fiscal year>: <figure exactly as written in the source> [Source n]\n"
     "Formula: <expression using A, B, ... with + - * / and brackets>\n"
     "Answer: <your estimate> [Source n]\n"
     "A calculator recomputes the answer from your formula. Multiply by 100 for a "
     "percentage. If the inputs use different units, convert in the formula "
     "(for example A * 1000).\n"
-    f"If the sources do not contain the answer, reply exactly: {REFUSAL}"
+    "Every figure, and every input, must be the exact line item and fiscal year the "
+    "question asks for. Never substitute a different line item or year. "
+    f"If any of them is not in the sources, reply exactly: {REFUSAL}"
 )
 
 AnswerFormat = Literal["plain", "show_work"]

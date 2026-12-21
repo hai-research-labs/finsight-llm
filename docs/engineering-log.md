@@ -4,6 +4,55 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-21 · Show your work: the calculator does the math (prompting baseline)
+
+**Problem.** Gemma 4 E2B reads single figures well but gets calculations wrong
+(multi-step 13/83). Small models are bad at arithmetic; code is not.
+
+**Change.** `FINSIGHT_ANSWER_FORMAT=show_work`. For a calculation the model
+writes labelled inputs, a formula and an answer:
+
+    A = Operating income, FY2025: $123,216 million [Source 2]
+    B = Total revenue, FY2025: $391,035 million [Source 2]
+    Formula: A / B * 100
+
+`finsight/calculator.py` evaluates the formula with a parser that only allows
++ - * / and brackets (no `eval`), checks every input against the source it
+cites (`ungrounded_inputs`) and any figure typed into the formula against the
+sources, and replaces the model's answer with the computed one. The response
+carries the inputs and formula, so a reader can check them. The eval now
+scores only the `Answer:` line, and reports shown-answer precision and
+coverage. Tests: `tests/unit/test_calculator.py`, `test_service.py`.
+
+**Getting the format right (60-question pilot, 4 iterations).** The first run
+blocked many correct answers for format reasons, not model errors: thousands
+separators and citations inside the formula, inputs citing two sources,
+formulas written with the labels instead of letters. The calculator accepts
+those now; arithmetic inside an input stays rejected. Prompt frozen after
+that, so it is not tuned to the test set.
+
+**Result (held-out, 530 number questions + 93 unanswerable, same prompt for all):**
+
+| model | correct (plain → show work) | lookup | calc | multi-step | shown correct / shown | invented (of 93) | GPU s/answer |
+|---|---|---|---|---|---|---|---|
+| Gemma 4 E2B | 317 → **365** (p<.0001) | 176 → 164 | 128 → 153 | 13 → **48** | 296/381 → 335/474 | 34 → **77** | 0.8 |
+| Gemma 4 E4B (reference) | 363 → **432** (p<.0001) | 164 → 186 | 160 → 184 | 39 → 62 | 358/464 → 400/473 | 24 → 39 | 1.4 |
+| Qwen3 4B 2507 (reference) | 416 → 414 (n.s.) | 181 → 186 | 186 → 181 | 49 → 47 | 399/464 → 229/278 | 19 → 29 | 2.0 |
+
+**Reading.**
+- The calculator works: E2B's multi-step accuracy went from 16% to 58%, and
+  107 answers were right only because it replaced the model's arithmetic.
+- It also exposed the skill E2B lacks: choosing the right line item and year,
+  and refusing when it is missing. With the new format E2B "computes
+  something" on unanswerable questions (invented 34 → 77) and lost 12 lookups
+  (it wraps simple figures in calculations, converts units wrongly).
+  Instructions did not fix this (pilot runs 3-4). That is the SFT target.
+- Qwen3 4B mostly ignores the letter format (writes labels and does the math
+  itself), so 234 answers were blocked as unparseable; its accuracy did not
+  change. For Qwen the plain prompt is its best setting and is the reference.
+- Target for the E2B fine-tune: E4B-with-calculator accuracy (432) at E2B
+  speed, lookups back to at least 176, invented at or below the plain prompt.
+
 ## 2026-12-21 · Choosing a base we can fine-tune on the laptop (skill screen)
 
 **Constraint.** Fine-tuning must run on the RTX 2080 (8 GB, fp16 only). Gemma 4

@@ -23,11 +23,21 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 _INPUT_RE = re.compile(
-    r"^\s*([A-Z])\s*=\s*(?P<value>.+?)\s*\[Source\s+(?P<src>\d+)\]\s*$", re.MULTILINE
+    r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*"
+    r"\[(?P<src>Source\s+\d+(?:\s*,\s*(?:Source\s+)?\d+)*)\]\s*$",
+    re.MULTILINE,
 )
 _FORMULA_RE = re.compile(r"^\s*Formula:\s*(?P<f>.+?)\s*$", re.MULTILINE)
 _ANSWER_RE = re.compile(r"^\s*Answer:\s*(?P<a>.+?)\s*$", re.MULTILINE)
 _NUMBER_RE = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
+# An input must be one figure, not arithmetic ("(1,656 + 2,083) / 2"): the
+# calculator does the arithmetic, and only single figures can be checked.
+_ARITHMETIC_RE = re.compile(r"\d\s*[-+*/]\s*[\($]?\s*\d")
+_THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}\b)")
+_CITATION_RE = re.compile(r"\[Source[^\]]*\]")
+# Numbers a formula may use without a source: averages, percentages, unit
+# conversions, days in a year. Any other literal must appear in the sources.
+CONSTANTS = frozenset({1.0, 2.0, 3.0, 4.0, 5.0, 12.0, 100.0, 365.0, 1e3, 1e6, 1e9})
 
 _BINARY: Mapping[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
@@ -46,7 +56,22 @@ class Operand:
     name: str
     text: str  # as written by the model, e.g. "$391,035 million"
     value: float
-    source: int  # 1-based [Source n]
+    source: int  # 1-based [Source n]; the first one when several are cited
+    label: str = ""  # "Net income, FY2026" when the model names the line item
+    also: tuple[int, ...] = ()  # further sources cited: [Source 1, Source 2]
+
+    @property
+    def sources(self) -> tuple[int, ...]:
+        return (self.source, *self.also)
+
+
+def _operand(name: str, value: str, source: str) -> Operand:
+    """'Net income, FY2026: $4,997 million' -> label + figure. The figure is read
+    after the colon, so the year in the label is never taken as the number."""
+    label, _, figure = value.rpartition(":")
+    figure = figure.strip()
+    cited = [int(n) for n in re.findall(r"\d+", source)]
+    return Operand(name, figure, parse_number(figure), cited[0], label.strip(), tuple(cited[1:]))
 
 
 @dataclass(frozen=True)
@@ -80,16 +105,51 @@ def parse(answer: str) -> Calculation | None:
     if formula is None:
         return None
     operands = tuple(
-        Operand(m.group(1), m.group("value"), parse_number(m.group("value")), int(m.group("src")))
-        for m in _INPUT_RE.finditer(answer)
+        _operand(m.group(1), m.group("value"), m.group("src")) for m in _INPUT_RE.finditer(answer)
     )
+    for op in operands:
+        if _ARITHMETIC_RE.search(op.text):
+            raise CalculationError(f"input {op.name} is not a single figure: {op.text!r}")
     if not operands:
         raise CalculationError("formula without inputs")
     names = [o.name for o in operands]
     if len(set(names)) != len(names):
         raise CalculationError(f"duplicate input names {names}")
     final = _ANSWER_RE.search(answer)
-    return Calculation(operands, formula.group("f"), final.group("a") if final else None)
+    expression = _labels_to_names(clean_formula(formula.group("f")), operands)
+    return Calculation(operands, expression, final.group("a") if final else None)
+
+
+def _labels_to_names(formula: str, operands: Sequence[Operand]) -> str:
+    """'Net income / Revenue * 100' -> 'A / B * 100' when A and B are labelled
+    'Net income, 2026' and 'Revenue, 2026'. Longest labels first."""
+    names = {op.name for op in operands}
+    items = {op.label.split(",")[0].strip(): op.name for op in operands if op.label}
+    for item in sorted(items, key=len, reverse=True):
+        if item and item not in names:
+            pattern = rf"(?<!\w){re.escape(item)}(?!\w)"
+            formula = re.sub(pattern, items[item], formula, flags=re.IGNORECASE)
+    return formula
+
+
+def clean_formula(formula: str) -> str:
+    """'(A - 15,179) / B [Source 1]' -> '(A - 15179) / B': thousands separators
+    and citations are how people write numbers, not syntax errors."""
+    formula = _CITATION_RE.sub("", formula)
+    return _THOUSANDS_COMMA.sub("", formula.replace("\u00d7", "*").replace("\u00f7", "/")).strip()
+
+
+def formula_literals(formula: str) -> list[float]:
+    """Numeric literals written into the formula itself."""
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except SyntaxError as exc:
+        raise CalculationError(f"bad formula {formula!r}") from exc
+    return [
+        float(n.value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, int | float)
+    ]
 
 
 def evaluate(formula: str, variables: Mapping[str, float]) -> float:
@@ -125,15 +185,22 @@ def _digits(text: str) -> str:
 
 
 def ungrounded_operands(calc: Calculation, sources: Sequence[str]) -> list[Operand]:
-    """Operands whose figure does not appear in the source they cite."""
+    """Operands whose figure does not appear in the source they cite, and figures
+    typed into the formula that are neither CONSTANTS nor found in any source
+    (reported with name = the literal and source = 0)."""
     bad = []
+    in_sources = {_digits(t) for s in sources for t in _NUMBER_RE.findall(s)}
+    for value in formula_literals(calc.formula):
+        literal = f"{value:.0f}" if value.is_integer() else str(value)
+        if value not in CONSTANTS and literal not in in_sources:
+            bad.append(Operand(literal, literal, value, 0))
     for op in calc.operands:
-        if not 1 <= op.source <= len(sources):
+        if not all(1 <= i <= len(sources) for i in op.sources):
             bad.append(op)
             continue
         number = _NUMBER_RE.search(op.text)
         wanted = _digits(number.group(0)) if number else ""
-        found = {_digits(t) for t in _NUMBER_RE.findall(sources[op.source - 1])}
+        found = {_digits(t) for i in op.sources for t in _NUMBER_RE.findall(sources[i - 1])}
         if wanted not in found:
             bad.append(op)
     return bad
@@ -178,12 +245,22 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
 
 def rewrite(answer: str, checked: Checked) -> str:
     """Replace the model's Answer line value with the recomputed one, keeping citations."""
-    cites = sorted({o.source for o in checked.calculation.operands})
+    cites = sorted({i for o in checked.calculation.operands for i in o.sources})
     tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
-    line = f"Answer: {checked.answer} {tag}"
+    line = f"Answer: {_with_units(checked)} {tag}"
     if _ANSWER_RE.search(answer):
         return _ANSWER_RE.sub(lambda _: line, answer, count=1)
     return f"{answer.rstrip()}\n{line}"
+
+
+def _with_units(checked: Checked) -> str:
+    """The recomputed value in the model's own wording: '$6,773 million' stays
+    '$<value> million', so units and currency are not lost."""
+    model = _CITATION_RE.sub("", checked.calculation.model_answer or "").strip()
+    number = re.search(r"-?\d[\d,]*(?:\.\d+)?%?", model)
+    if number is None:
+        return checked.answer
+    return model[: number.start()] + checked.answer + model[number.end() :]
 
 
 def final_answer(text: str) -> str:
