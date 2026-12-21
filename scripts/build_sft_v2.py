@@ -21,60 +21,17 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from finsight.data.companies import FINANCEBENCH_TICKERS
+from finsight.data.companies import FINANCEBENCH_TICKERS, TRAIN_TICKERS, VAL_TICKERS
+from finsight.data.corpus import download_corpus
 from finsight.data.sft_v2 import answer_for, items_for, select_facts, to_messages
 from finsight.paths import DATA_DIR, PROCESSED_DIR
 from finsight.prompts import REFUSAL
-from finsight.rag.edgar import EdgarClient, EdgarError
-from finsight.rag.index import Chunk, FastEmbedder, HybridIndex
-from finsight.rag.parse import chunk_text, html_to_text, split_sections
+from finsight.rag.edgar import EdgarClient
+from finsight.rag.index import FastEmbedder, HybridIndex
 from finsight.rag.retriever import LibraryRetriever, _short_name
 from finsight.schemas import Filters
 
-# Large US companies across sectors, none of them in FinanceBench.
-TRAIN_TICKERS = [
-    "AAPL", "NVDA", "GOOGL", "META", "TSLA", "ORCL", "CSCO", "INTC", "IBM", "QCOM",
-    "TXN", "AVGO", "CRM", "HD", "LOW", "TGT", "MCD", "SBUX", "DIS", "CMCSA",
-    "T", "UNH", "ABBV", "MRK", "LLY", "ABT", "TMO", "BMY", "AMGN", "GILD",
-    "CAT", "DE", "HON", "GE", "UPS", "FDX", "RTX", "NOC", "GD", "XOM",
-    "CVX", "COP", "PG", "CL", "MO", "PM", "MDLZ", "KMB", "HSY", "F",
-    "GM", "NEE", "DUK", "SO", "TJX", "DG", "ADP", "INTU", "ISRG", "MMC",
-]  # fmt: skip
-VAL_TICKERS = {"QCOM", "LOW", "BMY", "DE", "COP", "HSY"}  # held out from training
 WORK_DIR = DATA_DIR / "sft_v2"
-
-
-def download(client: EdgarClient, tickers: list[str], max_words: int) -> None:
-    (WORK_DIR / "facts").mkdir(parents=True, exist_ok=True)
-    filings: dict[str, Any] = {}
-    chunks: list[Chunk] = []
-    for ticker in tickers:
-        try:
-            ref = client.find_10k(ticker)
-            facts = client.company_facts(ref.cik)
-            html = client.fetch_html(ref)
-        except EdgarError as e:
-            print(f"skip {ticker}: {e}")
-            continue
-        (WORK_DIR / "facts" / f"{ticker}.json").write_text(json.dumps(facts), "utf-8")
-        filings[ticker] = {
-            "company": ref.company, "fiscal_year": ref.fiscal_year, "accession": ref.accession,
-        }  # fmt: skip
-        n = 0
-        for section in split_sections(html_to_text(html)):
-            label = f"Item {section.item}. {section.title}" if section.item else section.title
-            for i, piece in enumerate(chunk_text(section.text, max_words=max_words)):
-                chunks.append(
-                    Chunk(
-                        f"{ticker}-{ref.fiscal_year}-{section.item or 'doc'}-{i}",
-                        ticker, ref.company, ref.fiscal_year, label, piece,
-                    )
-                )  # fmt: skip
-                n += 1
-        print(f"{ticker} FY{ref.fiscal_year}: {n} chunks")
-    (WORK_DIR / "filings.json").write_text(json.dumps(filings, indent=2), "utf-8")
-    print(f"Embedding {len(chunks)} chunks...")
-    HybridIndex.build(chunks, FastEmbedder()).save(WORK_DIR / "index")
 
 
 def build_examples(seed: int) -> tuple[list[dict[str, Any]], Counter[str]]:
@@ -119,7 +76,8 @@ def main() -> None:
     if not args.skip_download:
         client = EdgarClient(os.environ.get("SEC_EDGAR_USER_AGENT", ""))
         banned = set(FINANCEBENCH_TICKERS.values())
-        download(client, [t for t in TRAIN_TICKERS if t not in banned], args.max_words)
+        tickers = [t for t in TRAIN_TICKERS if t not in banned]
+        download_corpus(client, tickers, args.max_words, WORK_DIR)
 
     rows, stats = build_examples(args.seed)
     answers = [r for r in rows if r["kind"] == "answer"]

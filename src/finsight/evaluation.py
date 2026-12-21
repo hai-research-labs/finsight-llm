@@ -25,6 +25,7 @@ weakness of the earlier ECTSum evaluation.
 
 from __future__ import annotations
 
+import math
 import re
 import string
 from collections import Counter
@@ -122,6 +123,18 @@ def by_group(rows: Sequence[Scored]) -> dict[str, dict[str, float | int]]:
     return {"all": summarize(rows)} | {
         g: summarize(r for r in rows if r.group == g) for g in groups
     }
+
+
+def mcnemar_p(only_a: int, only_b: int) -> float:
+    """Exact two-sided McNemar test on paired results: is "A right, B wrong"
+    (only_a) really more or less frequent than "B right, A wrong" (only_b)?
+    Questions both get right or both get wrong carry no information."""
+    n = only_a + only_b
+    if n == 0:
+        return 1.0
+    k = min(only_a, only_b)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2**n
+    return min(1.0, 2 * tail)
 
 
 # --------------------------------------------------------------------------- #
