@@ -1765,7 +1765,7 @@ wheels = [
 
 [[package]]
 name = "unsloth"
-version = "2026.12.13"
+version = "2026.12.14"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "accelerate" },
@@ -1802,12 +1802,12 @@ dependencies = [
     { name = "xformers", marker = "(platform_machine == 'AMD64' or platform_machine == 'x86_64') and (sys_platform == 'win32' or 'linux' in sys_platform)" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b2/4b/9a91480537259594fc301e02dacd00bc5af5c5e960714348a4c8f3bd86c3/unsloth-2026.12.13-py3-none-any.whl", hash = "sha256:bd6256844e347d195c636bf6b0f140151d5fea7b18337bdf34e7b81439c8f684", size = 39473664, upload-time = "2026-12-19T09:37:22.879Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/3b/3e1ec46c34db41b80dd279eb8a800ce8f14dcfd96c630c6a1b9bc99bcad2/unsloth-2026.12.14-py3-none-any.whl", hash = "sha256:cc5a4a2a8b797ce0349337849bcac09a4477c05df1dd78f9b7fade685baffc93", size = 39676225, upload-time = "2026-12-21T13:07:36.167Z" },
 ]
 
 [[package]]
 name = "unsloth-zoo"
-version = "2026.12.10"
+version = "2026.12.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "accelerate", marker = "platform_machine != 'arm64' or sys_platform != 'darwin'" },
@@ -1841,9 +1841,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "wheel" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d9/87/0d27d2ad05ebcfff7da08a679ff287c7f4f77eeff490e79bdb59e20b3c69/unsloth_zoo-2026.12.10.tar.gz", hash = "sha256:e237e6a425e192ba5a93faa27c8ad7269a40c4c67b33577b100e8b848c546cf5", size = 9609627, upload-time = "2026-12-19T07:40:10.548Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/14/c664d59987c671a69aa4a08b4bc3ce2609a26b4ec07c2309c7e223e6eb08/unsloth_zoo-2026.12.11.tar.gz", hash = "sha256:b1a3670b62618e67ffe9d4ca5997b779af2776287472511edbe1b160b50e56e2", size = 9632849, upload-time = "2026-12-21T12:49:51.621Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/87/2f/61a08ba66ebe44a71cc19a4365097223c7ef1c9f113570bd53099c80e78e/unsloth_zoo-2026.12.10-py3-none-any.whl", hash = "sha256:243b68df2ed6edcb4299530dc89f78a61c35bdff9e923a31bd5b4d100075f38a", size = 4466119, upload-time = "2026-12-19T07:40:06.839Z" },
+    { url = "https://files.pythonhosted.org/packages/93/f2/3ed4b8ae5e4bca8b5e95e1bd09915280793279c1a93fc257d775547eb1bb/unsloth_zoo-2026.12.11-py3-none-any.whl", hash = "sha256:b97fcd2991eb83f75a6d882517941ec521cdb350fbedad89f9a5be278adbee32", size = 4475842, upload-time = "2026-12-21T12:49:46.356Z" },
 ]
 
 [[package]]

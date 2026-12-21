@@ -4,6 +4,43 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-21 · Fine-tuning Gemma 4 E2B on an 8 GB laptop GPU
+
+**Data** (`scripts/build_sft_sw.py`, `finsight/data/sft_sw.py`). Same corpus as
+v2 (51 training companies; held-out and FinanceBench companies never used),
+answers in the show-your-work format with labelled inputs. Every answer is
+run through the calculator before it is kept: inputs must be in the cited
+source and the result must match the SEC XBRL gold (0 rows failed). 1,375
+train rows (lookup 610, calc 296, multi-step 111, refusals 358 = 26%,
+because inventing answers was the baseline's biggest failure); validation =
+6 whole companies.
+
+**Problem 1: Gemma 4 does not fit in 8 GB on this GPU.** The RTX 2080 has no
+bf16 and Gemma overflows in fp16, so unsloth loads it in float32. The 4-bit
+layers are small, but E2B's embedding tables (4.4 GB in fp32) are not
+quantized. "Trains in 8 GB" assumes a bf16 GPU.
+**Fix.** `offload_layers: auto`: the embedding table lives in system RAM
+(a lookup, cheap on the CPU) and all 35 decoder layers stay on the GPU.
+Needs ~6 GB of free RAM: stop Ollama and Docker's WSL VM before training.
+
+**Problem 2: is the model trained on what Ollama will send it?** (The Llama
+runs lost a day to a template mismatch, see 2026-12-20.)
+**Check.** `train_gemma4.py --check-template` renders validation prompts with
+the training template, sends them raw to Ollama's `gemma4:e2b`, and compares
+with Ollama's own `/api/chat` on the same messages: 8/8 prompts have the
+same token count (2,392-3,001 tokens), 6/8 greedy replies identical word for
+word (the other 2 differ by one near-tie token, e.g. a `$` sign).
+
+**Problem 3: prompts longer than the limit.** The token counts above showed
+prompts up to ~3,000 tokens against a 3,072 limit, so the trainer would have
+cut the end of the longest examples, i.e. the answer being trained.
+**Fix.** `max_seq_length` 3,328 and over-long rows are dropped, not truncated
+(10 of 1,375 train rows).
+
+**Run.** QLoRA r=16 on all language-model projections (24M trainable of
+5.1B), 2 epochs, effective batch 8, lr 2e-4, ~24 s/step, 342 steps (~2.3 h)
+on the laptop. Smoke test (20 steps): eval loss 0.10 -> 0.07.
+
 ## 2026-12-21 · Show your work: the calculator does the math (prompting baseline)
 
 **Problem.** Gemma 4 E2B reads single figures well but gets calculations wrong
