@@ -56,6 +56,15 @@ class Operand:
     text: str  # as written by the model, e.g. "$391,035 million"
     value: float
     source: int  # 1-based [Source n]
+    label: str = ""  # "Net income, FY2026" when the model names the line item
+
+
+def _operand(name: str, value: str, source: str) -> Operand:
+    """'Net income, FY2026: $4,997 million' -> label + figure. The figure is read
+    after the colon, so the year in the label is never taken as the number."""
+    label, _, figure = value.rpartition(":")
+    figure = figure.strip()
+    return Operand(name, figure, parse_number(figure), int(source), label.strip())
 
 
 @dataclass(frozen=True)
@@ -89,8 +98,7 @@ def parse(answer: str) -> Calculation | None:
     if formula is None:
         return None
     operands = tuple(
-        Operand(m.group(1), m.group("value"), parse_number(m.group("value")), int(m.group("src")))
-        for m in _INPUT_RE.finditer(answer)
+        _operand(m.group(1), m.group("value"), m.group("src")) for m in _INPUT_RE.finditer(answer)
     )
     for op in operands:
         if _ARITHMETIC_RE.search(op.text):

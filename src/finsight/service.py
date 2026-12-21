@@ -125,7 +125,10 @@ def _verify(text: str, sources: Sequence[str]) -> tuple[str, Verdict, Calculatio
         return text, check_output(text, sources), None
     calc = checked.calculation
     info = CalculationInfo(
-        inputs={o.name: f"{o.text} [Source {o.source}]" for o in calc.operands},
+        inputs={
+            o.name: f"{o.label + ': ' if o.label else ''}{o.text} [Source {o.source}]"
+            for o in calc.operands
+        },
         formula=calc.formula,
         result=checked.answer,
         model_answer=calc.model_answer,

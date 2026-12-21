@@ -114,3 +114,16 @@ def test_descriptive_input_names_are_allowed() -> None:
     answer = "Inputs:\nRevenue = $391,035 million [Source 1]\nFormula: Revenue / 1000\nAnswer: 391"
     result = check(answer, SOURCES)
     assert result is not None and result.answer == "391"
+
+
+def test_labelled_input_reads_the_figure_after_the_colon() -> None:
+    answer = (
+        "Inputs:\nA = Total net sales, FY2024: $391,035 million [Source 1]\n"
+        "B = Total net sales, FY2023: $383,285 million [Source 2]\n"
+        "Formula: (A - B) / B * 100\nAnswer: 2.0%"
+    )
+    result = check(answer, SOURCES)
+    assert result is not None
+    first = result.calculation.operands[0]
+    assert (first.label, first.value) == ("Total net sales, FY2024", 391035.0)
+    assert result.answer == "2.0%" and result.ungrounded == ()
