@@ -12,7 +12,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from finsight import calculator
 from finsight.guardrails import (
+    PASS,
     Reason,
     Verdict,
     attribute_citation,
@@ -21,8 +23,8 @@ from finsight.guardrails import (
     cited_sources,
 )
 from finsight.llm import LLM, DecodingParams
-from finsight.prompts import build_messages
-from finsight.schemas import AskRequest, AskResponse, Citation, Filters
+from finsight.prompts import AnswerFormat, build_messages
+from finsight.schemas import AskRequest, AskResponse, CalculationInfo, Citation, Filters
 
 
 @dataclass(frozen=True)
@@ -58,12 +60,18 @@ class AnswerService:
     params: DecodingParams = field(default_factory=DecodingParams)
     retriever: Retriever = field(default_factory=NoRetriever)
     enforce_output_checks: bool = True
+    answer_format: AnswerFormat = "plain"
 
     def answer(self, req: AskRequest) -> AskResponse:
         start = time.perf_counter()
         request_id = uuid.uuid4().hex[:12]
 
-        def respond(text: str, passages: Sequence[Passage], verdict: Verdict) -> AskResponse:
+        def respond(
+            text: str,
+            passages: Sequence[Passage],
+            verdict: Verdict,
+            calculation: CalculationInfo | None = None,
+        ) -> AskResponse:
             return AskResponse(
                 answer=text,
                 citations=_citations(text, passages) if verdict.ok else [],
@@ -72,6 +80,7 @@ class AnswerService:
                 model=self.llm.name,
                 request_id=request_id,
                 latency_ms=int((time.perf_counter() - start) * 1000),
+                calculation=calculation,
             )
 
         # Cheap checks first (injection, advice) so abusive requests cost nothing.
@@ -94,14 +103,36 @@ class AnswerService:
         if not verdict.ok:
             return respond(verdict.message, [], verdict)
 
-        generation = self.llm.generate(build_messages(req.question, sources), self.params)
-        text = attribute_citation(generation.text, sources)
-
-        out = check_output(text, sources)
+        messages = build_messages(req.question, sources, self.answer_format)
+        generation = self.llm.generate(messages, self.params)
+        text, out, calculation = _verify(generation.text, sources)
         if not out.ok and self.enforce_output_checks:
-            return respond(out.message, passages, out)
+            return respond(out.message, passages, out, calculation)
         # With checks off (evaluation), keep the raw answer but still report the reason.
-        return respond(text, passages, out)
+        return respond(text, passages, out, calculation)
+
+
+def _verify(text: str, sources: Sequence[str]) -> tuple[str, Verdict, CalculationInfo | None]:
+    """Output checks. A show-your-work answer is recomputed by the calculator and
+    its inputs are checked against the sources they cite; any other answer goes
+    through the numeric-grounding and citation checks."""
+    try:
+        checked = calculator.check(text, sources)
+    except calculator.CalculationError:
+        return text, Verdict(False, Reason.BAD_CALCULATION), None
+    if checked is None:
+        text = attribute_citation(text, sources)
+        return text, check_output(text, sources), None
+    calc = checked.calculation
+    info = CalculationInfo(
+        inputs={o.name: f"{o.text} [Source {o.source}]" for o in calc.operands},
+        formula=calc.formula,
+        result=checked.answer,
+        model_answer=calc.model_answer,
+        model_was_right=checked.model_was_right,
+    )
+    verdict = Verdict(False, Reason.UNGROUNDED_INPUTS) if checked.ungrounded else PASS
+    return calculator.rewrite(text, checked), verdict, info
 
 
 def _citations(answer: str, passages: Sequence[Passage]) -> list[Citation]:

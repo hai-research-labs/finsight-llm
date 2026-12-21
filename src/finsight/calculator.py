@@ -182,5 +182,18 @@ def rewrite(answer: str, checked: Checked) -> str:
     tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
     line = f"Answer: {checked.answer} {tag}"
     if _ANSWER_RE.search(answer):
-        return _ANSWER_RE.sub(line, answer, count=1)
+        return _ANSWER_RE.sub(lambda _: line, answer, count=1)
     return f"{answer.rstrip()}\n{line}"
+
+
+def final_answer(text: str) -> str:
+    """The Answer line of a show-your-work block, else the whole text.
+
+    Evaluation scores this, so an input figure that happens to equal the gold
+    answer is not counted as a correct result.
+    """
+    if _FORMULA_RE.search(text):
+        m = _ANSWER_RE.search(text)
+        if m:
+            return m.group("a")
+    return text

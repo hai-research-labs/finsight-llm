@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     ollama_think: bool | None = None
     # 0 forces CPU-only generation, to compare latency the way the Space serves.
     ollama_num_gpu: int | None = None
+    # "plain": the model writes the answer. "show_work": for calculations it
+    # writes inputs + formula and finsight.calculator computes the result.
+    answer_format: Literal["plain", "show_work"] = "plain"
     gguf_path: Path = MODELS_DIR / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
     finetuned_ollama_model: str = "finsight-qlora-r16-v3"
     finetuned_gguf_path: Path = MODELS_DIR / "qlora-r16-v3-Q4_K_M.gguf"
