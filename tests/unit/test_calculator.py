@@ -85,3 +85,32 @@ def test_final_answer_is_the_answer_line_of_a_calculation() -> None:
     assert final_answer(ANSWER) == "2.5% [Source 1, Source 2]"
     plain = "Net sales were $391,035 million. [Source 1]"
     assert final_answer(plain) == plain
+
+
+def test_thousands_separators_and_citations_in_formula_are_accepted() -> None:
+    sources = ["Gross profit was 6,773,478 thousand."]
+    answer = "Inputs:\nA = 6,773,478 [Source 1]\nFormula: A / 1,000 [Source 1]\nAnswer: 6,773"
+    result = check(answer, sources)
+    assert result is not None
+    assert result.answer == "6,773" and result.ungrounded == ()
+
+
+def test_figure_typed_into_formula_must_be_in_the_sources() -> None:
+    answer = "Inputs:\nA = $391,035 million [Source 1]\nFormula: (A - 380,000) / 380,000 * 100"
+    result = check(answer, SOURCES)
+    assert result is not None
+    assert [o.name for o in result.ungrounded] == ["380000", "380000"]
+    grounded = answer.replace("380,000", "383,285")
+    assert check(grounded, SOURCES).ungrounded == ()  # type: ignore[union-attr]
+
+
+def test_input_must_be_one_figure_not_arithmetic() -> None:
+    answer = "Inputs:\nB = (1,656,323 + 2,083,908) / 2 [Source 1]\nFormula: B\nAnswer: 1"
+    with pytest.raises(CalculationError, match="single figure"):
+        parse(answer)
+
+
+def test_descriptive_input_names_are_allowed() -> None:
+    answer = "Inputs:\nRevenue = $391,035 million [Source 1]\nFormula: Revenue / 1000\nAnswer: 391"
+    result = check(answer, SOURCES)
+    assert result is not None and result.answer == "391"

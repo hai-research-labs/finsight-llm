@@ -23,11 +23,20 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 _INPUT_RE = re.compile(
-    r"^\s*([A-Z])\s*=\s*(?P<value>.+?)\s*\[Source\s+(?P<src>\d+)\]\s*$", re.MULTILINE
+    r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*\[Source\s+(?P<src>\d+)\]\s*$",
+    re.MULTILINE,
 )
 _FORMULA_RE = re.compile(r"^\s*Formula:\s*(?P<f>.+?)\s*$", re.MULTILINE)
 _ANSWER_RE = re.compile(r"^\s*Answer:\s*(?P<a>.+?)\s*$", re.MULTILINE)
 _NUMBER_RE = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
+# An input must be one figure, not arithmetic ("(1,656 + 2,083) / 2"): the
+# calculator does the arithmetic, and only single figures can be checked.
+_ARITHMETIC_RE = re.compile(r"\d\s*[-+*/]\s*[\($]?\s*\d")
+_THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}\b)")
+_CITATION_RE = re.compile(r"\[Source[^\]]*\]")
+# Numbers a formula may use without a source: averages, percentages, unit
+# conversions, days in a year. Any other literal must appear in the sources.
+CONSTANTS = frozenset({1.0, 2.0, 3.0, 4.0, 5.0, 12.0, 100.0, 365.0, 1e3, 1e6, 1e9})
 
 _BINARY: Mapping[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
@@ -83,13 +92,38 @@ def parse(answer: str) -> Calculation | None:
         Operand(m.group(1), m.group("value"), parse_number(m.group("value")), int(m.group("src")))
         for m in _INPUT_RE.finditer(answer)
     )
+    for op in operands:
+        if _ARITHMETIC_RE.search(op.text):
+            raise CalculationError(f"input {op.name} is not a single figure: {op.text!r}")
     if not operands:
         raise CalculationError("formula without inputs")
     names = [o.name for o in operands]
     if len(set(names)) != len(names):
         raise CalculationError(f"duplicate input names {names}")
     final = _ANSWER_RE.search(answer)
-    return Calculation(operands, formula.group("f"), final.group("a") if final else None)
+    return Calculation(
+        operands, clean_formula(formula.group("f")), final.group("a") if final else None
+    )
+
+
+def clean_formula(formula: str) -> str:
+    """'(A - 15,179) / B [Source 1]' -> '(A - 15179) / B': thousands separators
+    and citations are how people write numbers, not syntax errors."""
+    formula = _CITATION_RE.sub("", formula)
+    return _THOUSANDS_COMMA.sub("", formula.replace("\u00d7", "*").replace("\u00f7", "/")).strip()
+
+
+def formula_literals(formula: str) -> list[float]:
+    """Numeric literals written into the formula itself."""
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except SyntaxError as exc:
+        raise CalculationError(f"bad formula {formula!r}") from exc
+    return [
+        float(n.value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, int | float)
+    ]
 
 
 def evaluate(formula: str, variables: Mapping[str, float]) -> float:
@@ -125,8 +159,15 @@ def _digits(text: str) -> str:
 
 
 def ungrounded_operands(calc: Calculation, sources: Sequence[str]) -> list[Operand]:
-    """Operands whose figure does not appear in the source they cite."""
+    """Operands whose figure does not appear in the source they cite, and figures
+    typed into the formula that are neither CONSTANTS nor found in any source
+    (reported with name = the literal and source = 0)."""
     bad = []
+    in_sources = {_digits(t) for s in sources for t in _NUMBER_RE.findall(s)}
+    for value in formula_literals(calc.formula):
+        literal = f"{value:.0f}" if value.is_integer() else str(value)
+        if value not in CONSTANTS and literal not in in_sources:
+            bad.append(Operand(literal, literal, value, 0))
     for op in calc.operands:
         if not 1 <= op.source <= len(sources):
             bad.append(op)
