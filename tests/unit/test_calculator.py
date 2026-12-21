@@ -1,6 +1,14 @@
 import pytest
 
-from finsight.calculator import CalculationError, check, evaluate, parse, parse_number, rewrite
+from finsight.calculator import (
+    CalculationError,
+    check,
+    evaluate,
+    final_answer,
+    parse,
+    parse_number,
+    rewrite,
+)
 
 SOURCES = [
     "Total net sales were $391,035 million in 2024.",
@@ -71,3 +79,9 @@ def test_evaluate_rejects_anything_but_arithmetic(formula: str) -> None:
 
 def test_evaluate_arithmetic() -> None:
     assert evaluate("-(A + B) * 2 / 4", {"A": 1.0, "B": 3.0}) == -2.0
+
+
+def test_final_answer_is_the_answer_line_of_a_calculation() -> None:
+    assert final_answer(ANSWER) == "2.5% [Source 1, Source 2]"
+    plain = "Net sales were $391,035 million. [Source 1]"
+    assert final_answer(plain) == plain

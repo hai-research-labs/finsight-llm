@@ -30,6 +30,8 @@ class Reason(StrEnum):
     MODEL_REFUSED = "model_refused"
     UNGROUNDED_NUMBERS = "ungrounded_numbers"
     MISSING_CITATION = "missing_citation"
+    UNGROUNDED_INPUTS = "ungrounded_inputs"
+    BAD_CALCULATION = "bad_calculation"
 
 
 MESSAGES: dict[Reason, str] = {
@@ -49,6 +51,8 @@ MESSAGES: dict[Reason, str] = {
     Reason.MODEL_REFUSED: REFUSAL,
     Reason.UNGROUNDED_NUMBERS: REFUSAL,
     Reason.MISSING_CITATION: REFUSAL,
+    Reason.UNGROUNDED_INPUTS: REFUSAL,
+    Reason.BAD_CALCULATION: REFUSAL,
 }
 
 

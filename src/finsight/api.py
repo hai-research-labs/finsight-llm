@@ -79,6 +79,7 @@ def create_app(
             llm=model,
             params=DecodingParams.from_settings(settings),
             retriever=retriever or build_retriever(settings),
+            answer_format=settings.answer_format,
         )
         log.info("model ready: %s", model.name)
         yield

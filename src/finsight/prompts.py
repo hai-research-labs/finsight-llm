@@ -20,6 +20,29 @@ SYSTEM_PROMPT = (
 )
 
 
+# "show_work": the model picks the inputs and the formula; finsight.calculator
+# does the arithmetic and checks each input against the source it cites.
+SHOW_WORK_PROMPT = (
+    "You are a financial analyst assistant. Answer the question using only the "
+    "numbered sources, which are excerpts from SEC 10-K filings.\n"
+    "If the answer is a figure stated in a source, give it exactly as written and "
+    "end with the source you used, like [Source 2].\n"
+    "If the answer needs a calculation, do not do the arithmetic yourself. Write:\n"
+    "Inputs:\n"
+    "A = <figure exactly as written in the source> [Source n]\n"
+    "B = <figure exactly as written in the source> [Source n]\n"
+    "Formula: <expression using A, B, ... with + - * / and brackets>\n"
+    "Answer: <your estimate> [Source n]\n"
+    "A calculator recomputes the answer from your formula. Multiply by 100 for a "
+    "percentage. If the inputs use different units, convert in the formula "
+    "(for example A * 1000).\n"
+    f"If the sources do not contain the answer, reply exactly: {REFUSAL}"
+)
+
+AnswerFormat = Literal["plain", "show_work"]
+SYSTEM_PROMPTS: dict[str, str] = {"plain": SYSTEM_PROMPT, "show_work": SHOW_WORK_PROMPT}
+
+
 class Message(TypedDict):
     role: Literal["system", "user", "assistant"]
     content: str
@@ -35,10 +58,12 @@ def build_user_prompt(question: str, passages: Sequence[str]) -> str:
     return f"SOURCES:\n{sources}\n\nQUESTION: {question.strip()}"
 
 
-def build_messages(question: str, passages: Sequence[str]) -> list[Message]:
+def build_messages(
+    question: str, passages: Sequence[str], answer_format: AnswerFormat = "plain"
+) -> list[Message]:
     """Messages for inference: system + user. The model writes the assistant turn."""
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": SYSTEM_PROMPTS[answer_format]},
         {"role": "user", "content": build_user_prompt(question, passages)},
     ]
 

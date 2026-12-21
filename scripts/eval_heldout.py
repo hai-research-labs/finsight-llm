@@ -11,7 +11,12 @@ output checks reporting instead of blocking. Scores:
 - answer rows: correct (number_match with the XBRL gold), refused, wrong
   (answered but not correct), and shown_correct / shown_wrong after guardrails;
 - refusal rows (no operand in the sources): refused correctly, or invented an
-  answer.
+  answer;
+- shown_precision (shown_correct / shown) and coverage (shown / n): what a user
+  sees, and how often an answer is shown at all;
+- with FINSIGHT_ANSWER_FORMAT=show_work: how many answers the calculator
+  computed, and how many of those were right only because it replaced the
+  model's own arithmetic (calculator_fixed_math). Scores use the Answer line.
 
 Writes data/eval/<run>/predictions.jsonl and summary.json. Rows carry
 `answer_kind` and `number_match` like scripts/evaluate.py, so
@@ -25,6 +30,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from finsight.calculator import final_answer
 from finsight.config import get_settings
 from finsight.evaluation import number_match
 from finsight.llm import DecodingParams, build_llm
@@ -63,6 +69,13 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "wrong": n - correct - refused,
             "shown_correct": shown_ok,
             "shown_wrong": len(shown) - shown_ok,
+            # Precision of what a user would see, and how much is shown at all.
+            "shown_precision": round(shown_ok / len(shown), 3) if shown else None,
+            "coverage": round(len(shown) / n, 3) if n else None,
+            "calculated": sum(bool(r.get("calculated")) for r in rs),
+            "calculator_fixed_math": sum(
+                r.get("model_math_right") is False and bool(r["number_match"]) for r in rs
+            ),
         }
 
     kinds = sorted({r["kind"] for r in ans})
@@ -90,6 +103,7 @@ def main() -> None:
         params=DecodingParams.from_settings(settings),
         retriever=sources,
         enforce_output_checks=False,
+        answer_format=settings.answer_format,
     )
     path = DATA_DIR / "eval" / "heldout" / "questions.jsonl"
     with path.open(encoding="utf-8") as f:
@@ -112,10 +126,14 @@ def main() -> None:
                 "reason": res.reason,
                 "refused": refused,
                 "latency_ms": res.latency_ms,
+                # Show-your-work: did the calculator compute this answer, and was
+                # the model's own arithmetic right before the calculator replaced it?
+                "calculated": res.calculation is not None,
+                "model_math_right": res.calculation.model_was_right if res.calculation else None,
                 # Same fields as scripts/evaluate.py, for compare_runs.py.
                 "answer_kind": "number" if q["expected"] == "answer" else "refusal",
                 "number_match": (
-                    bool(number_match(res.answer, q["gold"])) and not refused
+                    bool(number_match(final_answer(res.answer), q["gold"])) and not refused
                     if q["expected"] == "answer"
                     else None
                 ),
@@ -129,6 +147,7 @@ def main() -> None:
         "run_name": args.run_name,
         "model": llm.name,
         "prompt_format": settings.prompt_format,
+        "answer_format": settings.answer_format,
         "avg_latency_s": round(sum(r["latency_ms"] for r in rows) / max(len(rows), 1) / 1000, 2),
         **summarize(rows),
     }

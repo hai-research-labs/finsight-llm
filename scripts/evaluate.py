@@ -24,6 +24,7 @@ from dataclasses import replace
 from typing import Any
 
 from finsight.api import build_retriever
+from finsight.calculator import final_answer
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
 from finsight.evaluation import Scored, answer_kind, by_group, number_match, token_f1
@@ -61,6 +62,7 @@ def main() -> None:
         params=DecodingParams.from_settings(settings),
         retriever=retriever,
         enforce_output_checks=False,
+        answer_format=settings.answer_format,
     )
     run_name = args.run_name or f"{args.mode}-{settings.backend}-{time.strftime('%Y%m%d-%H%M')}"
     out_dir = DATA_DIR / "eval" / run_name
@@ -95,7 +97,7 @@ def main() -> None:
                 refused=refused,
                 cited=res.reason != "missing_citation" and not refused,
                 grounded=res.reason is None,
-                number_match=number_match(res.answer, ex.answer),
+                number_match=number_match(final_answer(res.answer), ex.answer),
                 token_f1=token_f1(res.answer, ex.answer),
             )
             scored.append(row)
@@ -126,6 +128,7 @@ def main() -> None:
         "model": llm.name,
         "mode": args.mode,
         "prompt_format": settings.prompt_format,
+        "answer_format": settings.answer_format,
         "avg_latency_s": round(sum(latencies) / len(latencies) / 1000, 2) if latencies else None,
         "p90_latency_s": round(latencies[int(0.9 * (len(latencies) - 1))] / 1000, 2)
         if latencies

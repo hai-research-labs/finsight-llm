@@ -50,6 +50,7 @@ def test_ask_returns_contract(client: TestClient) -> None:
         "model",
         "request_id",
         "latency_ms",
+        "calculation",
     }
     assert body["refused"] is False
 

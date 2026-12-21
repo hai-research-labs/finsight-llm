@@ -1,5 +1,6 @@
 from finsight.prompts import (
     REFUSAL,
+    SHOW_WORK_PROMPT,
     SYSTEM_PROMPT,
     build_messages,
     build_user_prompt,
@@ -54,3 +55,9 @@ def test_render_chat_matches_the_training_template() -> None:
     answer = {"role": "assistant", "content": "A [Source 1]"}
     full = render_chat([*msgs, answer], add_generation_prompt=False)  # type: ignore[list-item]
     assert full.endswith("<|start_header_id|>assistant<|end_header_id|>\n\nA [Source 1]<|eot_id|>")
+
+
+def test_show_work_format_uses_its_own_system_prompt() -> None:
+    msgs = build_messages("Q", ["p"], answer_format="show_work")
+    assert msgs[0]["content"] == SHOW_WORK_PROMPT
+    assert "Formula:" in SHOW_WORK_PROMPT and REFUSAL in SHOW_WORK_PROMPT

@@ -87,3 +87,58 @@ def test_attribution_never_rescues_an_invented_figure() -> None:
     llm = FakeLLM(reply="The company had about 250,000 employees.")
     out = ask(AnswerService(llm=llm), "How many employees did the company have?")
     assert out["refused"] is True and out["reason"] == "missing_citation"
+
+
+# ---- show your work: the calculator computes, the guardrails check the inputs
+
+TWO_YEARS = (
+    "Total net sales were $391,035 million in 2024.\n\n"
+    "Total net sales were $383,285 million in 2023."
+)
+
+SHOW_WORK = """Inputs:
+A = $391,035 million [Source 1]
+B = $383,285 million [Source 2]
+Formula: (A - B) / B * 100
+Answer: 2.5% [Source 1, Source 2]"""
+
+
+def test_show_work_prompt_is_sent_when_configured() -> None:
+    llm = FakeLLM()
+    ask(AnswerService(llm=llm, answer_format="show_work"), "What were total net sales?")
+    assert "Formula:" in llm.calls[0][0]["content"]
+
+
+def test_calculator_replaces_the_models_arithmetic() -> None:
+    service = AnswerService(llm=FakeLLM(reply=SHOW_WORK), answer_format="show_work")
+    out = ask(service, "By what percent did net sales grow?", context=TWO_YEARS)
+    assert out["refused"] is False
+    assert isinstance(out["answer"], str)
+    assert out["answer"].endswith("Answer: 2.0% [Source 1, Source 2]")
+    calc = out["calculation"]
+    assert isinstance(calc, dict)
+    assert calc["result"] == "2.0%" and calc["model_was_right"] is False
+    citations = out["citations"]
+    assert isinstance(citations, list)
+    assert [c["tag"] for c in citations] == ["Source 1", "Source 2"]
+
+
+def test_input_missing_from_its_cited_source_is_blocked() -> None:
+    reply = SHOW_WORK.replace("B = $383,285 million [Source 2]", "B = $380,000 million [Source 2]")
+    service = AnswerService(llm=FakeLLM(reply=reply), answer_format="show_work")
+    out = ask(service, "By what percent did net sales grow?", context=TWO_YEARS)
+    assert out["refused"] is True and out["reason"] == "ungrounded_inputs"
+    assert out["answer"] == REFUSAL
+
+
+def test_unparseable_formula_is_blocked() -> None:
+    reply = SHOW_WORK.replace("(A - B) / B * 100", "growth of A over B")
+    service = AnswerService(llm=FakeLLM(reply=reply), answer_format="show_work")
+    out = ask(service, "By what percent did net sales grow?", context=TWO_YEARS)
+    assert out["reason"] == "bad_calculation"
+
+
+def test_plain_lookup_still_uses_the_normal_checks_in_show_work_mode() -> None:
+    service = AnswerService(llm=FakeLLM(), answer_format="show_work")
+    out = ask(service, "What were total net sales in 2023?")
+    assert out["refused"] is False and out["calculation"] is None

@@ -25,6 +25,16 @@ class Citation(BaseModel):
     source: str  # "pasted context" or, with RAG, "AAPL 10-K 2023, Item 7"
 
 
+class CalculationInfo(BaseModel):
+    """Set when the answer was computed by finsight.calculator."""
+
+    inputs: dict[str, str]  # {"A": "$391,035 million [Source 1]"}
+    formula: str  # "(A - B) / B * 100"
+    result: str  # recomputed, e.g. "2.0%"
+    model_answer: str | None  # what the model wrote on its Answer line
+    model_was_right: bool
+
+
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation]
@@ -33,3 +43,4 @@ class AskResponse(BaseModel):
     model: str
     request_id: str
     latency_ms: int
+    calculation: CalculationInfo | None = None
