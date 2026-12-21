@@ -4,6 +4,50 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-20 · Retrieval ceiling: why a reranker (decision with evidence)
+
+**Question.** RAG answers trail oracle answers (FinanceBench plain-number
+questions: 14 vs 25 correct with base). Is that the model or retrieval?
+
+**Measured** (`eval_retrieval.py --max-k 30`, 112 FinanceBench 10-K questions):
+
+| | recall@1 | recall@4 (what the model sees) | recall@30 |
+|---|---|---|---|
+| all | 21% | 45% | 67% |
+| metrics-generated | 36% | 68% | 81% |
+| domain-relevant (prose) | 9% | 28% | 61% |
+
+**Reading.** For ~25 questions the evidence is retrieved (top 30) but ranked
+below the 4 the model sees; prose questions lose most. That gap is exactly what
+a cross-encoder reranker fixes: it reads question and chunk together instead
+of comparing two embeddings. The remaining 33% (not in the top 30) need better
+chunking or query handling; a reranker cannot help them.
+
+**Change.** `LibraryRetriever` takes an optional reranker (fastembed
+`TextCrossEncoder`, ONNX on CPU): fetch 30 hybrid-search candidates, score
+each with the question, keep the best 4. Off by default
+(`FINSIGHT_RERANK_MODEL`). `eval_retrieval.py` now also reports recall@8 and
+average search time, so accuracy and latency are compared together.
+
+**Result: the reranker made retrieval worse, so it stays off.**
+
+| | recall@1 | recall@4 | recall@8 | metrics @4 | prose @4 | search time |
+|---|---|---|---|---|---|---|
+| hybrid only (shipped) | 21% | 45% | 54% | 68% | 28% | fast |
+| + MiniLM-L-6, replace order | | 33% | 44% | 43% | 24% | 2.0 s |
+| + bge-reranker-base, replace order | | 32% | 46% | 47% | 22% | 9.5 s |
+| + MiniLM-L-6, fused with hybrid (RRF) | 17% | 35% | 52% | 51% | 20% | 1.8 s |
+
+Why, as far as the numbers show: these cross-encoders were trained on MS MARCO
+web search, not on 10-K tables; they truncate chunks at 512 tokens; and the
+hybrid order already carries finance-specific signals (glossary expansion,
+table boost for numeric questions) that the reranker does not know about.
+Fusing the two orders (`FINSIGHT_RERANK_MODE=fuse`) loses less than replacing,
+but still loses. Decision: keep the code (it is tested and off by default) and
+record the negative result; the open retrieval gap is the 33% of questions
+whose evidence is not in the top 30, which needs chunking/query work, not
+reranking.
+
 ## 2026-12-20 · Held-out test set: v3.1 ties base on accuracy, invents far less
 
 **Why.** FinanceBench has only 51 plain-number questions; base vs v3 differed

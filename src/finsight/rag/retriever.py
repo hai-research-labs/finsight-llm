@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from typing import Protocol
 
 from finsight.rag.index import Hit, HybridIndex
 from finsight.rag.query import expand_keywords, wants_figures
@@ -72,6 +74,32 @@ def detect_year(question: str) -> int | None:
     return max(years) if years else None
 
 
+class Reranker(Protocol):
+    name: str
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]: ...
+
+
+class CrossEncoderReranker:
+    """Reads the question and a chunk together (a cross-encoder), which judges
+    relevance far better than comparing two separate embeddings, but costs one
+    model pass per chunk. So it only reorders the few dozen candidates the
+    hybrid search returns. ONNX through fastembed: CPU-only, no torch."""
+
+    def __init__(self, model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2") -> None:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        self.name = model_name
+        self._model = TextCrossEncoder(model_name=model_name)
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        return [float(s) for s in self._model.rerank(query, list(texts))]
+
+
+def make_reranker(model_name: str | None) -> Reranker | None:
+    return CrossEncoderReranker(model_name) if model_name else None
+
+
 class LibraryRetriever:
     def __init__(
         self,
@@ -79,10 +107,20 @@ class LibraryRetriever:
         k: int = 4,
         min_similarity: float = 0.5,
         table_boost: float = 2.0,
+        reranker: Reranker | None = None,
+        candidates: int = 30,
+        rerank_mode: str = "fuse",
     ) -> None:
         self.index = index
         self.k = k
         self.table_boost = table_boost
+        # With a reranker: fetch this many hybrid-search hits, keep the best k.
+        self.reranker = reranker
+        self.candidates = candidates
+        # "replace": order by the reranker alone. "fuse": reciprocal-rank fusion of
+        # the hybrid order and the reranker order, so the finance-specific signals
+        # of the hybrid search (glossary, table boost) are not thrown away.
+        self.rerank_mode = rerank_mode
         # Below this cosine similarity the best chunk is not about the question:
         # return nothing, and the service refuses instead of answering from noise.
         self.min_similarity = min_similarity
@@ -91,6 +129,7 @@ class LibraryRetriever:
         """Ranked hits without the relevance threshold (used by retrieve and by the
         retrieval evaluation, which needs to see what a larger k would add)."""
         k = k or self.k
+        n = max(k, self.candidates) if self.reranker else k
         tickers = [filters.ticker] if filters and filters.ticker else None
         tickers = tickers or detect_tickers(question, self.index.companies) or None
         year = filters.year if filters and filters.year else detect_year(question)
@@ -98,15 +137,26 @@ class LibraryRetriever:
         keywords = expand_keywords(question)
         boost = self.table_boost if wants_figures(question) else 0.0
         hits = self.index.search(
-            question, k=k, tickers=tickers, year=year, keyword_query=keywords, table_boost=boost
+            question, k=n, tickers=tickers, year=year, keyword_query=keywords, table_boost=boost
         )
         if not hits and year is not None and not (filters and filters.year):
             # The year came from the question text and the library has no filing for it:
             # search all years rather than return nothing.
             hits = self.index.search(
-                question, k=k, tickers=tickers, keyword_query=keywords, table_boost=boost
+                question, k=n, tickers=tickers, keyword_query=keywords, table_boost=boost
             )
-        return hits
+        if self.reranker and hits:
+            # The section title helps: "Item 8. Financial Statements" vs "Item 1A. Risk".
+            scores = self.reranker.score(
+                question, [f"{h.chunk.label}\n{h.chunk.text}" for h in hits]
+            )
+            order = sorted(range(len(hits)), key=lambda i: scores[i], reverse=True)
+            if self.rerank_mode == "fuse":
+                rerank_rank = {i: r for r, i in enumerate(order)}
+                fused = {i: 1 / (60 + i) + 1 / (60 + rerank_rank[i]) for i in range(len(hits))}
+                order = sorted(fused, key=lambda i: fused[i], reverse=True)
+            hits = [hits[i] for i in order]
+        return hits[:k]
 
     def retrieve(self, question: str, filters: Filters | None) -> list[Passage]:
         hits = self.search(question, filters)

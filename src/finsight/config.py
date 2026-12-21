@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     library_dir: Path = DATA_DIR / "library" / "index"
     retrieval_k: int = 4
     min_similarity: float = 0.5
+    # Cross-encoder reranking of the hybrid search (None = off), e.g.
+    # "Xenova/ms-marco-MiniLM-L-6-v2" or "BAAI/bge-reranker-base".
+    rerank_model: str | None = None
+    rerank_candidates: int = 30
+    rerank_mode: Literal["replace", "fuse"] = "fuse"
 
     # ---- decoding (shared with evaluation) -----------------------------------
     max_new_tokens: int = 256

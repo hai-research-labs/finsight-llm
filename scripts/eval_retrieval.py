@@ -31,7 +31,7 @@ from finsight.data.companies import FINANCEBENCH_TICKERS
 from finsight.evaluation import first_hit_rank
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.index import FastEmbedder, HybridIndex
-from finsight.rag.retriever import LibraryRetriever, detect_tickers
+from finsight.rag.retriever import LibraryRetriever, detect_tickers, make_reranker
 
 
 def target_filing(ex: FinanceBenchExample) -> tuple[str, int] | None:
@@ -65,9 +65,16 @@ def main() -> None:
 
     settings = get_settings()
     index = HybridIndex.load(settings.library_dir, FastEmbedder())
-    retriever = LibraryRetriever(index, k=settings.retrieval_k)
+    reranker = make_reranker(settings.rerank_model)  # FINSIGHT_RERANK_MODEL, off by default
+    retriever = LibraryRetriever(
+        index,
+        k=settings.retrieval_k,
+        reranker=reranker,
+        candidates=settings.rerank_candidates,
+        rerank_mode=settings.rerank_mode,
+    )
     library = {(c.ticker, c.fiscal_year) for c in index.chunks}
-    ks = sorted({1, settings.retrieval_k, args.max_k})
+    ks = sorted(k for k in {1, settings.retrieval_k, 8, args.max_k} if k <= args.max_k)
 
     examples, _ = load_financebench(FINANCEBENCH_RAW)
     examples = [e for e in examples if e.doc_type == "10k"]
@@ -84,7 +91,9 @@ def main() -> None:
         in_library = target is not None and (
             (ticker, year) in library or (ticker, year + 1) in library
         )
+        start = time.perf_counter()
         hits = retriever.search(ex.question, None, k=args.max_k)
+        search_ms = (time.perf_counter() - start) * 1000
         rank = first_hit_rank(
             [h.chunk.text for h in hits], [ev.text for ev in ex.evidence], args.threshold
         )
@@ -98,6 +107,7 @@ def main() -> None:
                 "in_library": in_library,
                 "company_detected": ticker in detect_tickers(ex.question, index.companies),
                 "rank": rank,
+                "search_ms": round(search_ms),
                 "top_dense": round(max((h.dense for h in hits), default=0.0), 3),
                 "retrieved": [h.chunk.label for h in hits],
             }
@@ -112,7 +122,9 @@ def main() -> None:
         "run_name": run_name,
         "embedder": index.embedder.name,
         "chunks": len(index.chunks),
+        "reranker": f"{reranker.name} ({settings.rerank_mode})" if reranker else None,
         "max_k": args.max_k,
+        "avg_search_ms": round(sum(int(str(r["search_ms"])) for r in rows) / max(len(rows), 1)),
         "threshold": args.threshold,
         "all": summarize(rows, ks),
         "filing_in_library": summarize(covered, ks),
