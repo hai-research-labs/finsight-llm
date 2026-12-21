@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,9 @@ from datasets import Dataset, load_dataset
 from trl import SFTConfig, SFTTrainer
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))  # finsight.prompts is plain Python, no deps
+
+from finsight.prompts import render_chat  # noqa: E402
 
 USER_HEADER = "<|start_header_id|>user<|end_header_id|>\n\n"
 ASSISTANT_HEADER = "<|start_header_id|>assistant<|end_header_id|>\n\n"
@@ -48,6 +52,23 @@ def load_split(path: Path, limit: int | None, seed: int) -> Dataset:
     if limit is not None and limit < len(ds):
         ds = ds.shuffle(seed=seed).select(range(limit))
     return ds
+
+
+def check_template(tokenizer: Any, messages: list[dict[str, str]]) -> None:
+    """Stop before training if the text the model trains on differs from what
+    Ollama and llama.cpp are sent at inference (finsight.prompts.render_chat).
+    A silent mismatch here made eval and serving run a different prompt."""
+    trained = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+    rendered = render_chat(messages, add_generation_prompt=False)  # type: ignore[arg-type]
+    served = tokenizer.bos_token + rendered
+    if trained != served:
+        pairs = zip(trained, served, strict=False)
+        at = next((i for i, (a, b) in enumerate(pairs) if a != b), min(len(trained), len(served)))
+        lo = max(0, at - 80)
+        raise SystemExit(
+            f"Chat template mismatch at char {at}:\n"
+            f"  train: {trained[lo : at + 80]!r}\n  serve: {served[lo : at + 80]!r}"
+        )
 
 
 def main() -> None:
@@ -86,6 +107,8 @@ def main() -> None:
     val_limit = 16 if args.smoke else dcfg["max_val_examples"]
     train_ds = load_split(ROOT / dcfg["train_file"], train_limit, tcfg["seed"])
     val_ds = load_split(ROOT / dcfg["val_file"], val_limit, tcfg["seed"])
+
+    check_template(tokenizer, train_ds[0]["messages"])
 
     def to_text(batch: dict[str, list[Any]]) -> dict[str, list[str]]:
         return {

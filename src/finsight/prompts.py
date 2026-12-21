@@ -43,6 +43,30 @@ def build_messages(question: str, passages: Sequence[str]) -> list[Message]:
     ]
 
 
+# Llama 3 chat format, rendered here once for every backend. Training renders it
+# with unsloth's "llama-3.1" template, which writes this exact header (with a
+# fixed date); training/train_sft.py refuses to start if the two ever differ.
+# Ollama and llama.cpp receive the rendered string as a raw prompt, so their own
+# templates (which differ from each other and from training) are never used.
+SYSTEM_HEADER = "Cutting Knowledge Date: December 2023\nToday Date: 26 July 2024\n\n"
+ASSISTANT_START = "<|start_header_id|>assistant<|end_header_id|>\n\n"
+
+
+def _turn(role: str, content: str) -> str:
+    return f"<|start_header_id|>{role}<|end_header_id|>\n\n{content}<|eot_id|>"
+
+
+def render_chat(messages: Sequence[Message], add_generation_prompt: bool = True) -> str:
+    """The exact text the model sees, without <|begin_of_text|> (tokenizers add it)."""
+    msgs = list(messages)
+    system = ""
+    if msgs and msgs[0]["role"] == "system":
+        system, msgs = msgs[0]["content"], msgs[1:]
+    text = _turn("system", SYSTEM_HEADER + system)
+    text += "".join(_turn(m["role"], m["content"]) for m in msgs)
+    return text + (ASSISTANT_START if add_generation_prompt else "")
+
+
 def cite(answer: str, source_index: int) -> str:
     """Append a citation to a gold answer, e.g. 'Revenue was $5B. [Source 2]'."""
     return f"{answer.strip()} [Source {source_index}]"

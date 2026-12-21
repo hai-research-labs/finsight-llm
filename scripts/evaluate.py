@@ -20,11 +20,12 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from dataclasses import replace
 
 from finsight.api import build_retriever
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
-from finsight.evaluation import Scored, by_group, number_match, token_f1
+from finsight.evaluation import Scored, answer_kind, by_group, number_match, token_f1
 from finsight.llm import DecodingParams, build_llm
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.schemas import AskRequest
@@ -103,6 +104,7 @@ def main() -> None:
                 "question_type": ex.question_type,
                 "question": ex.question,
                 "gold": ex.answer,
+                "answer_kind": answer_kind(ex.answer),
                 "prediction": res.answer,
                 "reason": res.reason,
                 "latency_ms": res.latency_ms,
@@ -112,6 +114,7 @@ def main() -> None:
             print(f"[{i}/{len(examples)}] {res.latency_ms / 1000:.1f}s reason={res.reason}")
 
     company = {e.id: e.company for e in examples}
+    gold = {e.id: e.answer for e in examples}
     overlap = [s for s in scored if company[s.id] in TRAIN_OVERLAP]
     other = [s for s in scored if company[s.id] not in TRAIN_OVERLAP]
     summary = {
@@ -119,6 +122,8 @@ def main() -> None:
         "model": llm.name,
         "mode": args.mode,
         "decoding": DecodingParams.from_settings(settings).__dict__,
+        # The gate: number_match on "number" answers (see finsight.evaluation).
+        "by_answer_kind": by_group([replace(s, group=answer_kind(gold[s.id])) for s in scored]),
         "by_question_type": by_group(scored),
         "companies_in_training": by_group(overlap)["all"],
         "companies_not_in_training": by_group(other)["all"],

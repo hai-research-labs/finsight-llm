@@ -7,6 +7,11 @@ are chosen to reward the right fact, not the right wording:
   (1% relative tolerance, so "$1,577 million" matches "$1577.00"). Fiscal years
   ("FY2022", "2021") are ignored on both sides: almost every answer mentions the
   year from the question, so counting them made wrong answers look right.
+- answer_kind: "number" when the gold answer is just a figure ("$1577.00",
+  "24.26"), "judgment" when it is a yes/no or an explanation that happens to
+  contain numbers, "text" otherwise. number_match is only trustworthy on
+  "number": on "judgment" any number the answer repeats from the sources can
+  match, so long answers score higher (found 2026-12-20, engineering log).
 - token_f1: word overlap with the gold answer (SQuAD-style), for text answers.
 - refused / cited / grounded: behaviour flags from the guardrails.
 - evidence_overlap / first_hit_rank: retrieval recall. FinanceBench gives the
@@ -51,6 +56,19 @@ def number_match(prediction: str, gold: str, rel_tol: float = 0.01) -> bool | No
         return None
     pred_nums = parse_numbers(_YEAR.sub(" ", prediction))
     return any(abs(p - g) <= rel_tol * max(abs(g), 1e-9) for g in gold_nums for p in pred_nums)
+
+
+_NUMBER_GOLD_MAX_CHARS = 25
+
+
+def answer_kind(gold: str) -> str:
+    """'number' | 'judgment' | 'text'; see the module docstring."""
+    if not parse_numbers(_YEAR.sub(" ", gold)):
+        return "text"
+    lowered = gold.strip().lower()
+    if len(lowered) <= _NUMBER_GOLD_MAX_CHARS and not lowered.startswith(("yes", "no")):
+        return "number"
+    return "judgment"
 
 
 def normalize(text: str) -> list[str]:
