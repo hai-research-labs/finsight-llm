@@ -21,6 +21,7 @@ import argparse
 import json
 import time
 from dataclasses import replace
+from typing import Any
 
 from finsight.api import build_retriever
 from finsight.config import get_settings
@@ -73,6 +74,7 @@ def main() -> None:
 
     scored: list[Scored] = []
     errors: list[dict[str, str]] = []
+    records: list[dict[str, Any]] = []
     with (out_dir / "predictions.jsonl").open("w", encoding="utf-8") as f:
         for i, ex in enumerate(examples, start=1):
             try:
@@ -110,6 +112,7 @@ def main() -> None:
                 "latency_ms": res.latency_ms,
                 **{k: v for k, v in row.__dict__.items() if k not in {"id", "group"}},
             }
+            records.append(record)
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
             print(f"[{i}/{len(examples)}] {res.latency_ms / 1000:.1f}s reason={res.reason}")
 
@@ -117,10 +120,16 @@ def main() -> None:
     gold = {e.id: e.answer for e in examples}
     overlap = [s for s in scored if company[s.id] in TRAIN_OVERLAP]
     other = [s for s in scored if company[s.id] not in TRAIN_OVERLAP]
+    latencies = sorted(r["latency_ms"] for r in records)
     summary = {
         "run_name": run_name,
         "model": llm.name,
         "mode": args.mode,
+        "prompt_format": settings.prompt_format,
+        "avg_latency_s": round(sum(latencies) / len(latencies) / 1000, 2) if latencies else None,
+        "p90_latency_s": round(latencies[int(0.9 * (len(latencies) - 1))] / 1000, 2)
+        if latencies
+        else None,
         "decoding": DecodingParams.from_settings(settings).__dict__,
         # The gate: number_match on "number" answers (see finsight.evaluation).
         "by_answer_kind": by_group([replace(s, group=answer_kind(gold[s.id])) for s in scored]),
