@@ -318,3 +318,44 @@ def test_edgar_finds_and_fetches_10k() -> None:
 def test_edgar_requires_contact_user_agent() -> None:
     with pytest.raises(EdgarError):
         EdgarClient("")
+
+
+class _ByWord:
+    """Fake reranker: chunks containing the word score higher."""
+
+    name = "fake"
+
+    def __init__(self, word: str) -> None:
+        self.word = word
+        self.seen = 0
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.seen = len(texts)
+        return [float(self.word in t.lower()) for t in texts]
+
+
+def test_reranker_reorders_candidates_and_keeps_k(index: HybridIndex) -> None:
+    question = "Apple iPhone net sales"
+    plain = LibraryRetriever(index, k=1, min_similarity=0.0).search(question, None)
+    assert plain[0].chunk.id == "a1"
+    reranker = _ByWord("risk")  # prefers the other Apple chunk
+    r = LibraryRetriever(
+        index, k=1, min_similarity=0.0, reranker=reranker, candidates=5, rerank_mode="replace"
+    )
+    hits = r.search(question, None)
+    assert reranker.seen > 1  # scored several candidates...
+    assert [h.chunk.id for h in hits] == ["a2"]  # ...and kept the best k
+
+
+def test_fused_reranking_keeps_a_strong_hybrid_hit(index: HybridIndex) -> None:
+    question = "Apple iPhone net sales"
+    plain = [
+        h.chunk.id for h in LibraryRetriever(index, k=5, min_similarity=0.0).search(question, None)
+    ]
+    # The reranker puts the hybrid top hit last; fusion still keeps it above the rest
+    # of the reranker's order because it was first in the hybrid order.
+    reranker = _ByWord("risk")
+    fused = LibraryRetriever(index, k=5, min_similarity=0.0, reranker=reranker, candidates=5)
+    ids = [h.chunk.id for h in fused.search(question, None)]
+    assert set(ids) == set(plain)
+    assert ids.index("a1") < len(ids) - 1

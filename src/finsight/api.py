@@ -40,11 +40,21 @@ def build_retriever(settings: Settings) -> Retriever:
         log.warning("no 10-K library at %s: pasted context only", settings.library_dir)
         return NoRetriever()
     from finsight.rag.index import FastEmbedder, HybridIndex
-    from finsight.rag.retriever import LibraryRetriever
+    from finsight.rag.retriever import LibraryRetriever, make_reranker
 
     index = HybridIndex.load(settings.library_dir, FastEmbedder())
     log.info("10-K library loaded: %d chunks", len(index.chunks))
-    return LibraryRetriever(index, k=settings.retrieval_k, min_similarity=settings.min_similarity)
+    reranker = make_reranker(settings.rerank_model)
+    if reranker:
+        log.info("reranker: %s over %d candidates", reranker.name, settings.rerank_candidates)
+    return LibraryRetriever(
+        index,
+        k=settings.retrieval_k,
+        min_similarity=settings.min_similarity,
+        reranker=reranker,
+        candidates=settings.rerank_candidates,
+        rerank_mode=settings.rerank_mode,
+    )
 
 
 # def build_retriever(settings: Settings) -> Retriever:
