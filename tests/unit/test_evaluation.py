@@ -4,6 +4,7 @@ import pytest
 
 from finsight.evaluation import (
     Scored,
+    answer_kind,
     by_group,
     evidence_overlap,
     first_hit_rank,
@@ -101,3 +102,11 @@ def test_first_hit_rank() -> None:
     assert first_hit_rank([other, EVIDENCE], [EVIDENCE]) == 2
     assert first_hit_rank([other], [EVIDENCE]) is None
     assert first_hit_rank([], [EVIDENCE]) is None
+
+
+def test_answer_kind_separates_figures_from_judgments() -> None:
+    assert answer_kind("$1577.00") == "number"
+    assert answer_kind("24.26") == "number"
+    assert answer_kind("Yes, margins rose from 5.8% to 7.1%.") == "judgment"
+    assert answer_kind("The consumer segment shrunk by 0.9% organically.") == "judgment"
+    assert answer_kind("Commercial airlines and the US government") == "text"

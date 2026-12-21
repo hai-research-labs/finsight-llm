@@ -5,6 +5,7 @@ from finsight.prompts import (
     build_user_prompt,
     cite,
     format_sources,
+    render_chat,
 )
 
 
@@ -35,3 +36,21 @@ def test_system_prompt_states_exact_refusal() -> None:
 
 def test_cite() -> None:
     assert cite(" Revenue was $5B. ", 2) == "Revenue was $5B. [Source 2]"
+
+
+def test_render_chat_matches_the_training_template() -> None:
+    # Byte-for-byte what unsloth's "llama-3.1" template renders (minus BOS);
+    # training/train_sft.py checks the same thing against the real tokenizer.
+    msgs = build_messages("Q", ["p"])
+    text = render_chat(msgs)
+    assert text == (
+        "<|start_header_id|>system<|end_header_id|>\n\n"
+        "Cutting Knowledge Date: December 2023\nToday Date: 26 July 2024\n\n"
+        f"{SYSTEM_PROMPT}<|eot_id|>"
+        "<|start_header_id|>user<|end_header_id|>\n\n"
+        f"{msgs[1]['content']}<|eot_id|>"
+        "<|start_header_id|>assistant<|end_header_id|>\n\n"
+    )
+    answer = {"role": "assistant", "content": "A [Source 1]"}
+    full = render_chat([*msgs, answer], add_generation_prompt=False)  # type: ignore[list-item]
+    assert full.endswith("<|start_header_id|>assistant<|end_header_id|>\n\nA [Source 1]<|eot_id|>")

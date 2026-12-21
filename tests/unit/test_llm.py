@@ -1,9 +1,14 @@
+import json
+import sys
+import types
+from typing import Any
+
 import httpx
 import pytest
 
 from finsight.config import Settings
-from finsight.llm import DecodingParams, FakeLLM, OllamaLLM, build_llm
-from finsight.prompts import build_messages
+from finsight.llm import DecodingParams, FakeLLM, LlamaCppLLM, OllamaLLM, build_llm
+from finsight.prompts import build_messages, render_chat
 
 
 def test_fake_echoes_first_source() -> None:
@@ -40,13 +45,40 @@ def test_ollama_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         seen["body"] = request.content.decode()
         return httpx.Response(
             200,
-            json={"message": {"content": " hi "}, "prompt_eval_count": 5, "eval_count": 2},
+            json={"response": " hi ", "prompt_eval_count": 5, "eval_count": 2},
         )
 
     llm = OllamaLLM("http://test", "m")
     llm._client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
     gen = llm.generate(build_messages("Q", ["p"]), DecodingParams(max_new_tokens=7))
     assert gen.text == "hi" and gen.completion_tokens == 2
-    assert seen["path"] == "/api/chat"
+    assert seen["path"] == "/api/generate"
+    body = json.loads(seen["body"])
+    assert body["raw"] is True  # our template, not the Modelfile's
+    assert body["prompt"] == render_chat(build_messages("Q", ["p"]))
     assert '"num_predict":7' in seen["body"]
     assert '"num_ctx":8192' in seen["body"]
+
+
+def test_llamacpp_sends_the_same_raw_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    class FakeLlama:
+        def __init__(self, **kwargs: Any) -> None:
+            seen["init"] = kwargs
+
+        def tokenize(self, text: bytes, add_bos: bool = True, special: bool = False) -> list[int]:
+            seen["text"], seen["add_bos"], seen["special"] = text.decode(), add_bos, special
+            return [1, 2, 3]
+
+        def create_completion(self, **kwargs: Any) -> dict[str, Any]:
+            seen["completion"] = kwargs
+            return {"choices": [{"text": " ok "}], "usage": {"completion_tokens": 1}}
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=FakeLlama))
+    msgs = build_messages("Q", ["p"])
+    gen = LlamaCppLLM("/w/model.gguf", n_ctx=8192).generate(msgs, DecodingParams())
+    assert gen.text == "ok" and gen.model == "llamacpp:model.gguf"
+    assert "chat_format" not in seen["init"]  # llama.cpp's own template is not used
+    assert seen["text"] == render_chat(msgs) and seen["add_bos"] and seen["special"]
+    assert seen["completion"]["prompt"] == [1, 2, 3]
