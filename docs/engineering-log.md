@@ -4,6 +4,42 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-20 · Held-out test set: v3.1 ties base on accuracy, invents far less
+
+**Why.** FinanceBench has only 51 plain-number questions; base vs v3 differed
+by 7 vs 4 questions (McNemar p = 0.55), so it cannot pick a model. New set
+(`scripts/build_heldout.py`): 40 companies in neither the SFT data (v1 or v2),
+its validation split nor FinanceBench (AZO, CMG, HUM, KR dropped automatically
+for appearing in v1 data); XBRL gold; top-4 chunks from our retriever;
+FinanceBench-style wording, not the training templates. 623 questions: 530
+answerable (208 lookup, 239 two-operand, 83 multi-step), 93 where no operand
+is in the sources (should refuse). `scripts/compare_runs.py` adds a paired
+exact McNemar test.
+
+**Result.**
+
+| | correct (of 530) | refused | wrong | invented (of 93) | shown after guardrails: correct / wrong |
+|---|---|---|---|---|---|
+| base | 295 (55.7%) | 3 | 232 | 71 | 256 / 141 |
+| v3.1 | 284 (53.6%) | 64 | 182 | 32 | 267 / 129 |
+
+- Accuracy: tie (61 vs 50 questions only one gets right, p = 0.34).
+- Wrong answers: v3.1 is wrong on 43 questions where base is not, base on 93
+  where v3.1 is not (p = 0.00002).
+- Unanswerable questions: base invents a number 76% of the time (39 pass the
+  guardrails); v3.1 refuses 40 that base answers, base refuses 1 that v3.1
+  answers (p < 0.000001).
+- Cost: multi-step accuracy 23 -> 11 of 83; v3.1 refuses 36 of them. Too few
+  multi-step training examples (8-19 per type).
+- Scoring check: only 1 of base's 71 invented answers matched the true value,
+  so the refusal labels hold; 39 of base's 232 wrong answers are the right
+  figure at the wrong scale (thousands vs millions).
+
+**Decision input.** v3.1 is the first fine-tune that is measurably better at
+what the product promises (fewer wrong, fewer invented numbers) without losing
+accuracy overall. Next: a calculator/units step for the arithmetic and scale
+errors, which hit multi-step questions hardest.
+
 ## 2026-12-20 · SFT v3.1: ties base on accuracy, fewer wrong numbers
 
 **Change.** v3.1 adds the multi-step metrics v3 refused (quick ratio, effective

@@ -8,6 +8,7 @@ from finsight.evaluation import (
     by_group,
     evidence_overlap,
     first_hit_rank,
+    mcnemar_p,
     normalize,
     number_match,
     parse_numbers,
@@ -110,3 +111,9 @@ def test_answer_kind_separates_figures_from_judgments() -> None:
     assert answer_kind("Yes, margins rose from 5.8% to 7.1%.") == "judgment"
     assert answer_kind("The consumer segment shrunk by 0.9% organically.") == "judgment"
     assert answer_kind("Commercial airlines and the US government") == "text"
+
+
+def test_mcnemar() -> None:
+    assert mcnemar_p(0, 0) == 1.0
+    assert mcnemar_p(7, 4) == pytest.approx(0.549, abs=1e-3)  # base vs v3 on FinanceBench
+    assert mcnemar_p(20, 5) < 0.01
