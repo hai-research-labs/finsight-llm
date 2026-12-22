@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from finsight.api import build_retriever, create_app
 from finsight.config import Settings
-from finsight.llm import FakeLLM
+from finsight.llm import DecodingParams, FakeLLM, Generation
+from finsight.prompts import Message
 from finsight.service import NoRetriever
 
 CTX = "Total net sales were $383,285 million in 2023."
@@ -77,3 +78,16 @@ def test_rate_limit(client: TestClient) -> None:
 
 def test_build_retriever_without_library_uses_pasted_context_only(tmp_path: Path) -> None:
     assert isinstance(build_retriever(Settings(library_dir=tmp_path)), NoRetriever)
+
+
+def test_backend_failure_is_a_503_not_a_500() -> None:
+    class DownLLM(FakeLLM):
+        def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
+            raise ConnectionError("model server down")
+
+    settings = Settings(backend="fake")
+    app = create_app(settings, llm=DownLLM(), retriever=NoRetriever())
+    with TestClient(app) as c:
+        r = c.post("/ask", json={"question": "What were total net sales?", "context": CTX})
+    assert r.status_code == 503
+    assert "unavailable" in r.json()["detail"]

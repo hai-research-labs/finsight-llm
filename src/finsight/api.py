@@ -141,6 +141,12 @@ def create_app(
                 )
         except TimeoutError as e:
             raise HTTPException(status_code=504, detail="The model took too long.") from e
+        except Exception as e:
+            # e.g. the model server is down: tell the user, keep the details in the log.
+            log.exception("ask failed")
+            raise HTTPException(
+                status_code=503, detail="The model is unavailable. Please try again shortly."
+            ) from e
         finally:
             gate.leave()
 
