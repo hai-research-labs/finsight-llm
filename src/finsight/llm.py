@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
-from finsight.prompts import Message, render_chat
+from finsight.prompts import Message, RawFormat, render_raw
 
 if TYPE_CHECKING:
     from finsight.config import Settings
@@ -133,13 +133,15 @@ class OllamaLLM:
             data: dict[str, Any] = resp.json()
             text = _THINK.sub("", str(data["message"]["content"]))
         else:
-            # raw=True: send our own rendering of the chat (finsight.prompts.render_chat),
+            # raw=True: send our own rendering of the chat (finsight.prompts),
             # not the model's Modelfile template, so eval sees what training saw.
+            raw: RawFormat = "gemma4" if self._format == "gemma4" else "llama3"
+            prompt, _ = render_raw(messages, raw)
             resp = self._client.post(
                 "/api/generate",
                 json={
                     "model": self._model,
-                    "prompt": render_chat(messages),
+                    "prompt": prompt,
                     "raw": True,
                     "stream": False,
                     "options": self._options(params),
@@ -159,24 +161,30 @@ class OllamaLLM:
 class LlamaCppLLM:
     """Runs a GGUF file in-process with llama-cpp-python (used in the container)."""
 
-    def __init__(self, gguf_path: str, n_ctx: int, n_threads: int | None = None) -> None:
+    def __init__(
+        self,
+        gguf_path: str,
+        n_ctx: int,
+        n_threads: int | None = None,
+        prompt_format: RawFormat = "llama3",
+    ) -> None:
         from llama_cpp import Llama  # optional dependency: `uv sync --group llamacpp`
 
         self.name = f"llamacpp:{gguf_path.rsplit('/', 1)[-1]}"
+        self._format: RawFormat = prompt_format
         self._llm = Llama(model_path=gguf_path, n_ctx=n_ctx, n_threads=n_threads, verbose=False)
 
     def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
-        # Same raw prompt as Ollama and training; llama.cpp's built-in "llama-3"
-        # chat format leaves out the system header the model was trained with.
-        tokens = self._llm.tokenize(
-            render_chat(messages).encode("utf-8"), add_bos=True, special=True
-        )
+        # Same raw prompt as Ollama and training; llama.cpp's built-in chat
+        # formats differ from the training text (e.g. no Llama system header).
+        prompt, stop = render_raw(messages, self._format)
+        tokens = self._llm.tokenize(prompt.encode("utf-8"), add_bos=True, special=True)
         out: Any = self._llm.create_completion(
             prompt=tokens,
             max_tokens=params.max_new_tokens,
             temperature=params.temperature,
             repeat_penalty=params.repeat_penalty,
-            stop=["<|eot_id|>"],
+            stop=[stop],
         )
         usage = out.get("usage", {})
         return Generation(
@@ -203,7 +211,7 @@ def build_llm(settings: Settings) -> LLM:
             num_gpu=settings.ollama_num_gpu,
             num_thread=settings.n_threads,
         )
-    if settings.prompt_format != "llama3":
-        raise ValueError("The llama.cpp backend only supports prompt_format='llama3'.")
+    if settings.prompt_format == "native":
+        raise ValueError("llama.cpp needs a raw prompt_format: 'llama3' or 'gemma4'.")
     gguf = settings.finetuned_gguf_path if finetuned else settings.gguf_path
-    return LlamaCppLLM(str(gguf), settings.n_ctx, settings.n_threads)
+    return LlamaCppLLM(str(gguf), settings.n_ctx, settings.n_threads, settings.prompt_format)

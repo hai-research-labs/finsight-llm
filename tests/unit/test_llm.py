@@ -8,7 +8,7 @@ import pytest
 
 from finsight.config import Settings
 from finsight.llm import DecodingParams, FakeLLM, LlamaCppLLM, OllamaLLM, build_llm
-from finsight.prompts import build_messages, render_chat
+from finsight.prompts import build_messages, render_chat, render_gemma4
 
 
 def test_fake_echoes_first_source() -> None:
@@ -107,3 +107,26 @@ def test_llamacpp_sends_the_same_raw_prompt(monkeypatch: pytest.MonkeyPatch) -> 
     assert "chat_format" not in seen["init"]  # llama.cpp's own template is not used
     assert seen["text"] == render_chat(msgs) and seen["add_bos"] and seen["special"]
     assert seen["completion"]["prompt"] == [1, 2, 3]
+
+
+def test_llamacpp_gemma4_prompt_and_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    class FakeLlama:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def tokenize(self, text: bytes, add_bos: bool = True, special: bool = False) -> list[int]:
+            seen["text"] = text.decode()
+            return [1]
+
+        def create_completion(self, **kwargs: Any) -> dict[str, Any]:
+            seen["stop"] = kwargs["stop"]
+            return {"choices": [{"text": "ok"}], "usage": {}}
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=FakeLlama))
+    msgs = build_messages("Q", ["p"], "show_work")
+    llm = build_llm(Settings(backend="llamacpp", prompt_format="gemma4"))
+    assert isinstance(llm, LlamaCppLLM)
+    llm.generate(msgs, DecodingParams())
+    assert seen["text"] == render_gemma4(msgs) and seen["stop"] == ["<turn|>"]

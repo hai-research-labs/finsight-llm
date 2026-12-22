@@ -41,8 +41,10 @@ FROM python:${PYTHON_VERSION}-slim AS weights
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libgomp1 \
  && rm -rf /var/lib/apt/lists/*
-ARG MODEL_REPO=bartowski/Llama-3.2-3B-Instruct-GGUF
-ARG MODEL_FILE=Llama-3.2-3B-Instruct-Q4_K_M.gguf
+# The Gemma 4 E2B show-your-work fine-tune (docs/engineering-log.md, 2026-12-21),
+# Q4_K_M, built by training/export_gemma4.py and uploaded to the Hub.
+ARG MODEL_REPO=yogasuhas/finsight-gemma4-e2b-sw-GGUF
+ARG MODEL_FILE=finsight-e2b-sw-r16-Q4_K_M.gguf
 ARG DOWNLOAD_WEIGHTS=1
 COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" FASTEMBED_CACHE_PATH=/weights/fastembed
@@ -60,7 +62,7 @@ RUN python -c "from huggingface_hub import snapshot_download as s; s('${INDEX_RE
 
 # ---------------------------------------------------------------- runtime ----
 FROM python:${PYTHON_VERSION}-slim AS runtime
-ARG MODEL_FILE=Llama-3.2-3B-Instruct-Q4_K_M.gguf
+ARG MODEL_FILE=finsight-e2b-sw-r16-Q4_K_M.gguf
 
 # libgomp: OpenMP runtime used by llama.cpp.
 RUN apt-get update \
@@ -81,6 +83,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HF_HUB_OFFLINE=1 \
     FINSIGHT_BACKEND=llamacpp \
     FINSIGHT_GGUF_PATH=/weights/models/${MODEL_FILE} \
+    FINSIGHT_PROMPT_FORMAT=gemma4 \
+    FINSIGHT_ANSWER_FORMAT=show_work \
     FINSIGHT_LIBRARY_DIR=/weights/index \
     FINSIGHT_N_THREADS=2
 # FINSIGHT_N_THREADS: the container sees every host core but may get only a few
