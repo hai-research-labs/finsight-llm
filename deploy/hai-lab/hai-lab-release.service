@@ -1,0 +1,8 @@
+[Unit]
+Description=Release the finsight image tagged :live on GHCR (pull-based delivery)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/ubuntu/hai-lab/release.sh

@@ -1,9 +1,10 @@
 name: Deploy
 
-# Continuous delivery to the Hugging Face Space.
+# Continuous delivery to the AWS EC2 server and the Hugging Face Space.
 #   main is green in CI -> build the image once -> smoke-test that exact image
-#   -> push it to GHCR tagged with the commit -> point the Space at it
-#   -> wait until the Space serves that commit and answers -> else roll back.
+#   -> push it to GHCR tagged with the commit -> release that image to
+#   EC2 (job aws) and the Space (job space) -> wait until each serves that
+#   commit and answers -> else roll back.
 # Manual run (Actions tab -> Deploy -> Run workflow) with a commit SHA
 # redeploys that commit: this is also how to roll back by hand.
 
@@ -31,6 +32,7 @@ env:
   IMAGE: ghcr.io/hai-research-labs/finsight-llm
   SPACE: yogasuhas/finsight-llm
   SPACE_URL: https://yogasuhas-finsight-llm.hf.space
+  APP_URL: https://finsight.yogasuhas.com
 
 jobs:
   image:
@@ -158,3 +160,46 @@ jobs:
         run: |
           echo "::warning::Rolling back to ${{ steps.prev.outputs.image }}"
           python scripts/space_release.py deploy --space "$SPACE" --image "${{ steps.prev.outputs.image }}"
+
+  aws:
+    # EC2 server hai-lab-1 (us-east-2), pull-based: this job only moves the
+    # GHCR tag :live to the tested image. A timer on the server notices within
+    # 2 minutes, releases it and rolls back by itself if the container is not
+    # healthy (deploy/hai-lab/release.sh). No AWS credentials in GitHub, no
+    # inbound access to the server. This job then checks the public URL and,
+    # if it fails, moves :live back to the commit that was serving before.
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: aws-ec2
+      url: ${{ env.APP_URL }}
+    env:
+      SHA: ${{ needs.image.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.image.outputs.sha }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Remember what is live now (rollback target)
+        id: prev
+        run: echo "commit=$(curl -fsS --max-time 10 "$APP_URL/health" | jq -r .commit)" >> "$GITHUB_OUTPUT"
+
+      - name: Release (move :live to this image)
+        run: docker buildx imagetools create --tag "$IMAGE:live" "$IMAGE:$SHA"
+
+      - name: Verify the server serves this commit and answers
+        run: python3 scripts/verify_release.py --url "$APP_URL" --commit "$SHA" --timeout 900
+
+      - name: Roll back (move :live to the previous commit)
+        if: failure() && steps.prev.outputs.commit != '' && steps.prev.outputs.commit != 'null' && steps.prev.outputs.commit != env.SHA
+        run: |
+          echo "::warning::Rolling back EC2 to ${{ steps.prev.outputs.commit }}"
+          docker buildx imagetools create --tag "$IMAGE:live" "$IMAGE:${{ steps.prev.outputs.commit }}"
