@@ -15,13 +15,26 @@ train rows (lookup 610, calc 296, multi-step 111, refusals 358 = 26%,
 because inventing answers was the baseline's biggest failure); validation =
 6 whole companies.
 
-**Problem 1: Gemma 4 does not fit in 8 GB on this GPU.** The RTX 2080 has no
-bf16 and Gemma overflows in fp16, so unsloth loads it in float32. The 4-bit
-layers are small, but E2B's embedding tables (4.4 GB in fp32) are not
-quantized. "Trains in 8 GB" assumes a bf16 GPU.
-**Fix.** `offload_layers: auto`: the embedding table lives in system RAM
-(a lookup, cheap on the CPU) and all 35 decoder layers stay on the GPU.
-Needs ~6 GB of free RAM: stop Ollama and Docker's WSL VM before training.
+**Problem 1: memory. Gemma 4 E2B did not fit, on the GPU or in RAM.**
+Fitting a 5.1B-parameter model (2B "effective") into an 8 GB laptop GPU took
+four separate fixes, each found from the loader's own numbers:
+
+| attempt | what happened | cause | fix |
+|---|---|---|---|
+| 1 | load failed: "does not fit in GPU memory (6.88 GB free)" | the RTX 2080 has no bf16 and Gemma overflows in fp16, so unsloth loads it in **float32**; the 4-bit layers are small but the unquantized embedding tables are 4.4 GB in fp32. Ollama also held ~1 GB of VRAM | `offload_layers: auto`: keep what the GPU cannot hold in system RAM; stop Ollama before training |
+| 2 | load failed: "needs 5.4 GiB of host RAM, only 5.2 GiB available" | the laptop has 32 GB, but most of it was in use, largely by Docker's WSL VM (`vmmem`, still running after the model downloads) and Ollama; unsloth also keeps 4.8 GB free for Windows | close Docker Desktop, `wsl --shutdown`, stop Ollama before training |
+| 3 | the template check (which needs Ollama running) loaded the whole model too, competing with Ollama for RAM and VRAM | the check only needs the tokenizer | `--check-template` loads only the tokenizer; Ollama answers on the CPU (`num_gpu: 0`) |
+| 4 | worked | unsloth re-planned after adding LoRA: the **embedding table (4.4 GB) stays in RAM** (a lookup, cheap on the CPU) and **all 35 decoder layers stay on the GPU**, with 2.76 GB left for one 3,328-token training step | — |
+
+What keeps the step inside 8 GB: 4-bit base weights (QLoRA), LoRA rank 16
+(24M trainable parameters, 0.47%), batch size 1 with gradient accumulation 8
+(effective batch 8), unsloth gradient checkpointing, 8-bit AdamW, and a hard
+cap of 3,328 tokens per example (longer rows dropped, see Problem 3). Cost of
+the float32 workaround: ~24 s per step, 2 h 13 min for the full run.
+
+Lesson: "trains in 8 GB" claims usually assume a bf16 GPU (Ampere or newer).
+On Turing, budget for float32 and check both VRAM *and* free system RAM, and
+keep other GPU/RAM users (Ollama, Docker) off during training.
 
 **Problem 2: is the model trained on what Ollama will send it?** (The Llama
 runs lost a day to a template mismatch, see 2026-12-20.)
@@ -38,8 +51,54 @@ cut the end of the longest examples, i.e. the answer being trained.
 (10 of 1,375 train rows).
 
 **Run.** QLoRA r=16 on all language-model projections (24M trainable of
-5.1B), 2 epochs, effective batch 8, lr 2e-4, ~24 s/step, 342 steps (~2.3 h)
-on the laptop. Smoke test (20 steps): eval loss 0.10 -> 0.07.
+5.1B), 2 epochs, effective batch 8, lr 2e-4, 342 steps in 2 h 13 min on the
+laptop. Validation loss (6 held-back companies) 0.042 -> 0.030 -> 0.018 ->
+0.017 at the end: still falling, no sign of overfitting.
+
+**Export: Ollama on Windows cannot import the merged model.** `ollama create
+--quantize q4_K_M` is no longer offered (only int4/int8/fp4/fp8 types), and
+those need Apple's MLX runtime, which Windows does not have.
+**Fix.** Same route as the Llama models: llama.cpp `convert_hf_to_gguf.py`
+(f16) -> `llama-quantize` Q4_K_M (8.8 GB -> 3.2 GB) -> `ollama create` from
+the GGUF with Ollama's built-in `gemma4` renderer and parser. The untrained
+model is built the same way from the same 16-bit weights, so the only
+difference between the two is the training (`finsight-e2b-base` vs
+`finsight-e2b-sw-r16`). Checked: the fine-tuned GGUF has 60 fewer tensors.
+These are the key/value weights of layers 15-34, which Gemma 4 E2B never uses
+(those layers reuse earlier layers' keys and values), and saving the merged
+model dropped them. The other 541 tensors match by name and shape.
+
+**Result (held-out: 530 number questions + 93 unanswerable, 40 companies
+never seen in training; show-your-work prompt + calculator for every run).**
+
+| | E2B control (our build, untrained) | E2B (Ollama build, untrained) | **E2B + SFT** | E4B (untrained) | Qwen3 4B (plain) |
+|---|---|---|---|---|---|
+| Correct (of 530) | 308 | 365 | **429** | 432 | 416 |
+| Lookups (208) | 168 | 164 | **173** | - | - |
+| Calculations (239) | 93 | 153 | **195** | - | - |
+| Multi-step (83) | 47 | 48 | **61** | - | - |
+| Invented answers (of 93) | 70 | 77 | **13** | 39 | - |
+| Precision of shown answers | 59% | 71% | **86%** | 85% | - |
+| Avg latency (GPU, Ollama) | 1.07 s | 0.8 s | **0.87 s** | 1.4 s | 2.0 s |
+
+Paired tests (McNemar, same questions), SFT vs:
+- control: 156 questions only SFT gets right vs 35 only the control, p = 2e-19;
+  refusals of unanswerable questions 80 vs 23, p = 1e-17.
+- Ollama's E2B with the same prompt: 103 vs 39, p = 8e-8.
+- E4B (2x the size): 55 vs 58, p = 0.85, a tie, with 3x fewer invented
+  answers (13 vs 39, p = 3e-6).
+- Qwen3 4B: 62 vs 49, p = 0.25, a tie.
+
+So the fine-tune taught the target skill. Calculations went from 93 (control)
+to 195, multi-step from 47 to 61, lookups did not regress, and the model now
+says "not in the sources" instead of inventing a figure (invented 70 -> 13).
+The 2B model now matches models twice its size, at the 2B model's speed.
+
+Caveat: our untrained build (308) scores lower than Ollama's own `gemma4:e2b`
+(365) on the same prompt, mostly on calculations (93 vs 153). Ollama
+quantized its model its own way. We did not dig further, because the SFT
+model beats both, so the conclusion holds either way. We quote the
+stronger baseline (365) as "before".
 
 ## 2026-12-21 · Show your work: the calculator does the math (prompting baseline)
 

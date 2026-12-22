@@ -6,7 +6,7 @@ Run from the repo root, after training (CPU is enough; needs ~12 GB free RAM):
     # same docker `hf download` command as the 4-bit base (huggingface.co is
     # unreachable from Windows Python)
     uv run --project training python training/export_gemma4.py
-    # then the two `ollama create` commands it prints
+    # then the llama.cpp convert/quantize and `ollama create` commands it prints
 
 Why this route (interview notes):
 - The adapter was trained on a 4-bit base. It is merged into the original
@@ -18,6 +18,9 @@ Why this route (interview notes):
   packaging (Ollama's own gemma4:e2b was quantized by someone else).
 - The Modelfiles copy TEMPLATE and PARAMETER lines from Ollama's gemma4:e2b,
   which the template check proved is the exact text the model was trained on.
+- Quantization goes through llama.cpp (convert_hf_to_gguf.py -> llama-quantize
+  Q4_K_M): Ollama on Windows cannot quantize safetensors (its --quantize types
+  need Apple's MLX runtime, and it no longer offers K-quants).
 """
 
 from __future__ import annotations
@@ -75,7 +78,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Merge Gemma 4 LoRA, write Ollama Modelfiles")
     parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_e2b_sw.yaml")
     parser.add_argument("--base-16bit", type=Path, default=ROOT / "models/hf/gemma-4-E2B-it")
-    parser.add_argument("--quantize", default="q4_K_M")
+    parser.add_argument("--quant", default="Q4_K_M")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -95,16 +98,22 @@ def main() -> None:
     AutoProcessor.from_pretrained(args.base_16bit).save_pretrained(merged)
     print(f"Merged model: {merged}")
 
+    models = ROOT / "models"
+    builds = {
+        "Modelfile": (merged, models / cfg["run_name"], f"finsight-{cfg['run_name']}"),
+        "Modelfile.base": (args.base_16bit, models / "e2b-base", "finsight-e2b-base"),
+    }
     settings = ollama_settings(cfg["ollama_base_model"])
-    write_modelfile(run_dir / "Modelfile", merged, settings)
-    write_modelfile(run_dir / "Modelfile.base", args.base_16bit, settings)
-    name = f"finsight-{cfg['run_name']}"
-    print("Next (PowerShell, repo root):")
-    print(f"  ollama create {name} -f {run_dir / 'Modelfile'} --quantize {args.quantize}")
-    print(
-        f"  ollama create finsight-e2b-base -f {run_dir / 'Modelfile.base'} "
-        f"--quantize {args.quantize}"
-    )
+    print("Next (PowerShell, repo root; llama.cpp in ..\\llama.cpp, binaries in ..\\llama-bin):")
+    for modelfile, (source, stem, name) in builds.items():
+        gguf = Path(f"{stem}-{args.quant}.gguf")
+        write_modelfile(run_dir / modelfile, gguf, settings)
+        print(
+            "  uv run --project training --with sentencepiece python "
+            f"..\\llama.cpp\\convert_hf_to_gguf.py {source} --outtype f16 --outfile {stem}-f16.gguf"
+        )
+        print(f"  ..\\llama-bin\\llama-quantize.exe {stem}-f16.gguf {gguf} {args.quant}")
+        print(f"  ollama create {name} -f {run_dir / modelfile}")
 
 
 if __name__ == "__main__":
