@@ -4,6 +4,63 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-22 · Deployment to AWS EC2 with pull-based continuous delivery
+
+**Goal.** Serve the fine-tuned model from a server under our own control at a
+fixed cost, instead of a Hugging Face Space (which needs a paid PRO plan for
+Docker Spaces), and keep the same rule as for the Space: a merge to `main`
+that passes CI reaches production without manual steps, and a bad release
+rolls back by itself.
+
+**Infrastructure.**
+
+| Component | Choice | Reason |
+|---|---|---|
+| Server | EC2 `m7i-flex.large` (2 vCPU, 8 GiB), Ubuntu 26.04 LTS, 30 GiB gp3, region us-east-2 | smallest size that holds the 3.2 GB model plus the index in memory; on the AWS free-plan list; about USD 70 per month, covered by sign-up credits at first |
+| Address | Elastic IP + DNS `A` record `finsight.yogasuhas.com` (Cloudflare) | the address survives stop/start of the instance |
+| HTTPS | Caddy 2 in front of the app (Let's Encrypt certificate, automatic renewal) | the app container publishes no port; only Caddy is reachable |
+| Layout | `deploy/hai-lab/compose.yml` + `Caddyfile` | one server can host further products as additional services and site blocks |
+| Cost guard | AWS spend limit USD 100 per month, "stop new resource launches" near the limit | protects against accidental launches without stopping the running demo |
+| Access | SSH only from one IPv4 address; inbound 80/443 for the web | |
+
+**Decision: pull-based delivery.** The planned design was GitHub Actions
+assuming an AWS role through OpenID Connect (OIDC, short-lived credentials,
+no stored keys) and running the release on the server through AWS Systems
+Manager. The account was created with AWS's simplified sign-up, which does
+not allow adding an OIDC identity provider. The alternatives were a
+long-lived access key stored in GitHub (a leak would give root on the server)
+or activating the account's advanced features (requires the paid plan,
+removes the spend limit, irreversible). We chose to invert the direction:
+
+1. `deploy.yml` builds and smoke-tests the image as before, pushes
+   `ghcr.io/hai-research-labs/finsight-llm:<sha>`, then moves the tag `:live`
+   to it (job `aws`).
+2. On the server, a systemd timer runs `deploy/hai-lab/release.sh` every
+   2 minutes. The image is public, so no credentials are needed. When `:live`
+   names a new commit, the script takes that commit's `compose.yml` and
+   `Caddyfile`, switches the app, and waits for the container health check;
+   if the container is not healthy it restores the previous image and marks
+   the commit as failed.
+3. Job `aws` waits until `https://finsight.yogasuhas.com/health` reports the
+   new commit, sends one advice question (must be refused) and one real
+   question (must be answered); on failure it moves `:live` back to the
+   commit that served before (`scripts/verify_release.py`, 5 unit tests).
+
+GitHub holds no AWS credential, and the server accepts no inbound
+connection other than web traffic.
+
+**Result.** First automated release (commit `bb5f6f7`): image job 6 min 5 s;
+the server picked up `:live` on its next poll, switched and was healthy after
+32 s; job `aws` verified the public URL in 1 min 38 s in total. Before CD,
+the same image answered "What was Apple total net sales in fiscal 2026?"
+correctly with a citation in 34 s on the first request.
+
+**Limitations.** A release restarts the single app container, so the site
+returns HTTP 502 for about 30 s while the model loads (no second instance
+for a zero-downtime switch). The polling interval adds up to 2 minutes to a
+release. A rollback on the server restores the image but keeps the new
+`compose.yml` and `Caddyfile`.
+
 ## 2026-12-22 · User-perspective test pass before the AWS deploy
 
 **Method.** `scripts/user_tests.py` sends 39 questions written the way a
