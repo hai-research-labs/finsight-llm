@@ -1,0 +1,20 @@
+# Services on the hai-lab EC2 server (/home/ubuntu/hai-lab).
+# Only Caddy publishes ports; the app is reachable only through it.
+# FINSIGHT_IMAGE comes from .env, which release.sh writes (pull-based delivery).
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+  finsight:
+    image: ${FINSIGHT_IMAGE}
+    restart: unless-stopped
+    environment:
+      FINSIGHT_N_THREADS: "2"
+volumes:
+  caddy_data:
+  caddy_config:
