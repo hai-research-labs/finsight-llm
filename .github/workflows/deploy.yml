@@ -1,10 +1,10 @@
 name: Deploy
 
-# Continuous delivery to the AWS EC2 server and the Hugging Face Space.
+# Continuous delivery to the AWS EC2 server.
 #   main is green in CI -> build the image once -> smoke-test that exact image
-#   -> push it to GHCR tagged with the commit -> release that image to
-#   EC2 (job aws) and the Space (job space) -> wait until each serves that
-#   commit and answers -> else roll back.
+#   -> push it to GHCR tagged with the commit -> mark it :live (job aws)
+#   -> the server releases it -> wait until the site serves that commit and
+#   answers -> else roll back.
 # Manual run (Actions tab -> Deploy -> Run workflow) with a commit SHA
 # redeploys that commit: this is also how to roll back by hand.
 
@@ -30,8 +30,6 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/hai-research-labs/finsight-llm
-  SPACE: yogasuhas/finsight-llm
-  SPACE_URL: https://yogasuhas-finsight-llm.hf.space
   APP_URL: https://finsight.yogasuhas.com
 
 jobs:
@@ -116,50 +114,13 @@ jobs:
         if: steps.exists.outputs.found == 'false'
         run: docker push "$IMAGE:${{ steps.sha.outputs.sha }}"
 
-      - name: Check the image is public (the Space pulls it without credentials)
+      - name: Check the image is public (the server pulls it without credentials)
         run: |
           docker logout ghcr.io
           if ! docker manifest inspect "$IMAGE:${{ steps.sha.outputs.sha }}" > /dev/null; then
             echo "::error::GHCR package is private. Make it public: GitHub org -> Packages -> finsight-llm -> Package settings -> Change visibility -> Public. Then re-run this workflow."
             exit 1
           fi
-
-  space:
-    needs: image
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    environment:
-      name: huggingface-space
-      url: ${{ env.SPACE_URL }}
-    env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      SHA: ${{ needs.image.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.image.outputs.sha }}
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - run: pip install "huggingface_hub>=0.30"
-
-      - name: Remember what is live now (rollback target)
-        id: prev
-        run: echo "image=$(python scripts/space_release.py current --space "$SPACE")" >> "$GITHUB_OUTPUT"
-
-      - name: Deploy
-        run: python scripts/space_release.py deploy --space "$SPACE" --image "$IMAGE:$SHA"
-
-      - name: Verify the Space serves this commit and answers
-        run: python scripts/space_release.py verify --space "$SPACE" --url "$SPACE_URL" --commit "$SHA"
-
-      - name: Roll back to the previous image
-        if: failure() && steps.prev.outputs.image != ''
-        run: |
-          echo "::warning::Rolling back to ${{ steps.prev.outputs.image }}"
-          python scripts/space_release.py deploy --space "$SPACE" --image "${{ steps.prev.outputs.image }}"
 
   aws:
     # EC2 server hai-lab-1 (us-east-2), pull-based: this job only moves the

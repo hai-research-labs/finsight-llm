@@ -54,6 +54,17 @@ the server picked up `:live` on its next poll, switched and was healthy after
 32 s; job `aws` verified the public URL in 1 min 38 s in total. Before CD,
 the same image answered "What was Apple total net sales in fiscal 2026?"
 correctly with a citation in 34 s on the first request.
+Warm latency on the server, three library questions through the public
+URL: 29.6-32.9 s per answer (Apple net sales and Microsoft operating income
+correct with citations; the Netflix risk-factor question refused). This is
+about 30% slower than the laptop benchmark limited to 2 CPUs (22 s time to
+first token): the 2 vCPUs of an `m7i-flex.large` are two hyperthreads of a
+single physical core, and prompt processing gains little from the second
+thread.
+
+**Hugging Face Space retired.** With the EC2 server serving the same image,
+the Space (and the PRO plan it required) was switched off and the `space`
+job removed from `deploy.yml`.
 
 **Limitations.** A release restarts the single app container, so the site
 returns HTTP 502 for about 30 s while the model loads (no second instance
