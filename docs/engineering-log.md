@@ -4,6 +4,57 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-22 · CPU latency: where the time goes, and retrieval with the new model
+
+**Symptom.** The live Space (free tier, 2 vCPUs) answered in ~75 s (172 s for
+the first question after a restart).
+
+**Measure first.** `scripts/bench_latency.py` runs inside the production image
+with `docker run --cpus=2` (the Space's CPU budget), builds prompts exactly like
+the app (library search, 4 passages, show-your-work prompt), streams the answer
+and records time to first token (TTFT) and time per output token (TPOT) on 9
+library questions (first one is warm-up).
+
+| Setting (2 CPUs, k=4 passages, ~2,300-token prompts) | TTFT (median) | TPOT | Total |
+|---|---|---|---|
+| batch 128 | 30.8 s | 0.10 s | 33.2 s |
+| batch 512 (old default) | 27.5-30.0 s | 0.10 s | 30-32 s |
+| batch 2048, no flash attention | 33.3 s | 0.10 s | 35.5 s |
+| batch 512 + flash attention | 25.2 s | 0.10 s | 26.7 s |
+| **batch 2048 + flash attention (new default)** | **22.1 s** | **0.09 s** | **23.9 s** |
+
+**What this says.** ~92% of an answer is *reading the prompt* (~2,300 tokens of
+10-K passages at 80-100 tokens/s); writing is fast (~10 tokens/s) and the
+show-your-work answers are short (9-25 tokens). That is also why Gemma 4 E2B
+feels faster than the old Llama setup: short answers. So every fix has to target
+prompt reading. Flash attention is a CPU kernel in llama.cpp too (not GPU-only),
+and it only pays off together with the larger batch.
+**Fix.** `n_batch=2048` (n_ubatch = n_batch) and `flash_attn=True` are now the
+app defaults (`config.py`, `LlamaCppLLM`): TTFT -26% on the same questions.
+**Not worth it.** Prefix (KV) caching: the system prompt is ~300 of ~2,300
+tokens (passages change per question), so at most ~13%. Not pursued.
+
+**Fewer passages?** k=3 instead of 4 cuts TTFT another 31% (19 s), so we
+measured what it costs in accuracy, end to end on FinanceBench (51 number
+questions, real library search, Gemma 4 E2B fine-tune via Ollama with the exact
+Gemma prompt the app sends):
+
+| FinanceBench, 51 number questions | Correct | Refused | Wrong |
+|---|---|---|---|
+| Given the right page (oracle) | **33 (65%)** | 4 | 14 |
+| Library search, k=4 | 15 (29%) | 23 | 13 |
+| Library search, k=3 | 13 (25%) | 28 | 10 |
+
+For reference (bake-off, same questions): oracle Llama 3.2 3B 22, Qwen3.5 4B
+24, Gemma 4 E4B 30; RAG correct/wrong Llama 14/31, Gemma 4 E4B 16/8,
+Qwen3.5 4B 17/15.
+**Decision.** Keep k=4: k=3 loses correct answers for speed. The fine-tune is
+the best of all models when it gets the right page (33/51), and with search it
+mostly refuses rather than invents when the page is missing (13 wrong vs
+Llama's 31). The gap between 65% and 29% is retrieval: the right filing is
+usually found, the right chunk often is not (recall@4 45%, see 2026-12-18).
+Retrieval is the next quality lever, not the model.
+
 ## 2026-12-21 · Fine-tuning Gemma 4 E2B on an 8 GB laptop GPU
 
 **Data** (`scripts/build_sft_sw.py`, `finsight/data/sft_sw.py`). Same corpus as

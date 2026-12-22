@@ -130,3 +130,15 @@ def test_llamacpp_gemma4_prompt_and_stop(monkeypatch: pytest.MonkeyPatch) -> Non
     assert isinstance(llm, LlamaCppLLM)
     llm.generate(msgs, DecodingParams())
     assert seen["text"] == render_gemma4(msgs) and seen["stop"] == ["<turn|>"]
+
+
+def test_llamacpp_gets_batch_and_flash_attention(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    class FakeLlama:
+        def __init__(self, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=FakeLlama))
+    build_llm(Settings(backend="llamacpp", n_batch=1024, flash_attn=True))
+    assert seen["n_batch"] == seen["n_ubatch"] == 1024 and seen["flash_attn"] is True
