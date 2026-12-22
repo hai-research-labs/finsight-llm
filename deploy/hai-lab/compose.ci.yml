@@ -1,0 +1,4 @@
+# CI only (deploy.yml smoke test): publish the app port on the runner.
+services:
+  finsight:
+    ports: ["7860:7860"]

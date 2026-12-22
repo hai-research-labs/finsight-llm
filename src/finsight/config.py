@@ -20,12 +20,19 @@ class Settings(BaseSettings):
 
     # ---- model backend -------------------------------------------------------
     # "ollama" for local development (uses your GPU through Ollama),
-    # "llamacpp" inside the container (CPU), "fake" for tests and UI work.
-    backend: Literal["ollama", "llamacpp", "fake"] = "ollama"
+    # "llamaserver" in production (llama.cpp's own server in a second container),
+    # "llamacpp" in-process via llama-cpp-python, "fake" for tests and UI work.
+    backend: Literal["ollama", "llamaserver", "llamacpp", "fake"] = "ollama"
     # Which weights to serve. "base" until a fine-tune beats it on the same eval
     # (docs/engineering-log.md); switching is this one setting, no code change.
     model_variant: Literal["base", "finetuned"] = "base"
     ollama_url: str = "http://localhost:11434"
+    # llama.cpp server (deploy/hai-lab/compose.yml, service "llama"). Its official
+    # image selects the fastest CPU kernels at start (AVX-512/AMX on the EC2 Xeon):
+    # prompt reading 79 -> 151 tokens/s versus our generic llama-cpp-python build.
+    llama_server_url: str = "http://localhost:8080"
+    # Label only (shown in /health and answers); the server decides what it loads.
+    llama_server_model: str = "finsight-e2b-sw-r16-Q4_K_M"
     ollama_model: str = "llama3.2:3b"
     # How the chat reaches Ollama. "llama3": our own Llama 3.1 rendering
     # (finsight.prompts, byte-identical to training) sent raw. "native": Ollama's

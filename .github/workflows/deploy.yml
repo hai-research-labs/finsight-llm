@@ -85,12 +85,16 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test the image (real model, on the runner)
+      - name: Smoke test the image with the production Compose file (real model)
         if: steps.exists.outputs.found == 'false'
         env:
           SHA: ${{ steps.sha.outputs.sha }}
+          FINSIGHT_IMAGE: ${{ env.IMAGE }}:${{ steps.sha.outputs.sha }}
+          LLAMA_THREADS: "4"
         run: |
-          docker run -d --name app -p 7860:7860 -e FINSIGHT_N_THREADS=4 "$IMAGE:$SHA"
+          compose="docker compose -f deploy/hai-lab/compose.yml -f deploy/hai-lab/compose.ci.yml"
+          # Waits until the model server is healthy (model download + load), then starts the app.
+          timeout 900 $compose up -d llama finsight
           for i in $(seq 1 60); do
             curl -fsS localhost:7860/health > health.json 2>/dev/null && break
             sleep 5
@@ -108,7 +112,7 @@ jobs:
 
       - name: Container logs
         if: failure()
-        run: docker logs app || true
+        run: docker compose -f deploy/hai-lab/compose.yml -f deploy/hai-lab/compose.ci.yml logs --tail 200 || true
 
       - name: Push the tested image
         if: steps.exists.outputs.found == 'false'

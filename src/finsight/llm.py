@@ -2,7 +2,7 @@
 
 The API and the eval harness only know `LLM.generate(messages)`. That is what
 lets CI test everything with `FakeLLM` (no 2 GB model download), lets you use
-Ollama on your GPU locally, and lets the container run llama.cpp on CPU.
+Ollama on your GPU locally, and lets production call llama.cpp's own server on CPU.
 """
 
 from __future__ import annotations
@@ -158,6 +158,47 @@ class OllamaLLM:
         )
 
 
+class LlamaServerLLM:
+    """Talks to llama.cpp's HTTP server (`llama-server`), sending the raw prompt."""
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout_s: float = 120.0,
+        prompt_format: RawFormat = "gemma4",
+    ) -> None:
+        self.name = f"llamaserver:{model}"
+        self._format: RawFormat = prompt_format
+        self._client = httpx.Client(base_url=base_url, timeout=timeout_s)
+
+    def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
+        # Same raw rendering as training, Ollama and llama-cpp-python; the server
+        # adds BOS and parses the special tokens in the text.
+        prompt, stop = render_raw(messages, self._format)
+        resp = self._client.post(
+            "/completion",
+            json={
+                "prompt": prompt,
+                "n_predict": params.max_new_tokens,
+                "temperature": params.temperature,
+                "repeat_penalty": params.repeat_penalty,
+                "stop": [stop],
+                # Reuse the KV cache of the longest common prefix with the last
+                # request (system prompt, shared instructions).
+                "cache_prompt": True,
+            },
+        )
+        resp.raise_for_status()
+        data: dict[str, Any] = resp.json()
+        return Generation(
+            text=str(data["content"]).strip(),
+            model=self.name,
+            prompt_tokens=data.get("tokens_evaluated"),
+            completion_tokens=data.get("tokens_predicted"),
+        )
+
+
 class LlamaCppLLM:
     """Runs a GGUF file in-process with llama-cpp-python (used in the container)."""
 
@@ -224,6 +265,13 @@ def build_llm(settings: Settings) -> LLM:
         )
     if settings.prompt_format == "native":
         raise ValueError("llama.cpp needs a raw prompt_format: 'llama3' or 'gemma4'.")
+    if settings.backend == "llamaserver":
+        return LlamaServerLLM(
+            settings.llama_server_url,
+            settings.llama_server_model,
+            settings.request_timeout_s,
+            settings.prompt_format,
+        )
     gguf = settings.finetuned_gguf_path if finetuned else settings.gguf_path
     return LlamaCppLLM(
         str(gguf),
