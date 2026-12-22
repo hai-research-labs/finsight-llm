@@ -170,6 +170,9 @@ def test_detect_tickers_by_symbol_and_name() -> None:
     # plural / possessive without an apostrophe (typed on the live demo)
     assert detect_tickers("What are apples main risk factors?", companies) == ["AAPL"]
     assert detect_tickers("Microsofts revenue", companies) == ["MSFT"]
+    names = {"META": "Meta Platforms, Inc.", "KO": "COCA COLA CO", "PEP": "PEPSICO INC"}
+    assert detect_tickers("What legal proceedings does Meta mention?", names) == ["META"]
+    assert detect_tickers("Coca-Cola or Pepsi revenue", names) == ["KO", "PEP"]
 
 
 def test_detect_year() -> None:
@@ -210,6 +213,13 @@ def test_retriever_falls_back_when_year_missing(index: HybridIndex) -> None:
     r = LibraryRetriever(index, min_similarity=0.0)
     assert r.retrieve("Apple iPhone sales in 2019", None)  # no 2019 filing: search all years
     assert r.retrieve("iPhone sales", Filters(ticker="AAPL", year=2019)) == []  # explicit filter
+
+
+def test_retriever_needs_a_company(index: HybridIndex) -> None:
+    # Without a company the passages would belong to an arbitrary filing.
+    r = LibraryRetriever(index, min_similarity=0.0)
+    assert r.retrieve("What was revenue in 2023?", None) == []
+    assert r.retrieve("What was revenue in 2023?", Filters(ticker="AAPL"))
 
 
 def test_retriever_threshold_returns_nothing_for_unrelated(index: HybridIndex) -> None:

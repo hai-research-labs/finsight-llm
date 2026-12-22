@@ -21,7 +21,10 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "JNJ": ("jnj", "j&j"),
     "AXP": ("amex",),
     "GOOGL": ("google", "alphabet"),
-    "META": ("facebook",),
+    "META": ("meta", "facebook"),
+    "KO": ("coca-cola", "coke"),
+    "PEP": ("pepsi",),
+    "JPM": ("jpmorgan", "jp morgan"),
     "XYZ": ("square",),
     "MMM": ("3m",),
 }
@@ -160,6 +163,12 @@ class LibraryRetriever:
         return hits[:k]
 
     def retrieve(self, question: str, filters: Filters | None) -> list[Passage]:
+        # No company named: searching all filings returns some company's passage,
+        # and the model then attributes it to whatever the question implied
+        # (user tests: "Meta legal proceedings" answered from a JPMorgan filing).
+        # Return nothing, so the user is asked to name a company.
+        if not (filters and filters.ticker) and not detect_tickers(question, self.index.companies):
+            return []
         hits = self.search(question, filters)
         if not hits or max(h.dense for h in hits) < self.min_similarity:
             return []
