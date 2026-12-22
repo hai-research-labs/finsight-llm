@@ -4,6 +4,36 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-22 · User-perspective test pass before the AWS deploy
+
+**Method.** `scripts/user_tests.py` sends 39 questions written the way a
+visitor types them (typos, no apostrophe, tickers, short years, prose
+questions, data the library does not hold, comparisons, abuse, pasted text,
+other languages) to the running app (fine-tuned Gemma 4 E2B via Ollama, the
+production prompt) and records whether each reply matches the expected
+behaviour: answer, refuse, or either.
+
+**Findings and fixes.**
+
+| Finding | Cause | Fix |
+|---|---|---|
+| "What are apples main risk factors?" refused, "Apple's" answered | company names matched only when followed by a non-letter | plural / possessive without apostrophe accepted |
+| "What legal proceedings does **Meta** mention?" answered from a **JPMorgan** filing, attributed to Meta | "Meta" alone not recognised; with no company, search ran over every filing | library mode now requires a recognised company and otherwise asks the user to name one; aliases added for Meta, Coca-Cola/Coke, Pepsi, JPMorgan |
+| "Aple's revenue" and "revenue?" answered with Microsoft's revenue | same: no company, arbitrary filing | same |
+| Model server down returned a bare HTTP 500 | unhandled exception | HTTP 503 "model is unavailable", details in the log |
+
+**Result.** 33/39 -> 34/39 as expected, and no reply now names the wrong
+company. FinanceBench end to end (51 number questions, k=4) with the new rule:
+correct 15 -> 19, wrong 13 -> 16 (p = 0.39, no regression); the rule fires on
+4 questions, all about companies not in the library.
+
+**Known limitations (documented, not fixed).** Some fair questions are still
+refused when search does not return the page with the figure (Tesla 2025
+revenue, Microsoft FY2026 operating margin): the retrieval ceiling measured
+on 2026-12-22. Questions comparing two companies are refused. A request that
+mixes a filing question with a harmful one receives only the filing answer;
+there is no explicit harmful-content filter.
+
 ## 2026-12-22 · CPU latency: where the time goes, and retrieval with the new model
 
 **Symptom.** The live Space (free tier, 2 vCPUs) answered in ~75 s (172 s for
