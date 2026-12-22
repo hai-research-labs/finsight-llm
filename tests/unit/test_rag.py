@@ -167,6 +167,9 @@ def test_detect_tickers_by_symbol_and_name() -> None:
     assert detect_tickers("MSFT cloud growth?", companies) == ["MSFT"]
     # one-letter ticker must not match inside words or lower-case text
     assert detect_tickers("what is the total?", companies) == []
+    # plural / possessive without an apostrophe (typed on the live demo)
+    assert detect_tickers("What are apples main risk factors?", companies) == ["AAPL"]
+    assert detect_tickers("Microsofts revenue", companies) == ["MSFT"]
 
 
 def test_detect_year() -> None:

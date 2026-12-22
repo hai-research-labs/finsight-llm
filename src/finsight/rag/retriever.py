@@ -59,7 +59,8 @@ def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
             found.append(ticker)
             continue
         if any(
-            re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", lowered)
+            # Also plural / possessive without an apostrophe: "apples risk factors".
+            re.search(rf"(?<![a-z0-9]){re.escape(v)}(?:'?s'?)?(?![a-z0-9])", lowered)
             for v in _name_variants(ticker, company)
         ):
             found.append(ticker)
