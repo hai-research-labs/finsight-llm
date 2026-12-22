@@ -1,6 +1,8 @@
 # Services on the hai-lab EC2 server (/home/ubuntu/hai-lab).
-# Only Caddy publishes ports; the app is reachable only through it.
-# FINSIGHT_IMAGE comes from .env, which release.sh writes (pull-based delivery).
+# Only Caddy publishes ports; the app and the model server are reachable only
+# inside this Compose network. FINSIGHT_IMAGE comes from .env, which
+# release.sh writes (pull-based delivery). CI starts the llama and finsight
+# services from this same file for its smoke test (compose.ci.yml adds a port).
 services:
   caddy:
     image: caddy:2
@@ -10,11 +12,43 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+
+  llama:
+    # llama.cpp's official server. It selects the fastest CPU kernels when it
+    # starts (AVX-512/AMX on the EC2 Xeon, AVX2 on GitHub's runners). Pinned to
+    # one llama.cpp build; the model is downloaded once into the volume.
+    image: ghcr.io/ggml-org/llama.cpp:server-b13597
+    restart: unless-stopped
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - llama_models:/models
+    command: >-
+      --hf-repo yogasuhas/finsight-gemma4-e2b-sw-GGUF
+      --hf-file finsight-e2b-sw-r16-Q4_K_M.gguf
+      --alias finsight-e2b-sw-r16-Q4_K_M
+      --host 0.0.0.0 --port 8080
+      --ctx-size 8192 --parallel 1
+      --threads ${LLAMA_THREADS:-2}
+      --batch-size 2048 --ubatch-size 2048 --flash-attn on
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
+
   finsight:
     image: ${FINSIGHT_IMAGE}
     restart: unless-stopped
+    depends_on:
+      llama:
+        condition: service_healthy
     environment:
-      FINSIGHT_N_THREADS: "2"
+      FINSIGHT_BACKEND: llamaserver
+      FINSIGHT_LLAMA_SERVER_URL: http://llama:8080
+
 volumes:
   caddy_data:
   caddy_config:
+  llama_models:

@@ -7,7 +7,14 @@ import httpx
 import pytest
 
 from finsight.config import Settings
-from finsight.llm import DecodingParams, FakeLLM, LlamaCppLLM, OllamaLLM, build_llm
+from finsight.llm import (
+    DecodingParams,
+    FakeLLM,
+    LlamaCppLLM,
+    LlamaServerLLM,
+    OllamaLLM,
+    build_llm,
+)
 from finsight.prompts import build_messages, render_chat, render_gemma4
 
 
@@ -142,3 +149,49 @@ def test_llamacpp_gets_batch_and_flash_attention(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=FakeLlama))
     build_llm(Settings(backend="llamacpp", n_batch=1024, flash_attn=True))
     assert seen["n_batch"] == seen["n_ubatch"] == 1024 and seen["flash_attn"] is True
+
+
+def test_llama_server_sends_the_raw_gemma4_prompt() -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(
+            200, json={"content": " 42 [Source 1] ", "tokens_evaluated": 9, "tokens_predicted": 3}
+        )
+
+    llm = LlamaServerLLM("http://test", "m", prompt_format="gemma4")
+    llm._client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    messages = build_messages("Q", ["p"])
+    gen = llm.generate(messages, DecodingParams(max_new_tokens=7, temperature=0.0))
+    assert seen["path"] == "/completion"
+    body = seen["body"]
+    assert body["prompt"] == render_gemma4(messages)  # byte-identical to training
+    assert body["stop"] == ["<turn|>"]
+    assert (body["n_predict"], body["temperature"], body["cache_prompt"]) == (7, 0.0, True)
+    assert gen.text == "42 [Source 1]"
+    assert (gen.prompt_tokens, gen.completion_tokens) == (9, 3)
+    assert gen.model == "llamaserver:m"
+
+
+def test_llama_server_error_is_raised() -> None:
+    llm = LlamaServerLLM("http://test", "m")
+    llm._client = httpx.Client(
+        base_url="http://test",
+        transport=httpx.MockTransport(lambda r: httpx.Response(503, json={"error": "loading"})),
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        llm.generate(build_messages("Q", ["p"]), DecodingParams())
+
+
+def test_build_llm_llama_server() -> None:
+    s = Settings(
+        backend="llamaserver",
+        prompt_format="gemma4",
+        llama_server_url="http://llama:8080",
+        llama_server_model="x",
+    )
+    assert build_llm(s).name == "llamaserver:x"
+    with pytest.raises(ValueError):
+        build_llm(Settings(backend="llamaserver", prompt_format="native"))
