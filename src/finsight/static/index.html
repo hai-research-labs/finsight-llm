@@ -26,6 +26,12 @@
   button:disabled { opacity:.5; cursor:default; }
   .hint { color:var(--muted); font-size:12px; }
   footer { color:var(--muted); font-size:12px; margin-top:24px; }
+  .steps { list-style:none; margin:0; padding:0; font-size:13px; color:var(--muted); white-space:normal; }
+  .steps li { padding:2px 0; }
+  .steps li::before { content:"\25CB  "; }
+  .steps li.active { color:var(--fg); }
+  .steps li.active::before { content:"\25CF  "; color:var(--accent); }
+  .steps li.done::before { content:"\2713  "; color:#2e7d32; }
 </style>
 </head>
 <body>
@@ -80,6 +86,52 @@
     div.appendChild(m);
   }
 
+  // Progress card: one line per stage the server reports, plus a seconds counter.
+  function progressCard() {
+    const div = document.createElement("div");
+    div.className = "msg";
+    const ul = document.createElement("ul");
+    ul.className = "steps";
+    div.appendChild(ul);
+    const clock = document.createElement("div");
+    clock.className = "meta";
+    div.appendChild(clock);
+    log.appendChild(div);
+    div.scrollIntoView({ behavior: "smooth", block: "end" });
+    const t0 = Date.now();
+    const tick = () => { clock.textContent = ((Date.now() - t0) / 1000).toFixed(0) + " s"; };
+    tick();
+    const timer = setInterval(tick, 500);
+    return {
+      step(text) {
+        for (const li of ul.children) { li.className = "done"; }
+        const li = document.createElement("li");
+        li.className = "active";
+        li.textContent = text;
+        ul.appendChild(li);
+      },
+      close() { clearInterval(timer); div.remove(); },
+    };
+  }
+
+  function showAnswer(data) {
+    const div = bubble(data.answer, data.refused ? "refused" : "");
+    if (data.citations.length) {
+      const d = document.createElement("details");
+      const s = document.createElement("summary");
+      s.textContent = "Sources (" + data.citations.length + ")";
+      d.appendChild(s);
+      for (const c of data.citations) {
+        const p = document.createElement("p");
+        p.textContent = c.tag + " (" + c.source + "): " + c.text;
+        d.appendChild(p);
+      }
+      div.appendChild(d);
+    }
+    addMeta(div, (data.reason ? "reason: " + data.reason + " | " : "") + data.model + " | " +
+      (data.cached ? "asked before, stored answer" : (data.latency_ms / 1000).toFixed(1) + " s"));
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const question = document.getElementById("question").value.trim();
@@ -87,38 +139,54 @@
     if (!question) return;
     bubble(question, "q");
     send.disabled = true;
-    status.textContent = "Thinking... this demo runs on a small shared CPU, answers take 30-90 s.";
+    status.textContent = "This demo runs on a 2-CPU server: a new answer takes about 15-25 s. " +
+      "The answer appears only after its numbers and citations are checked.";
+    const progress = progressCard();
     try {
-      const res = await fetch("/ask", {
+      const res = await fetch("/ask/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, context: context || null }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        const detail = typeof data.detail === "string" ? data.detail : "Invalid request.";
-        bubble(detail, "refused");
+        const data = await res.json().catch(() => ({}));
+        bubble(typeof data.detail === "string" ? data.detail : "Invalid request.", "refused");
         return;
       }
-      const div = bubble(data.answer, data.refused ? "refused" : "");
-      if (data.citations.length) {
-        const d = document.createElement("details");
-        const s = document.createElement("summary");
-        s.textContent = "Sources (" + data.citations.length + ")";
-        d.appendChild(s);
-        for (const c of data.citations) {
-          const p = document.createElement("p");
-          p.textContent = c.tag + " (" + c.source + "): " + c.text;
-          d.appendChild(p);
+      // Newline-delimited JSON: {"step","text"} lines, then {"result"} or {"error"}.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let finished = false;
+      while (!finished) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const msg = JSON.parse(line);
+          if (msg.step) {
+            progress.step(msg.text);
+          } else if (msg.result) {
+            progress.close();
+            showAnswer(msg.result);
+            document.getElementById("question").value = "";
+            finished = true;
+          } else if (msg.error) {
+            progress.close();
+            bubble(msg.error, "refused");
+            finished = true;
+          }
         }
-        div.appendChild(d);
       }
-      addMeta(div, (data.reason ? "reason: " + data.reason + " | " : "") +
-        data.model + " | " + (data.latency_ms / 1000).toFixed(1) + " s");
-      document.getElementById("question").value = "";
+      if (!finished) bubble("The connection closed early. Please try again.", "refused");
     } catch (err) {
       bubble("Network error. Please try again.", "refused");
     } finally {
+      progress.close();
       send.disabled = false;
       status.textContent = "";
     }

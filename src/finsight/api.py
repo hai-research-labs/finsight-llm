@@ -1,4 +1,5 @@
-"""FastAPI app: chat page at /, JSON API at /ask, health at /health.
+"""FastAPI app: chat page at /, JSON API at /ask (and /ask/stream with progress
+steps), health at /health.
 
 uv run uvicorn finsight.api:create_app --factory --reload   # local, Ollama by default
 """
@@ -6,20 +7,27 @@ uv run uvicorn finsight.api:create_app --factory --reload   # local, Ollama by d
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 
 from finsight import __version__
 from finsight.config import Settings, get_settings
 from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
 from finsight.schemas import AskRequest, AskResponse
-from finsight.service import AnswerService, NoRetriever, Retriever, library_contents
+from finsight.service import (
+    AnswerService,
+    NoRetriever,
+    Retriever,
+    StepCallback,
+    library_contents,
+)
 
 log = logging.getLogger("finsight")
 
@@ -80,6 +88,7 @@ def create_app(
             params=DecodingParams.from_settings(settings),
             retriever=retriever or build_retriever(settings),
             answer_format=settings.answer_format,
+            cache_size=settings.answer_cache_size,
         )
         log.info("model ready: %s", model.name)
         yield
@@ -121,8 +130,8 @@ def create_app(
         service: AnswerService = request.app.state.service
         return library_contents(service.retriever)
 
-    @app.post("/ask", response_model=AskResponse)
-    async def ask(req: AskRequest, request: Request) -> AskResponse:
+    def admit(request: Request) -> None:
+        """Rate limit per client, then a bounded queue for the single model."""
         client = request.client.host if request.client else "unknown"
         if not limiter.allow(client):
             raise HTTPException(
@@ -132,12 +141,18 @@ def create_app(
             )
         if not gate.try_enter():
             raise HTTPException(status_code=503, detail="Busy. Please try again shortly.")
+
+    async def run(
+        req: AskRequest, request: Request, on_step: StepCallback | None = None
+    ) -> AskResponse:
+        """Answer off the event loop (generation blocks for seconds). Caller has
+        passed admit() and must call gate.leave() afterwards."""
         try:
             async with gate.semaphore:
                 service: AnswerService = request.app.state.service
-                # Generation blocks for seconds: run it off the event loop.
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(service.answer, req), timeout=settings.request_timeout_s
+                    asyncio.to_thread(service.answer, req, on_step),
+                    timeout=settings.request_timeout_s,
                 )
         except TimeoutError as e:
             raise HTTPException(status_code=504, detail="The model took too long.") from e
@@ -147,16 +162,59 @@ def create_app(
             raise HTTPException(
                 status_code=503, detail="The model is unavailable. Please try again shortly."
             ) from e
-        finally:
-            gate.leave()
-
         log.info(
-            "ask id=%s refused=%s reason=%s latency_ms=%d",
+            "ask id=%s refused=%s reason=%s cached=%s latency_ms=%d",
             result.request_id,
             result.refused,
             result.reason,
+            result.cached,
             result.latency_ms,
         )
         return result
+
+    @app.post("/ask", response_model=AskResponse)
+    async def ask(req: AskRequest, request: Request) -> AskResponse:
+        admit(request)
+        try:
+            return await run(req, request)
+        finally:
+            gate.leave()
+
+    @app.post("/ask/stream")
+    async def ask_stream(req: AskRequest, request: Request) -> StreamingResponse:
+        """Same answer as /ask, as newline-delimited JSON: one {"step", "text"}
+        line per stage while it works, then {"result": AskResponse} or
+        {"error", "status"}. The answer itself is sent only after the guardrails
+        and the calculator have checked it, so nothing unverified is shown."""
+        admit(request)
+        loop = asyncio.get_running_loop()
+        steps: asyncio.Queue[dict[str, str]] = asyncio.Queue()
+
+        def on_step(key: str, text: str) -> None:  # runs in the worker thread
+            loop.call_soon_threadsafe(steps.put_nowait, {"step": key, "text": text})
+
+        async def lines() -> AsyncIterator[str]:
+            task = asyncio.ensure_future(run(req, request, on_step))
+            try:
+                while True:
+                    get = asyncio.ensure_future(steps.get())
+                    done, _ = await asyncio.wait({get, task}, return_when=asyncio.FIRST_COMPLETED)
+                    if get in done:
+                        yield json.dumps(get.result()) + "\n"
+                        continue
+                    get.cancel()
+                    break
+                while not steps.empty():
+                    yield json.dumps(steps.get_nowait()) + "\n"
+                try:
+                    result = task.result()
+                except HTTPException as e:
+                    yield json.dumps({"error": e.detail, "status": e.status_code}) + "\n"
+                else:
+                    yield json.dumps({"result": result.model_dump()}) + "\n"
+            finally:
+                gate.leave()
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     return app

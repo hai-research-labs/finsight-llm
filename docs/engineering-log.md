@@ -4,6 +4,104 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-22 · Answer latency on the 2-vCPU server: root cause, fix, and the cost trade-off
+
+**Symptom.** After the move to EC2, a library question took 29.6-32.9 s
+from request to answer. That is too slow for an interactive demo.
+
+**Terms.**
+- *Prefill* is the phase in which the model reads the whole prompt (system
+  instructions, the question and the retrieved passages) before it writes
+  anything. Its cost grows with the number of prompt tokens.
+- *Decode* is the phase in which the model writes the answer one token at a
+  time.
+- *Time to first token (TTFT)* is the time until prefill ends and the first
+  answer token exists.
+- A *vCPU* on this instance type is one hardware thread. The
+  `m7i-flex.large` has 2 vCPUs, which are the two hyperthreads of a single
+  physical core, so a second inference thread adds much less than a second
+  core would.
+- *SIMD instruction sets* let one CPU instruction work on many numbers at once.
+  AVX2 works on 256-bit registers. AVX-512 works on 512-bit registers, and
+  AVX-512 VNNI adds fused int8 dot products. AMX (Advanced Matrix Extensions,
+  Intel Sapphire Rapids and later) adds tile registers and a matrix-multiply
+  unit. The server's CPU reports `avx512f`, `avx512_vnni`, `avx512_bf16`,
+  `amx_tile`, `amx_int8` and `amx_bf16`.
+
+**Measurement.** The prompt is about 2,300 tokens: about 250 for the system
+prompt and four retrieved passages of about 2,000 characters each. Prefill is
+about 90% of the answer time. Decode runs at about 6.3 tokens/s and the answer
+is short.
+
+**Root cause.** The image compiled `llama-cpp-python` with `GGML_NATIVE=OFF`,
+so that one binary runs on any x86-64 CPU. A portable build of that kind only
+uses the instruction sets enabled at compile time, here AVX2, and never the
+AVX-512 or AMX units that the server has. The official llama.cpp server image
+is built differently. It ships one CPU backend per microarchitecture
+(`libggml-cpu-haswell`, `-skylakex`, `-sapphirerapids`, ...) and picks the
+best one for the running CPU at start-up ("runtime dispatch"). On the server it
+loaded `libggml-cpu-sapphirerapids`.
+
+| Build (same Q4_K_M model, 2 threads, server) | Prefill, 2,048 tokens | Decode |
+|---|---|---|
+| Our `llama-cpp-python`, `GGML_NATIVE=OFF` | 79 tokens/s (25.8 s) | ~6.3 tokens/s |
+| Official `llama.cpp` image, runtime dispatch | 151 tokens/s (13.5 s) | 6.3 tokens/s |
+
+**Fix.** The model now runs in its own container,
+`ghcr.io/ggml-org/llama.cpp:server-b13597` (pinned build), and the app calls
+it over HTTP (`FINSIGHT_BACKEND=llamaserver`, `/completion` with the same raw
+Gemma 4 prompt as in training and evaluation, `cache_prompt` on). The app
+image no longer compiles llama.cpp, so it builds faster and is smaller.
+
+**Result (public URL, warm).** 29.6-32.9 s → 21.4 s (Apple net sales) and
+21.2 s (Microsoft operating income), both correct with citations. A question
+refused after retrieval now takes 13.6 s.
+
+**Alternatives measured and rejected.**
+
+| Idea | Result | Decision |
+|---|---|---|
+| Q4_0 instead of Q4_K_M (simpler quantisation, faster kernels on some CPUs) | prefill 144.6 vs 143.7 tokens/s | no gain; keep Q4_K_M |
+| Fewer passages, k = 3 instead of 4 | FinanceBench number questions 13/51 vs 15/51 correct | accuracy loss |
+| Query-focused passage compression: from each passage keep only the lines and sentences that share words with the question, plus the title and the table's year header, within a character budget | number questions correct: 13/51 at 1,200 characters, 6/51 at 800, 5/51 at 500, vs 19/51 with whole passages; refusals rose from about 35% to 47-82% | rejected; code removed |
+| Stream tokens to the browser as they are generated | the guardrails and the calculator must check the complete answer before it is shown, and TTFT (prefill) dominates anyway | rejected |
+
+Compression failed for a specific reason. Financial answers usually need
+neighbouring rows, column headers and footnotes that share no words with the
+question, so a word-overlap filter removes evidence. The fine-tuned model then
+refuses, which is the intended behaviour when evidence is missing. Every
+measured way of shortening the prompt cost correct answers.
+
+**What was done instead.** The answer time is now visible rather than hidden.
+`POST /ask/stream` returns newline-delimited JSON: one line per stage
+(searching the library, reading N passages and writing the answer, checking
+numbers and citations), then the checked answer. The chat page shows these
+steps with a running seconds counter. The answer is still sent only after it
+has been checked. Repeated questions are answered from an in-memory cache
+(256 entries, least recently used evicted). This is safe because decoding is
+greedy (temperature 0) and the model and prompt are fixed for the life of the
+process.
+
+**Cost and latency trade-off.** Prefill on a CPU scales roughly with the
+number of physical cores, so more speed means a larger server.
+
+| Option | vCPU / memory | Price (us-east-2, on demand) | Expected answer time |
+|---|---|---|---|
+| `m7i-flex.large` (chosen) | 2 / 8 GiB | about USD 70 per month | ~21 s (measured) |
+| `m7i-flex.xlarge` | 4 / 16 GiB | about USD 140 per month | ~11-13 s (estimate: two physical cores) |
+| GPU instance (e.g. `g4dn.xlarge`, T4) | 4 / 16 GiB + GPU | about USD 380 per month | ~1-2 s (estimate) |
+| Laptop GPU (RTX 2080, development only) | - | - | ~0.9 s (measured in evaluation) |
+
+The demo is funded from the account's sign-up credits, and the project brief
+asks for cheap CPU serving, so the 2-vCPU server stays. The model, the
+guardrails and the evaluation numbers are the same on every option: only the
+waiting time changes.
+
+**Tests.** `tests/unit/test_llm.py` (llama-server request shape, errors),
+`tests/unit/test_service.py` (cache hits, bounds, refusals not cached, step
+order), `tests/unit/test_api.py` (`/ask/stream` steps, rate limit, model
+failure).
+
 ## 2026-12-22 · Deployment to AWS EC2 with pull-based continuous delivery
 
 **Goal.** Serve the fine-tuned model from a server under our own control at a

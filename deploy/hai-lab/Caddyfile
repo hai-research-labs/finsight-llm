@@ -1,6 +1,7 @@
-# Reverse proxy on the hai-lab EC2 server. Caddy gets and renews the HTTPS
-# certificate (Let's Encrypt) for each site block automatically.
 finsight.yogasuhas.com {
 	encode gzip
-	reverse_proxy finsight:7860
+	# flush_interval -1: send each progress line of /ask/stream at once, not buffered.
+	reverse_proxy finsight:7860 {
+		flush_interval -1
+	}
 }

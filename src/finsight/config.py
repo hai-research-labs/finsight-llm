@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 10
     max_concurrent_generations: int = 1
     max_queued_requests: int = 4
+    # Answers kept in memory for repeated questions (0 = off). A CPU answer takes
+    # ~20 s; decoding is greedy (temperature 0), so a repeat gets the same answer.
+    answer_cache_size: int = 256
 
 
 @lru_cache

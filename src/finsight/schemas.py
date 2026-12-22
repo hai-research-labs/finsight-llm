@@ -44,3 +44,5 @@ class AskResponse(BaseModel):
     request_id: str
     latency_ms: int
     calculation: CalculationInfo | None = None
+    # True when the same question was answered before and the stored answer is returned.
+    cached: bool = False
