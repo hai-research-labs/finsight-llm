@@ -94,6 +94,33 @@ def render_chat(messages: Sequence[Message], add_generation_prompt: bool = True)
     return text + (ASSISTANT_START if add_generation_prompt else "")
 
 
+# Gemma 4 chat format, for the Gemma 4 E2B fine-tune. Training renders it with
+# unsloth's "gemma-4" template (enable_thinking=False); this function writes the
+# same text: training/train_gemma4.py saves a rendered row as template_sample.txt,
+# and this rendering of that row is byte-identical. <bos> is added by the tokenizer.
+GEMMA4_STOP = "<turn|>"
+
+
+def render_gemma4(messages: Sequence[Message], add_generation_prompt: bool = True) -> str:
+    """The exact Gemma 4 text the model sees, without <bos> (tokenizers add it)."""
+    text = "".join(
+        f"<|turn>{'model' if m['role'] == 'assistant' else m['role']}\n{m['content']}"
+        f"{GEMMA4_STOP}\n"
+        for m in messages
+    )
+    return text + ("<|turn>model\n" if add_generation_prompt else "")
+
+
+RawFormat = Literal["llama3", "gemma4"]
+
+
+def render_raw(messages: Sequence[Message], prompt_format: RawFormat) -> tuple[str, str]:
+    """Rendered prompt and its end-of-turn stop string, for a raw-prompt backend."""
+    if prompt_format == "gemma4":
+        return render_gemma4(messages), GEMMA4_STOP
+    return render_chat(messages), "<|eot_id|>"
+
+
 def cite(answer: str, source_index: int) -> str:
     """Append a citation to a gold answer, e.g. 'Revenue was $5B. [Source 2]'."""
     return f"{answer.strip()} [Source {source_index}]"

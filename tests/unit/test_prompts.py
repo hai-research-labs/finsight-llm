@@ -7,6 +7,8 @@ from finsight.prompts import (
     cite,
     format_sources,
     render_chat,
+    render_gemma4,
+    render_raw,
 )
 
 
@@ -61,3 +63,26 @@ def test_show_work_format_uses_its_own_system_prompt() -> None:
     msgs = build_messages("Q", ["p"], answer_format="show_work")
     assert msgs[0]["content"] == SHOW_WORK_PROMPT
     assert "Formula:" in SHOW_WORK_PROMPT and REFUSAL in SHOW_WORK_PROMPT
+
+
+def test_render_gemma4_matches_the_training_template() -> None:
+    # The text unsloth's "gemma-4" template writes for one training row
+    # (models/runs/e2b-sw-r16/template_sample.txt), shortened.
+    msgs = [
+        {"role": "system", "content": "SYS"},
+        {"role": "user", "content": "SOURCES:\n[Source 1]\nx\n\nQUESTION: q"},
+        {"role": "assistant", "content": "Revenue, FY2025: $5 million [Source 1]"},
+    ]
+    expected = (
+        "<|turn>system\nSYS<turn|>\n"
+        "<|turn>user\nSOURCES:\n[Source 1]\nx\n\nQUESTION: q<turn|>\n"
+        "<|turn>model\nRevenue, FY2025: $5 million [Source 1]<turn|>\n"
+    )
+    assert render_gemma4(msgs, add_generation_prompt=False) == expected  # type: ignore[arg-type]
+    assert render_gemma4(msgs[:2]).endswith("q<turn|>\n<|turn>model\n")  # type: ignore[arg-type]
+
+
+def test_render_raw_picks_format_and_stop() -> None:
+    msgs = build_messages("Q", ["p"])
+    assert render_raw(msgs, "llama3") == (render_chat(msgs), "<|eot_id|>")
+    assert render_raw(msgs, "gemma4") == (render_gemma4(msgs), "<turn|>")

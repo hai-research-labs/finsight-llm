@@ -30,8 +30,10 @@ class Settings(BaseSettings):
     # How the chat reaches Ollama. "llama3": our own Llama 3.1 rendering
     # (finsight.prompts, byte-identical to training) sent raw. "native": Ollama's
     # /api/chat with the model's own template, for comparing other base models
-    # (Qwen, Gemma, ...). Only "llama3" is supported by the llama.cpp backend.
-    prompt_format: Literal["llama3", "native"] = "llama3"
+    # (Qwen, Gemma, ...). "gemma4": our own Gemma 4 rendering, byte-identical to
+    # the Gemma 4 fine-tune's training text, sent raw. The llama.cpp backend
+    # supports the raw formats ("llama3", "gemma4") only.
+    prompt_format: Literal["llama3", "native", "gemma4"] = "llama3"
     # Thinking models (Qwen3.5, Gemma 4): False turns reasoning traces off. None
     # sends nothing, for models that do not support the flag.
     ollama_think: bool | None = None
