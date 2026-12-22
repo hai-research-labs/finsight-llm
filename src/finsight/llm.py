@@ -167,12 +167,23 @@ class LlamaCppLLM:
         n_ctx: int,
         n_threads: int | None = None,
         prompt_format: RawFormat = "llama3",
+        n_batch: int = 512,
+        flash_attn: bool = False,
     ) -> None:
         from llama_cpp import Llama  # optional dependency: `uv sync --group llamacpp`
 
         self.name = f"llamacpp:{gguf_path.rsplit('/', 1)[-1]}"
         self._format: RawFormat = prompt_format
-        self._llm = Llama(model_path=gguf_path, n_ctx=n_ctx, n_threads=n_threads, verbose=False)
+        # n_ubatch = n_batch: the prompt is read in chunks of n_batch tokens.
+        self._llm = Llama(
+            model_path=gguf_path,
+            n_ctx=n_ctx,
+            n_threads=n_threads,
+            n_batch=n_batch,
+            n_ubatch=n_batch,
+            flash_attn=flash_attn,
+            verbose=False,
+        )
 
     def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
         # Same raw prompt as Ollama and training; llama.cpp's built-in chat
@@ -214,4 +225,11 @@ def build_llm(settings: Settings) -> LLM:
     if settings.prompt_format == "native":
         raise ValueError("llama.cpp needs a raw prompt_format: 'llama3' or 'gemma4'.")
     gguf = settings.finetuned_gguf_path if finetuned else settings.gguf_path
-    return LlamaCppLLM(str(gguf), settings.n_ctx, settings.n_threads, settings.prompt_format)
+    return LlamaCppLLM(
+        str(gguf),
+        settings.n_ctx,
+        settings.n_threads,
+        settings.prompt_format,
+        n_batch=settings.n_batch,
+        flash_attn=settings.flash_attn,
+    )
