@@ -1,0 +1,101 @@
+"""Question clean-up before search: spelling of finance terms, and ambiguous metrics.
+
+Why: visitors type quickly ("What is apples Marin % in 2026?"). Keyword search and
+the model both need the exact term ("margin"), so a misspelt term leads to a decline
+even when the report holds the answer. Two narrow rules, both shown to the user:
+
+1. Spelling. A word that is not a known word is replaced by the closest finance term
+   when the two are very similar (difflib ratio >= 0.85, same first letter, length
+   within one letter, so "Costco" does not become "cost"). Company names in the
+   library are never changed. The answer shows "Interpreted as: ...".
+2. Ambiguity. "margin" alone can mean gross, operating or net margin, which differ
+   by tens of percentage points. Instead of guessing, the user is offered the three
+   precise questions to choose from.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections.abc import Iterable
+
+# Terms that questions about 10-K reports use, the targets of spelling correction.
+_FINANCE_WORDS = """
+    revenue revenues sales income gross operating margin margins profit profits earnings
+    expense expenses cost costs assets liabilities equity cash flow flows debt dividend
+    dividends inventory inventories receivable receivables payable payables depreciation
+    amortization capital expenditure expenditures ratio growth interest taxes effective
+    shares outstanding buyback buybacks repurchase repurchases segment segments research
+    development goodwill impairment liquidity current total fiscal annual quarter percent
+    percentage return investment investments acquisition acquisitions risk risks factors
+    employees headcount guidance operations statement balance sheet compensation leases
+    borrowings ebitda diluted basic share stock subscription services products
+"""
+FINANCE_TERMS: frozenset[str] = frozenset(_FINANCE_WORDS.split())
+
+# Ordinary question words, never corrected (they are close to some finance terms).
+_KEEP_WORDS = """
+    what which when where does were was have has had their there this that these those
+    with from into about over under than then much many more most less least main major
+    largest biggest highest lowest compare compared between change changed changes
+    increase increased decrease decreased year years company companies report reports
+    latest last previous next each per average describe explain list show give tell
+    business model market markets customers customer competition competitors strategy
+    plan plans primary key name named used uses using also only both other same
+"""
+_KEEP: frozenset[str] = frozenset(_KEEP_WORDS.split())
+
+_WORD = re.compile(r"[A-Za-z]{4,}")
+_MARGIN = re.compile(r"\bmargins?\b", re.IGNORECASE)
+_QUALIFIED = re.compile(
+    r"\b(gross|operating|net|profit|ebitda|pre-?tax|contribution|interest|segment)\s+"
+    r"(profit\s+)?margins?\b",
+    re.IGNORECASE,
+)
+
+
+def correct_spelling(
+    question: str, keep: Iterable[str] = (), names: Iterable[str] = ()
+) -> tuple[str, list[tuple[str, str]]]:
+    """The question with misspelt finance terms (and one-word company names, such as
+    "aple" -> "apple") fixed, and the (old, new) pairs."""
+    protected = {w.lower() for w in keep}
+    targets = FINANCE_TERMS | {n.lower() for n in names if len(n) >= 5 and n.isalpha()}
+    changes: list[tuple[str, str]] = []
+
+    def fix(m: re.Match[str]) -> str:
+        word = m.group(0)
+        low = word.lower()
+        stem = low[:-1] if low.endswith("s") else low  # "apples" -> also protect "apple"
+        if low in FINANCE_TERMS or low in _KEEP or low in protected or stem in protected:
+            return word
+        match = difflib.get_close_matches(low, targets, n=1, cutoff=0.85)
+        if not match or match[0][0] != low[0] or abs(len(match[0]) - len(low)) > 1:
+            return word
+        changes.append((word, match[0]))
+        return match[0]
+
+    fixed = _WORD.sub(fix, question)
+    return fixed, changes
+
+
+def clarify_margin(question: str) -> list[str]:
+    """For a question about an unqualified "margin", the three precise questions."""
+    if not _MARGIN.search(question) or _QUALIFIED.search(question):
+        return []
+    word = _MARGIN.search(question)
+    assert word is not None
+    start, end = word.span()
+    term = word.group(0).lower()
+    return [
+        f"{question[:start]}{kind} {term}{question[end:]}"
+        for kind in ("gross", "operating", "net profit")
+    ]
+
+
+def name_words(names: Iterable[str]) -> set[str]:
+    """Words of company names and tickers, protected from spelling correction."""
+    words: set[str] = set()
+    for name in names:
+        words.update(w.lower() for w in _WORD.findall(name))
+    return words

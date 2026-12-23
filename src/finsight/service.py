@@ -26,6 +26,7 @@ from finsight.guardrails import (
     cited_sources,
 )
 from finsight.llm import LLM, DecodingParams
+from finsight.normalize import clarify_margin, correct_spelling, name_words
 from finsight.prompts import AnswerFormat, build_messages
 from finsight.schemas import (
     AskRequest,
@@ -93,10 +94,32 @@ class AnswerService:
         """True if this question was answered before and is still in the cache."""
         if self.cache_size <= 0:
             return False
+        req, _ = self._normalized(req)
         with self._lock:
             return _cache_key(req) in self._cache
 
+    def _normalized(self, req: AskRequest) -> tuple[AskRequest, str | None]:
+        """The request with misspelt finance terms corrected, and the corrected
+        question (None if nothing changed). Company names are left alone."""
+        companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
+        keep = name_words([*companies, *companies.values()])
+        names: list[str] = []
+        if companies:
+            from finsight.rag.retriever import name_variants  # rag imports this module
+
+            names = [v for t, c in companies.items() for v in name_variants(t, c) if " " not in v]
+        fixed, changes = correct_spelling(req.question, keep, names)
+        if not changes:
+            return req, None
+        return req.model_copy(update={"question": fixed}), fixed
+
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
+        """Answer one question (see _answer), after correcting its spelling."""
+        req, interpreted = self._normalized(req)
+        result = self._answer(req, on_step)
+        return result.model_copy(update={"interpreted": interpreted}) if interpreted else result
+
+    def _answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question. `on_step(key, text)` reports each stage as it
         starts, so a client can show progress during the ~20 s CPU answer.
         The response carries a trace of every stage (finsight.tracing)."""
@@ -143,6 +166,16 @@ class AnswerService:
             )
         if not verdict.ok:
             return respond(verdict.message, [], verdict)
+
+        options = clarify_margin(req.question)
+        if options:
+            with tracer.step("clarify") as t:
+                t.ok = False
+                t.detail = 'Ambiguous: "margin" without gross, operating or net'
+            ambiguous = Verdict(ok=False, reason=Reason.AMBIGUOUS)
+            return respond(ambiguous.message, [], ambiguous).model_copy(
+                update={"suggestions": options}
+            )
 
         key = _cache_key(req)
         if self.cache_size > 0:

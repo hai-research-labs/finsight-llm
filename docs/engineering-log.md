@@ -4,6 +4,38 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · Main-page copy in a product voice
+
+**Symptom.** The tagline and the four result tiles described how the project was built
+("fine-tuned on a laptop", "two CPU cores and no GPU", "a single consumer laptop GPU"). A
+first-time visitor reads that as a hobby project, not a service.
+
+**Change.** The tagline now states what a customer gets: "Enterprise-grade answers from SEC
+filings, verified and cited." The row of result tiles (81% given the right passage, 3x fewer
+hallucinated numbers, $70 a month, 2 hours of training) is removed from the main page, which
+now carries only the tagline, the feature blocks and the assistant. The measured results remain
+on the Architecture, Development and Performance pages, where they are defined and scoped.
+
+## 2026-12-23 · Typos and an ambiguous "margin"
+
+**Symptom.** "What is apples Marin % in 2026?" was declined although the company and year were
+found. Keyword search and the model both need the report's exact term, so one misspelt word is
+enough to lose the answer; and "margin" alone is ambiguous (gross, operating and net margin
+differ by tens of percentage points), so even a correct spelling could not be answered reliably.
+
+**Fix** (`finsight/normalize.py`). (1) *Spelling*: a word that is neither an ordinary question
+word nor part of a company name is replaced by the closest term in a list of about 90 finance
+terms, only when they are very similar (difflib similarity >= 0.85, same first letter, length
+within one letter; the last rule keeps "Costco" from becoming "cost"). The answer shows
+"Interpreted as: ...", so a wrong correction is visible. (2) *Ambiguity*: a question about
+"margin" without gross, operating or net is not sent to the model; the user is offered the
+three precise questions as buttons (reason `ambiguous`).
+
+**Tests.** 16 new unit tests: five misspellings corrected, five ordinary questions and company
+names left unchanged, margin clarification and its absence when qualified; the service test
+checks that the model is not called for an ambiguous question. Still to do: a robustness test
+set (typos, lower case, missing possessive, synonyms) measured end to end before and after.
+
 ## 2026-12-23 · Live-site fixes: chat across pages, queue position, all-visitor counts
 
 **Symptoms (found on the live site).** (1) Leaving the Assistant page while an answer was
@@ -24,7 +56,7 @@ since the last restart, and its "reasons below" pointed to nothing visible.
 2. `GenerationGate.acquire()` keeps a first-come, first-served line and reports
    "N questions ahead of yours, about X s"; X is N times a moving average of recent answer
    times. A question answered before skips the line, since it needs no model time.
-3. Stored answers are labelled "answered instantly, asked before".
+3. Stored answers are labelled "answered instantly from a stored answer" (neutral wording: the earlier asker may have been another visitor).
 4. The tip now depends on the question: descriptive questions are told that descriptions are
    not answered yet; numeric questions keep the wording tip.
 5. When a question names one company and no year, the search uses that company's latest
@@ -62,6 +94,15 @@ context window. *Working memory* is the per-task scratchpad: the plan and every 
 with its citation. *Long-term memory* stores earlier analyses and pre-computed extractions in
 Qdrant and reuses them like a cache; per-visitor preferences and watchlists are keyed to an
 anonymous browser identifier until accounts exist.
+
+**Evidence from the live site (2026-12-23).** Asked "What are Boeing's main risks? and what are
+Apple's main risks? do they have common?", the fine-tuned model found both companies, summarised
+each company's risks correctly from three cited passages, then stated that the sources did not
+show whether the two share risks, although both passages name regulation and economic
+conditions. Extraction worked; the comparison did not. Comparing, aggregating and judging
+across companies is a reasoning step over extracted facts, not extraction, and it is the step
+assigned to the orchestrator: it receives each company's cited extracts from the small model and
+writes the comparison, citing the extracts it relies on.
 
 **Division of work.**
 

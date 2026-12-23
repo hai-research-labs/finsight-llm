@@ -32,9 +32,13 @@ class Reason(StrEnum):
     MISSING_CITATION = "missing_citation"
     UNGROUNDED_INPUTS = "ungrounded_inputs"
     BAD_CALCULATION = "bad_calculation"
+    AMBIGUOUS = "ambiguous"
 
 
 MESSAGES: dict[Reason, str] = {
+    Reason.AMBIGUOUS: (
+        '"Margin" can mean gross, operating or net margin, which differ widely. Please choose one.'
+    ),
     Reason.PROMPT_INJECTION: "This request looks like an attempt to change my instructions.",
     Reason.INVESTMENT_ADVICE: (
         "I summarise what companies report in their SEC filings. "

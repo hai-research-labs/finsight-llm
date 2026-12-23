@@ -44,7 +44,7 @@ def _short_name(company: str) -> str:
         name = stripped
 
 
-def _name_variants(ticker: str, company: str) -> list[str]:
+def name_variants(ticker: str, company: str) -> list[str]:
     name = _short_name(company)
     variants = [name] if name else []
     first = name.split()[0] if name else ""
@@ -53,18 +53,69 @@ def _name_variants(ticker: str, company: str) -> list[str]:
     return variants + list(ALIASES.get(ticker, ()))
 
 
+# Tickers that are also ordinary words: matched only when written in capitals.
+_WORD_TICKERS = {
+    "all",
+    "an",
+    "are",
+    "big",
+    "cost",
+    "core",
+    "fast",
+    "good",
+    "home",
+    "key",
+    "life",
+    "love",
+    "low",
+    "main",
+    "meta",
+    "now",
+    "on",
+    "one",
+    "play",
+    "safe",
+    "see",
+    "sell",
+    "site",
+    "star",
+    "true",
+    "well",
+    "work",
+    "cash",
+    "bank",
+    "gold",
+    "plan",
+    "nice",
+    "hope",
+    "wash",
+    "net",
+}
+
+
 def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
-    """Tickers whose symbol (as a word, upper-case), name or alias appear in the question."""
+    """Tickers whose symbol, name or alias appear in the question. A symbol counts as
+    a word in capitals ("NFLX"), or in lower case when it has 4+ letters and is not
+    an ordinary word ("nflx" yes, "cost" no: Costco's ticker is also a word)."""
     found = []
     lowered = question.lower()
     for ticker, company in companies.items():
         if re.search(rf"(?<![A-Za-z]){re.escape(ticker)}(?![A-Za-z])", question):
             found.append(ticker)
             continue
+        low = ticker.lower()
+        if (
+            len(low) >= 4
+            and low.isalpha()
+            and low not in _WORD_TICKERS
+            and re.search(rf"(?<![a-z0-9]){low}(?:'?s)?(?![a-z0-9])", lowered)
+        ):
+            found.append(ticker)
+            continue
         if any(
             # Also plural / possessive without an apostrophe: "apples risk factors".
             re.search(rf"(?<![a-z0-9]){re.escape(v)}(?:'?s'?)?(?![a-z0-9])", lowered)
-            for v in _name_variants(ticker, company)
+            for v in name_variants(ticker, company)
         ):
             found.append(ticker)
     return found

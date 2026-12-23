@@ -192,3 +192,22 @@ def test_steps_are_reported_in_order() -> None:
     )
     assert [k for k, _ in steps] == ["search", "generate", "verify"]
     assert steps[1][1] == "Writing the answer"
+
+
+def test_spelling_is_corrected_and_reported() -> None:
+    llm = FakeLLM()
+    result = AnswerService(llm=llm).answer(
+        AskRequest(question="What were total net sles in 2023?", context=CTX)
+    )
+    assert result.interpreted == "What were total net sales in 2023?"
+
+
+def test_ambiguous_margin_asks_which_one_without_calling_the_model() -> None:
+    llm = FakeLLM()
+    result = AnswerService(llm=llm).answer(
+        AskRequest(question="What is apples Marin % in 2023?", context=CTX)
+    )
+    assert result.refused and result.reason == "ambiguous"
+    assert result.interpreted == "What is apples margin % in 2023?"
+    assert result.suggestions[0] == "What is apples gross margin % in 2023?"
+    assert llm.calls == []
