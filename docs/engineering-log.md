@@ -4,6 +4,255 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-22 · Multi-year questions from SEC XBRL figures (routing)
+
+**Symptom.** "What was Walmart's total revenue from 2018 to 2026?" was declined
+(`model_refused`) although the library holds Walmart filings for several of
+those years. One 10-K reports at most three fiscal years, so no set of four
+passages can answer a nine-year range, and answering per report would cost
+about 20 s of model time per year on the 2-vCPU server.
+
+**Options considered (decided by yoga).** (1) Answer from the SEC's XBRL
+figures; (2) one model answer per loaded report, missing years listed; (3)
+download every missing report first (minutes per question, abuse risk on a
+small server); (4) keep declining. Chosen: (1).
+
+**Terms.** *XBRL* (eXtensible Business Reporting Language) is the
+machine-readable form of the financial statements that every 10-K has carried
+since 2009: each figure is tagged with a standard name (`us-gaap:Revenues`),
+its period and its unit. The SEC's *company facts* API
+(`data.sec.gov/api/xbrl/companyfacts/CIK##########.json`) returns all of a
+company's tagged figures in one document.
+
+**Design** (`finsight/series.py`). A question is routed to XBRL only when it
+names more than three fiscal years, one company the app knows, and one
+standard item (revenue, net income, operating income, gross profit, R&D,
+operating cash flow, capex, dividends, total and current assets, current
+liabilities, cash, inventory); ratios and growth stay on the model path. Per
+fiscal year it keeps 10-K values with a period of 350-380 days (no quarters),
+tries the item's tags in order (Walmart moved from `Revenues` to
+`RevenueFromContractWithCustomerExcludingAssessedTax`), and takes the value
+from the earliest 10-K that reports it, i.e. the figure as originally
+published, not a later restatement. Each value links to its filing. Company
+facts are cached for a day. If the SEC cannot be reached, the question falls
+back to the normal path; the trace step "SEC figures" records either outcome.
+
+**Verified.** Walmart FY2018-FY2025 revenue returned in about a second,
+FY2018 $500,343 million and FY2025 $680,985 million, matching the reports.
+
+**Why retrieval is still needed.** XBRL covers standard statement items by
+year. Explanations (MD&A), risk factors, strategy, segment and
+company-specific measures (Apple Services net sales, Netflix memberships),
+non-GAAP figures, footnotes, pasted text and non-SEC filings exist only as
+text. Structured data answers what it covers completely; RAG is the general
+path. Note for evaluation: the held-out test set is built from XBRL, so it
+measures the model's reading on known answers, not coverage; FinanceBench
+remains the retrieval benchmark.
+
+**Next.** Cross-check model answers against XBRL: when the model reports a
+standard item for a year and the filed value differs, flag or block it. This
+targets the one known error the current checks cannot see (a figure from the
+neighbouring year's column, which does appear in the passage).
+
+**Tests.** `tests/unit/test_series.py`: range and item detection, original
+value preferred over restatement, tag switch, quarters ignored, missing year,
+one-company rule, caching, service answer without a model call, fallback when
+the SEC is unreachable.
+
+## 2026-12-22 · Qdrant vector database and answer traces
+
+**Why.** The first version kept the search index in memory: the embeddings
+and passages of the built library were files baked into the image and loaded
+at start-up, and filings that visitors added by ticker were embedded on the
+spot and lost on every restart. At 20,000 passages an exact in-memory search
+is fast enough, so speed was not the reason to change. A product needs more:
+filings added by visitors must persist, filings must be added and removed
+without rebuilding everything, and searches must be filtered by company and
+year. A vector database provides this.
+
+**Terms.**
+- A *vector database* stores items together with their embeddings (lists of
+  numbers describing meaning) and finds the items closest to a query vector.
+- A *dense vector* is the 384-number bge-small embedding of a passage; it
+  matches by meaning ("sales" finds "revenue"). A *sparse vector* holds a
+  weight for each word that occurs in the passage; with BM25 weights it matches
+  exact terms ("EBITDA", "Item 7A"). *IDF* (inverse document frequency) makes
+  rare words count more than common ones.
+- *Reciprocal Rank Fusion (RRF)* merges two rankings by summing 1/(60 + rank)
+  for each passage, so the two scores never need to be calibrated.
+- A *trace* is the record of one request: a tree of *spans*, one per step,
+  each with its inputs, outputs, timing and status. *OpenTelemetry (OTel)* is
+  the vendor-neutral standard for producing and sending traces; *OTLP* is its
+  wire protocol. *OpenInference* is a set of OTel attribute conventions for
+  LLM applications (span kinds RETRIEVER and LLM, retrieved documents, token
+  counts). *Arize Phoenix* is an open-source, self-hostable viewer for them.
+
+**Choice.** Qdrant (open source, self-hosted, one container): it stores dense
+and sparse vectors side by side and filters on metadata, which is exactly what
+the hybrid search uses. Chroma was the alternative; Postgres with pgvector
+would need keyword search built by hand.
+
+**Design** (`finsight/rag/store.py`).
+- One collection, `filings`. Each passage is one point: a `dense` vector
+  (cosine), a `bm25` sparse vector (term weights with BM25 saturation, k1 =
+  1.5, b = 0.75; Qdrant applies IDF), and a payload: ticker, company, fiscal
+  year, section, text, number density, and `origin` = `library` or `added`.
+- At start-up the app loads the built library from the index files in the
+  image, reusing their embeddings (no re-embedding). A revision hash of the
+  files makes this a no-op when nothing changed. Only `library` points are
+  replaced, so a new library never deletes what visitors added.
+- Filings added by visitors (ticker, optionally a fiscal year) are stored as
+  `added` points in a Docker volume, so they survive restarts and releases.
+  The 20 most recent are kept.
+- Search sends the dense and the keyword query in one batch request and
+  fuses the two rankings with RRF in the app, with the same table boost as
+  before, so results stay comparable with the in-memory index (which remains
+  the default when no Qdrant URL is set, for example in CI).
+
+**Measured** (112 FinanceBench 10-K questions, same library, same splitting):
+
+| Store | recall@1 | recall@4 | recall@8 | MRR | Search time |
+|---|---|---|---|---|---|
+| In memory (numpy + rank_bm25) | 24% | 44.6% | 52% | 0.33 | 242 ms |
+| Qdrant | 25% | 49.1% | 55% | 0.35 | 29 ms |
+
+Question by question, Qdrant found 8 passages at k = 4 that the in-memory
+index missed and missed 3 that it found (McNemar exact test p = 0.23), so the
+recall difference is not significant. It comes from Qdrant's IDF formula
+(ln(1 + (N - n + 0.5)/(n + 0.5)), never negative) differing slightly from
+rank_bm25's, not from the database. The search time difference is real: the
+in-memory index scored BM25 for all 20,565 passages in Python on every
+question, while Qdrant looks words up in an inverted index.
+
+For completeness, the table-aware splitting (previous entry) against the old
+splitting: 9 questions gained and 9 lost at k = 4 (p = 1.0).
+
+**Traces** (`finsight/tracing.py`). Every answer now records its steps: input
+checks, search (the passages, their source and cosine similarity), topic
+check, model (prompt and output token counts), answer checks (which check
+passed or failed and why). The chat page shows this under each answer as "How
+this answer was made". When `FINSIGHT_OTEL_ENDPOINT` is set the same steps are
+exported as OpenTelemetry spans with OpenInference attributes to Phoenix,
+where the retrieved passages, the exact prompt and the raw model output of
+any request can be inspected. Spans are exported in a background batch, so a
+slow or absent collector never delays an answer. Phoenix runs as an optional
+Compose profile, bound to the server's loopback interface only.
+
+Why it matters: when an answer is wrong, the trace shows which component
+failed without re-running anything. The bug in the previous entry would have
+been visible in one trace: the search span lists an income-statement passage
+that has no revenue line.
+
+**Tests.** `tests/unit/test_store.py` runs Qdrant in its in-memory mode (no
+server): library sync is idempotent and keeps added filings, the best passage
+matches the in-memory index, an added filing survives a restart (embedded
+mode on disk), the oldest added filing is dropped at the limit.
+`tests/unit/test_tracing.py` checks the trace in the response and the
+exported spans (parent, span kinds, document scores) with an in-memory OTel
+exporter.
+
+## 2026-12-22 · Financial statements split away from their title and year row
+
+**Symptom.** Testing the site locally, simple figure questions were declined
+with "Insufficient verified data in the provided sources", for example
+"What were Alphabet Inc.'s total revenues in fiscal 2025?" and "What was
+Tesla, Inc.'s total revenue in fiscal 2025?". Both companies are in the
+library, and both figures are on the first line of the income statement.
+
+**Terms.**
+- A *passage* (or *chunk*) is a piece of about 300 words of a 10-K. The
+  search index holds passages, not whole filings, because the model reads
+  only the four best-matching passages (*top-k*, k = 4).
+- *Retrieval* is the step that picks those four passages for a question.
+- A *financial statement* in a 10-K is a table with a title line
+  ("CONSOLIDATED STATEMENTS OF INCOME"), a units line ("in millions"), a
+  *year row* that names the columns ("2023 | 2024 | 2025") and then one row
+  per line item ("Revenues | 307,394 | 350,018 | 402,836").
+
+**Root cause.** Passages were cut by word count only: whole lines were
+packed into a passage until it reached 300 words, then a new passage began.
+The cut could fall anywhere in a statement. In Alphabet's 10-K it fell right
+after the first row of the income statement:
+
+| Passage | Contents |
+|---|---|
+| n | ...end of the balance sheet, then `CONSOLIDATED STATEMENTS OF INCOME`, `(in millions...)`, `2023 \| 2024 \| 2025`, `Revenues \| 307,394 \| 350,018 \| 402,836` |
+| n+1 | `Costs and expenses:`, `Cost of revenues \| 133,332 \| ...` ... `Net income \| ...` (no title, no years) |
+
+So the revenue figure sat at the bottom of a passage about the balance sheet,
+which no revenue question retrieves, and the passage that was retrieved had
+no revenue line. The model correctly declined. The same cut removes the year
+row from every passage that continues a table, which leaves the model three
+unlabelled columns of numbers. That is a likely cause of the wrong-year
+answers seen earlier (Nike FY2018 answered with the FY2017 figure).
+
+A second, smaller problem: GOOG and GOOGL are two share classes of one
+company with one 10-K. Loading both stored the same passages twice, and two
+of the four retrieval slots held identical text.
+
+**Fix.** `chunk_text(..., table_headers=True)` in `finsight/rag/parse.py`,
+used by `filing_chunks` for the library build and for companies added by
+ticker:
+1. A statement title line starts a new passage, so a statement never begins
+   at the bottom of the previous one.
+2. The title, units line and year row are remembered as the statement's
+   header. A passage that continues the statement's table starts with that
+   header again, so every row can be matched to its year.
+3. The header ends at "See accompanying notes." A list of statement names
+   (the index to the financial statements) has no year row and is not used
+   as a header.
+
+The held-out evaluation corpus keeps the old splitting (`table_headers` is off
+by default), so its earlier results stay comparable. A ticker whose company
+and fiscal year are already loaded (GOOG after GOOGL) now reports "Already
+loaded as GOOGL", and the search drops passages with identical text.
+
+**Result.** Same question, same model, same retrieval settings; only the
+passage splitting differs (`scripts/debug_answer.py --add TICKER --fresh`):
+
+| Question (fiscal 2025) | Old splitting | New splitting |
+|---|---|---|
+| Alphabet total revenues | Declined; income statement passage lacked the revenue row | $402,836 million, cited to the income statement |
+| Tesla total revenue | Declined; income statement not retrieved | $94,827 million, cited to the statement of operations |
+
+On Alphabet's filing the whole income statement is now one passage that
+starts with its title and year row.
+
+**Full library, measured with the existing retrieval metric.** The library
+was rebuilt with the new splitting (73 filings, 20,565 passages) and scored on
+the 112 FinanceBench 10-K questions (`scripts/eval_retrieval.py`):
+
+| Run | recall@1 | recall@4 | recall@8 | MRR |
+|---|---|---|---|---|
+| retrieval-v2 (old splitting) | 21% | 45% | 54% | 0.31 |
+| retrieval-v3-split (new splitting) | 24% | 44.6% | 52% | 0.33 |
+
+The differences are within noise: by this metric, nothing changed.
+
+**Finding: the retrieval metric could not see this bug.** *recall@k* here
+counts a question as found when one of the top k passages shares enough
+wording (overlap of 5-word sequences of at least 0.3) with the FinanceBench
+evidence page. It asks "did we retrieve text from the right page?", not "did
+we retrieve the line with the needed figure, and can that figure be tied to
+its year?". Both of tonight's failures pass the first test and fail the
+second: the balance-sheet passage that ended with the revenue line overlaps
+the income-statement page, and the continuation passage without a year row
+is on the right page too. So the metric scored the broken splitting and the
+fixed splitting the same, while on real questions the first was declined and
+the second answered correctly.
+
+The lesson is about the evaluation harness, not only the chunker: a
+retrieval metric must test what the answer needs. The next step is an
+*answer-bearing recall*: for each test question, take the true figure from
+SEC's XBRL data (machine-readable financial statements filed with each 10-K)
+and count a question as found only if a retrieved passage contains that exact
+figure together with its fiscal year. That metric can be computed for
+hundreds of company-years automatically and would have caught this bug.
+
+**Tests.** `test_statements_start_a_chunk_and_keep_their_header` (statement
+starts a passage, continuation repeats title and year row, no header-only
+passage, off by default), `test_second_share_class_reuses_the_loaded_filing`.
+
 ## 2026-12-22 · Answer latency on the 2-vCPU server: root cause, fix, and the cost trade-off
 
 **Symptom.** After the move to EC2, a library question took 29.6-32.9 s

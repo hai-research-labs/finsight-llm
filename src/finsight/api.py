@@ -9,18 +9,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from importlib.resources import files
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
 from finsight import __version__
 from finsight.config import Settings, get_settings
 from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
-from finsight.schemas import AskRequest, AskResponse
+from finsight.metrics import Metrics
+from finsight.schemas import AddCompanyRequest, AskRequest, AskResponse
 from finsight.service import (
     AnswerService,
     NoRetriever,
@@ -28,6 +31,11 @@ from finsight.service import (
     StepCallback,
     library_contents,
 )
+
+if TYPE_CHECKING:
+    from finsight.rag.live import CompanyLoader
+    from finsight.rag.store import QdrantIndex
+    from finsight.series import SeriesLookup
 
 log = logging.getLogger("finsight")
 
@@ -48,15 +56,32 @@ def build_retriever(settings: Settings) -> Retriever:
         log.warning("no 10-K library at %s: pasted context only", settings.library_dir)
         return NoRetriever()
     from finsight.rag.index import FastEmbedder, HybridIndex
+    from finsight.rag.live import CompositeIndex
     from finsight.rag.retriever import LibraryRetriever, make_reranker
 
-    index = HybridIndex.load(settings.library_dir, FastEmbedder())
-    log.info("10-K library loaded: %d chunks", len(index.chunks))
+    index: CompositeIndex | QdrantIndex
+    if settings.qdrant_url:
+        from finsight.rag.store import QdrantIndex, connect
+
+        index = QdrantIndex(
+            connect(settings.qdrant_url), settings.qdrant_collection, FastEmbedder()
+        )
+        index.sync_library(settings.library_dir)
+        log.info(
+            "10-K passages in Qdrant: %d library, %d added",
+            index.count("library"),
+            index.count("added"),
+        )
+    else:
+        base = HybridIndex.load(settings.library_dir, FastEmbedder())
+        log.info("10-K library loaded: %d chunks", len(base.chunks))
+        # Companies added at run time by ticker are searched next to the built library.
+        index = CompositeIndex(base)
     reranker = make_reranker(settings.rerank_model)
     if reranker:
         log.info("reranker: %s over %d candidates", reranker.name, settings.rerank_candidates)
     return LibraryRetriever(
-        index,
+        index,  # type: ignore[arg-type]
         k=settings.retrieval_k,
         min_similarity=settings.min_similarity,
         reranker=reranker,
@@ -72,12 +97,53 @@ def build_retriever(settings: Settings) -> Retriever:
 #     return NoRetriever()
 
 
+def build_loader(settings: Settings, retriever: Retriever) -> CompanyLoader | None:
+    """Live company loading needs the built library and an SEC User-Agent."""
+    from finsight.rag.live import CompanyLoader, CompositeIndex
+    from finsight.rag.store import QdrantIndex
+
+    index = getattr(retriever, "index", None)
+    if not settings.sec_edgar_user_agent or not isinstance(index, CompositeIndex | QdrantIndex):
+        log.info("adding companies by ticker: off")
+        return None
+    if "@" not in settings.sec_edgar_user_agent:
+        # SEC rejects anonymous clients; say so at startup instead of failing every load.
+        log.warning("adding companies by ticker: off (SEC_EDGAR_USER_AGENT needs an email)")
+        return None
+    from finsight.rag.edgar import EdgarClient
+
+    user_agent = settings.sec_edgar_user_agent
+    return CompanyLoader(
+        index, lambda: EdgarClient(user_agent), max_companies=settings.max_added_companies
+    )
+
+
+def build_series(settings: Settings, retriever: Retriever) -> SeriesLookup | None:
+    """Multi-year questions from SEC XBRL data; needs an SEC User-Agent with an email."""
+    if "@" not in settings.sec_edgar_user_agent:
+        log.info("multi-year answers from SEC figures: off")
+        return None
+    from finsight.rag.edgar import EdgarClient
+    from finsight.series import SeriesLookup
+
+    user_agent = settings.sec_edgar_user_agent
+
+    def companies() -> dict[str, str]:
+        return {str(c["ticker"]): str(c["company"]) for c in library_contents(retriever)}
+
+    return SeriesLookup(lambda: EdgarClient(user_agent), companies)
+
+
 def create_app(
     settings: Settings | None = None,
     llm: LLM | None = None,
     retriever: Retriever | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    if settings.otel_endpoint:
+        from finsight.tracing import setup_otel
+
+        setup_otel(settings.otel_endpoint, version=__version__)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -91,6 +157,8 @@ def create_app(
             cache_size=settings.answer_cache_size,
         )
         log.info("model ready: %s", model.name)
+        app.state.loader = build_loader(settings, app.state.service.retriever)
+        app.state.service.series = build_series(settings, app.state.service.retriever)
         yield
 
     app = FastAPI(
@@ -101,8 +169,21 @@ def create_app(
         redoc_url=None,
     )
     limiter = RateLimiter(settings.rate_limit_per_minute)
+    load_limiter = RateLimiter(settings.company_loads_per_hour, window_s=3600)
     gate = GenerationGate(settings.max_concurrent_generations, settings.max_queued_requests)
-    page = files("finsight").joinpath("static/index.html").read_text(encoding="utf-8")
+    metrics = Metrics()
+    static = files("finsight").joinpath("static")
+    pages = {
+        name: static.joinpath(name).read_text(encoding="utf-8")
+        for name in (
+            "index.html",
+            "how.html",
+            "story.html",
+            "connect.html",
+            "status.html",
+            "site.css",
+        )
+    }
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -112,7 +193,43 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> str:
-        return page
+        return pages["index.html"]
+
+    # Information pages, and the addresses they had before, so old links still work.
+    info_pages = {
+        "/architecture": "how.html",
+        "/development": "story.html",
+        "/integrations": "connect.html",
+        "/performance": "status.html",
+    }
+    old_paths = {
+        "/how-it-works": "/architecture",
+        "/story": "/development",
+        "/connect": "/integrations",
+        "/use-from-claude": "/integrations",
+        "/status": "/performance",
+    }
+
+    def page(name: str) -> Callable[[], HTMLResponse]:
+        return lambda: HTMLResponse(pages[name])
+
+    def moved(target: str) -> Callable[[], RedirectResponse]:
+        return lambda: RedirectResponse(target, status_code=301)
+
+    for path, name in info_pages.items():
+        app.add_api_route(path, page(name), methods=["GET"], include_in_schema=False)
+    for old, target in old_paths.items():
+        app.add_api_route(old, moved(target), methods=["GET"], include_in_schema=False)
+
+    @app.get("/stats")
+    def stats() -> dict[str, object]:
+        """Outcomes and latencies of the questions this server has received
+        (finsight.metrics). Shown on the status page; holds no question text."""
+        return metrics.summary()
+
+    @app.get("/site.css", include_in_schema=False)
+    def stylesheet() -> Response:
+        return Response(pages["site.css"], media_type="text/css")
 
     @app.get("/health")
     def health(request: Request) -> dict[str, str]:
@@ -134,12 +251,14 @@ def create_app(
         """Rate limit per client, then a bounded queue for the single model."""
         client = request.client.host if request.client else "unknown"
         if not limiter.allow(client):
+            metrics.record_failure("rate_limited")
             raise HTTPException(
                 status_code=429,
                 detail="Too many questions. Please wait a minute.",
                 headers={"Retry-After": str(limiter.retry_after(client))},
             )
         if not gate.try_enter():
+            metrics.record_failure("busy")
             raise HTTPException(status_code=503, detail="Busy. Please try again shortly.")
 
     async def run(
@@ -155,13 +274,16 @@ def create_app(
                     timeout=settings.request_timeout_s,
                 )
         except TimeoutError as e:
+            metrics.record_failure("failed")
             raise HTTPException(status_code=504, detail="The model took too long.") from e
         except Exception as e:
             # e.g. the model server is down: tell the user, keep the details in the log.
             log.exception("ask failed")
+            metrics.record_failure("failed")
             raise HTTPException(
                 status_code=503, detail="The model is unavailable. Please try again shortly."
             ) from e
+        metrics.record(result)
         log.info(
             "ask id=%s refused=%s reason=%s cached=%s latency_ms=%d",
             result.request_id,
@@ -171,6 +293,49 @@ def create_app(
             result.latency_ms,
         )
         return result
+
+    def loader_of(request: Request) -> CompanyLoader:
+        loader: CompanyLoader | None = getattr(request.app.state, "loader", None)
+        if loader is None:
+            raise HTTPException(status_code=503, detail="Adding companies is not enabled here.")
+        return loader
+
+    @app.get("/companies")
+    def companies_feature(request: Request) -> dict[str, object]:
+        """Whether visitors can add a company by ticker on this deployment."""
+        return {"enabled": getattr(request.app.state, "loader", None) is not None}
+
+    @app.post("/companies", status_code=202)
+    def add_company(body: AddCompanyRequest, request: Request) -> dict[str, object]:
+        """Start loading the latest 10-K of `ticker` (or the one for `fiscal_year`)
+        from SEC EDGAR; poll GET /companies/{ticker}?fiscal_year= until state is
+        "ready" or "failed"."""
+        from finsight.rag.live import LoaderBusy
+
+        loader = loader_of(request)
+        ticker, year = body.ticker.upper(), body.fiscal_year
+        if not loader.would_start(ticker, year):
+            return asdict(loader.status(ticker, year))  # type: ignore[arg-type]
+        client = request.client.host if request.client else "unknown"
+        if not load_limiter.allow(client):
+            raise HTTPException(
+                status_code=429,
+                detail="You can add a few companies per hour. Please try again later.",
+                headers={"Retry-After": str(load_limiter.retry_after(client))},
+            )
+        try:
+            return asdict(loader.request(ticker, year))
+        except LoaderBusy as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    @app.get("/companies/{ticker}")
+    def company_status(
+        ticker: str, request: Request, fiscal_year: int | None = None
+    ) -> dict[str, object]:
+        status = loader_of(request).status(ticker, fiscal_year)
+        if status is None:
+            raise HTTPException(status_code=404, detail="This company has not been requested.")
+        return asdict(status)
 
     @app.post("/ask", response_model=AskResponse)
     async def ask(req: AskRequest, request: Request) -> AskResponse:

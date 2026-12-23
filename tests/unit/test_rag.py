@@ -108,6 +108,39 @@ def test_split_sections_without_items() -> None:
     assert only.title == "Full document"
 
 
+STATEMENTS = """Total liabilities and stockholders' equity | $ | 450,256 | $ | 595,281
+See accompanying notes.
+Alphabet Inc.
+CONSOLIDATED STATEMENTS OF INCOME
+(in millions, except per share amounts)
+Year Ended December 31,
+2023 | 2024 | 2025
+Revenues | $ | 307,394 | $ | 350,018 | $ | 402,836
+Cost of revenues | 133,332 | 146,306 | 162,535
+Research and development | 45,427 | 49,326 | 61,087
+Net income | $ | 73,795 | $ | 100,118 | $ | 132,170
+See accompanying notes.
+Our revenue grew because of advertising."""
+
+
+def test_statements_start_a_chunk_and_keep_their_header() -> None:
+    chunks = chunk_text(STATEMENTS, max_words=30, table_headers=True)
+    revenue = next(c for c in chunks if "Revenues |" in c)
+    assert revenue.startswith("CONSOLIDATED STATEMENTS OF INCOME")  # not in the balance sheet
+    net = next(c for c in chunks if "Net income |" in c)
+    assert net is not revenue
+    assert all(
+        "|" in c.splitlines()[-1] or "See accompanying" in c or "Our revenue" in c for c in chunks
+    )
+    # The continuation chunk repeats the title and the year row.
+    assert net.startswith("CONSOLIDATED STATEMENTS OF INCOME") and "2023 | 2024 | 2025" in net
+    # After "See accompanying notes." prose gets no table header.
+    assert not chunks[-1].startswith("CONSOLIDATED") or "Our revenue" not in chunks[-1]
+    # Off by default, so held-out corpora are unchanged.
+    plain = chunk_text(STATEMENTS, max_words=30)
+    assert not any(c.startswith("CONSOLIDATED") and "Net income |" in c for c in plain)
+
+
 def test_chunk_text_packs_paragraphs_and_splits_long_ones() -> None:
     text = "a b c\n\nd e\n\n" + " ".join(f"w{i}" for i in range(25))
     chunks = chunk_text(text, max_words=10, overlap_words=2)
@@ -270,6 +303,9 @@ def test_table_boost_prefers_statement_chunks() -> None:
 def test_expand_keywords_and_wants_figures() -> None:
     assert "purchases of property plant and equipment" in expand_keywords("FY2018 capex?")
     assert expand_keywords("Who is the CEO?") == "Who is the CEO?"
+    # Plain-English "profit" finds the statement line "net income"; gross profit does not.
+    assert expand_keywords("What was Walmart's profit in 2026?").endswith("net income")
+    assert "net income" not in expand_keywords("What was the gross profit?")
     assert wants_figures("What is the quick ratio?")
     assert not wants_figures("Who are Boeing's primary customers?")
 

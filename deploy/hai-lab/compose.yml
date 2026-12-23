@@ -38,17 +38,58 @@ services:
       retries: 3
       start_period: 600s
 
+  qdrant:
+    # Vector database for the 10-K passages. The library is loaded from the
+    # index files in the app image at start-up; filings added by visitors are
+    # kept in the volume, so they survive restarts and releases.
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  phoenix:
+    # Arize Phoenix: browse the trace of every answer (search hits, prompt,
+    # model output, checks). Optional: started only with
+    # `docker compose --profile observability up -d`, plus
+    # FINSIGHT_OTEL_ENDPOINT=http://phoenix:6006/v1/traces in finsight.env.
+    # Not published to the internet: open it through an SSH tunnel to port 6006.
+    profiles: ["observability"]
+    image: arizephoenix/phoenix:version-23.2.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:6006:6006"]
+    environment:
+      PHOENIX_WORKING_DIR: /phoenix
+      # Phoenix turns login (and API keys for trace export) on by default in
+      # Docker. Its port is bound to the server's loopback only and Caddy does
+      # not route to it, so it is reachable only through an SSH tunnel.
+      PHOENIX_ENABLE_AUTH: "false"
+    volumes:
+      - phoenix_data:/phoenix
+
   finsight:
     image: ${FINSIGHT_IMAGE}
     restart: unless-stopped
     depends_on:
       llama:
         condition: service_healthy
+      qdrant:
+        condition: service_started
+    # Server-only settings kept out of git, e.g. FINSIGHT_SEC_EDGAR_USER_AGENT
+    # (SEC requires a contact email to download filings). release.sh rewrites
+    # .env on every release, so these live in finsight.env, created once by hand.
+    env_file:
+      - path: ./finsight.env
+        required: false
     environment:
       FINSIGHT_BACKEND: llamaserver
       FINSIGHT_LLAMA_SERVER_URL: http://llama:8080
+      FINSIGHT_QDRANT_URL: http://qdrant:6333
 
 volumes:
   caddy_data:
   caddy_config:
   llama_models:
+  qdrant_data:
+  phoenix_data:

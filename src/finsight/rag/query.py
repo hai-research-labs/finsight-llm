@@ -41,6 +41,7 @@ GLOSSARY: dict[str, str] = {
     r"effective tax rate": "effective tax rate provision for income taxes",
     r"gross margin|gross profit": "gross margin gross profit cost of sales",
     r"\brevenue\b|net sales|top line": "total net revenue net sales",
+    r"(?<!gross )(?<!operating )\bprofits?\b|bottom line|net earnings": "net income",
     r"\bdebt\b|borrowing": "long-term debt borrowings notes",
 }
 

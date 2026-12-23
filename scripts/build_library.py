@@ -19,8 +19,9 @@ from finsight.data import load_financebench
 from finsight.data.companies import FINANCEBENCH_TICKERS
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.edgar import EdgarClient, EdgarError, FilingRef
+from finsight.rag.filings import filing_chunks as text_chunks
 from finsight.rag.index import Chunk, FastEmbedder, HybridIndex
-from finsight.rag.parse import chunk_text, html_to_text, split_sections
+from finsight.rag.parse import html_to_text
 
 DEMO_TICKERS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "JNJ", "WMT", "KO"]
 LIBRARY_DIR = DATA_DIR / "library"
@@ -41,21 +42,7 @@ def filing_chunks(ref: FilingRef, html: str, max_words: int) -> list[Chunk]:
     text = html_to_text(html)
     (LIBRARY_DIR / "text").mkdir(parents=True, exist_ok=True)
     (LIBRARY_DIR / "text" / f"{ref.ticker}_{ref.fiscal_year}.txt").write_text(text, "utf-8")
-    chunks = []
-    for section in split_sections(text):
-        label = f"Item {section.item}. {section.title}" if section.item else section.title
-        for i, piece in enumerate(chunk_text(section.text, max_words=max_words)):
-            chunks.append(
-                Chunk(
-                    id=f"{ref.ticker}-{ref.fiscal_year}-{section.item or 'doc'}-{i}",
-                    ticker=ref.ticker,
-                    company=ref.company,
-                    fiscal_year=ref.fiscal_year,
-                    section=label,
-                    text=piece,
-                )
-            )
-    return chunks
+    return text_chunks(ref, text, max_words)
 
 
 def main() -> None:
