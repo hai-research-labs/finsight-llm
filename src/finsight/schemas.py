@@ -100,3 +100,7 @@ class AskResponse(BaseModel):
     trace: Trace | None = None
     # Multi-year answers from SEC XBRL data, shown as a table.
     series: SeriesInfo | None = None
+    # The question as searched, when spelling was corrected ("Marin" -> "margin").
+    interpreted: str | None = None
+    # Precise versions of an ambiguous question, for the user to choose from.
+    suggestions: list[str] = []

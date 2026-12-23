@@ -418,3 +418,10 @@ def test_fused_reranking_keeps_a_strong_hybrid_hit(index: HybridIndex) -> None:
     ids = [h.chunk.id for h in fused.search(question, None)]
     assert set(ids) == set(plain)
     assert ids.index("a1") < len(ids) - 1
+
+
+def test_lower_case_ticker_is_detected_unless_it_is_a_word() -> None:
+    companies = {"NFLX": "Netflix Inc", "COST": "COSTCO WHOLESALE CORP /NEW"}
+    assert detect_tickers("nflx revenue in 2017", companies) == ["NFLX"]
+    assert detect_tickers("what was the cost of sales?", companies) == []
+    assert detect_tickers("COST revenue", companies) == ["COST"]

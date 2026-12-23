@@ -59,6 +59,8 @@
   .text { white-space:pre-wrap; }
   .headline { font-size:17px; font-weight:600; }
   .hint { color:var(--muted); font-size:13px; margin-top:6px; }
+  .interp { color:var(--muted); font-size:12.5px; margin-bottom:6px; }
+  .choices { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
   .calc { margin-top:10px; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13.5px; }
   .calc table { width:100%; border-collapse:collapse; }
   .calc td { padding:6px 10px; border-top:1px solid var(--line); vertical-align:top; }
@@ -152,14 +154,8 @@
 <main class="wrap">
   <section class="intro">
     <h1>finsight-llm</h1>
-    <p class="tagline">A small language model, fine-tuned on a laptop, that answers 10-K questions with cited sources on two CPU cores and no GPU.</p>
+    <p class="tagline">Enterprise-grade answers from SEC filings, verified and cited.</p>
     <p>Ask about any US public company's annual report (Form 10-K, filed with the SEC).</p>
-    <ul class="stats" aria-label="Measured results">
-      <li><b>81%</b>correct when given the right passage, on 530 questions about companies it never saw in training</li>
-      <li><b>3&times; fewer</b>hallucinated numbers than an untrained model twice its size, at equal accuracy</li>
-      <li><b>2 CPU cores</b>no GPU; the whole service runs for about $70 a month</li>
-      <li><b>2 hours</b>to fine-tune on a single consumer laptop GPU</li>
-    </ul>
     <ul class="features" aria-label="What finsight-llm offers">
       <li><b>Source quoted</b>Each answer shows the passage of the 10-K it was read from.</li>
       <li><b>Calculations shown</b>A ratio or growth rate lists the reported values and the formula used.</li>
@@ -260,6 +256,7 @@
     missing_citation: "Not shown: the source could not be verified",
     ungrounded_inputs: "Not shown: a figure could not be verified",
     bad_calculation: "Not shown: the calculation could not be verified",
+    ambiguous: "Which margin?",
   };
   const NOT_VERIFIED = new Set(["ungrounded_numbers", "missing_citation", "ungrounded_inputs", "bad_calculation"]);
 
@@ -489,7 +486,7 @@
     if (yearSpan(question) > 2) return null;
     if (data.reason !== "model_refused" && !NOT_VERIFIED.has(data.reason)) return null;
     if (DESCRIPTIVE.test(question) && !NUMERIC.test(question)) {
-      return "Questions that ask for a description, such as risks or strategy, are not answered yet. Ask for a number the report states, for example total revenue in one fiscal year.";
+      return "Questions that ask for a description, such as risks or strategy, are often declined for now. Questions about a number the report states, such as total revenue in one fiscal year, work best.";
     }
     return "Tip: use the report's own term (\u201cnet income\u201d rather than \u201cprofit\u201d) and name one fiscal year.";
   }
@@ -631,7 +628,7 @@
   const STEP_NAMES = {
     "input checks": "Input checks", "stored answer": "Stored answer", "search": "Search",
     "topic check": "Topic check", "model": "Language model", "answer checks": "Answer checks",
-    "SEC figures": "SEC figures",
+    "SEC figures": "SEC figures", "clarify": "Clarify",
   };
 
   function seconds(ms) {
@@ -642,7 +639,7 @@
   function traceBlock(trace, cached) {
     const d = el("details", "trace");
     d.appendChild(el("summary", "", cached
-      ? "How this answer was made \u00b7 answered instantly, asked before"
+      ? "How this answer was made \u00b7 answered instantly from a stored answer"
       : "How this answer was made \u00b7 " + seconds(trace.total_ms)));
     const ol = el("ol");
     for (const s of trace.steps) {
@@ -676,8 +673,19 @@
     div.appendChild(el("div", "label", refused
       ? (REASONS[data.reason] || "Not answered")
       : (data.series ? "Answer \u00b7 from SEC filings" : data.calculation ? "Answer \u00b7 calculated" : "Answer")));
+    if (data.interpreted) div.appendChild(el("div", "interp", "Interpreted as: \u201c" + data.interpreted + "\u201d"));
     if (refused) {
       div.appendChild(el("div", "text", refusalText(data, question, hadContext)));
+      if (data.suggestions && data.suggestions.length) {
+        const row = el("div", "choices");
+        for (const q of data.suggestions) {
+          const b = el("button", "chip", q);
+          b.type = "button";
+          b.addEventListener("click", () => { questionEl.value = q; form.requestSubmit(); });
+          row.appendChild(b);
+        }
+        div.appendChild(row);
+      }
       const hint = refusalHint(data, question);
       if (hint) div.appendChild(el("div", "hint", hint));
       if (data.reason === "no_sources" && !hadContext && canLoad) inlineLoad(div);
