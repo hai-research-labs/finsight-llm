@@ -68,6 +68,7 @@ _METRIC_WORDS: tuple[tuple[str, str], ...] = (
     (r"revenue|net sales|\bsales\b|top line", "revenue"),
 )
 MIN_SPAN = 1  # a range is at least two fiscal years
+_ONE_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 MAX_YEARS = 25
 
 
@@ -153,8 +154,9 @@ def money(value: float) -> str:
 
 def series_text(info: SeriesInfo) -> str:
     """Plain-text answer (MCP clients, logs); the chat page shows a table."""
+    span = str(info.start) if info.start == info.end else f"{info.start}\u2013{info.end}"
     lines = [
-        f"{info.metric.capitalize()} of {info.company}, fiscal {info.start}\u2013{info.end}, "
+        f"{info.metric.capitalize()} of {info.company}, fiscal {span}, "
         "as first reported in each year's 10-K (SEC XBRL data):"
     ]
     for p in info.points:
@@ -174,6 +176,9 @@ class SeriesLookup:
 
     edgar: Callable[[], Edgar]
     companies: Callable[[], dict[str, str]]  # ticker -> name of companies in the library
+    # ticker -> fiscal years of the 10-Ks held. A one-year question about a year no
+    # held report covers is answered from XBRL too, instead of "not in the report".
+    years: Callable[[], dict[str, set[int]]] | None = None
     cache_s: float = 24 * 3600
     cache_size: int = 64
     _client: Edgar | None = field(default=None, init=False, repr=False)
@@ -183,9 +188,10 @@ class SeriesLookup:
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def match(self, question: str) -> SeriesQuery | None:
-        """Cheap, no network: a range of two or more years, one standard
-        item, and exactly one company the app knows."""
-        years = parse_range(question)
+        """Cheap, no network: one standard item, exactly one company the app knows,
+        and either a range of two or more years, or one year that no 10-K held
+        for that company covers (a 10-K reports its own year and the year before)."""
+        years = parse_range(question) or self._missing_year(question)
         key = detect_metric(question) if years else None
         if years is None or key is None:
             return None
@@ -193,7 +199,20 @@ class SeriesLookup:
         tickers = detect_tickers(question, known)
         if len(tickers) != 1:
             return None
+        if years[0] == years[1] and self._covered(tickers[0], years[0]):
+            return None
         return SeriesQuery(tickers[0], known[tickers[0]], key, *years)
+
+    def _missing_year(self, question: str) -> tuple[int, int] | None:
+        found = {int(y) for y in _ONE_YEAR.findall(question)}
+        if self.years is None or len(found) != 1:
+            return None
+        year = found.pop()
+        return year, year
+
+    def _covered(self, ticker: str, year: int) -> bool:
+        held = self.years().get(ticker, set()) if self.years else set()
+        return any(y - 1 <= year <= y for y in held)
 
     def fetch(self, query: SeriesQuery) -> SeriesInfo:
         with self._lock:

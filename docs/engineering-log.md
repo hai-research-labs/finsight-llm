@@ -4,6 +4,43 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · Years not loaded, three-letter tickers and cut-off words
+
+**Symptoms (live-site test).** (1) "apple revenue in 2017" returned "not found in the report":
+the library holds only Apple's fiscal 2026 10-K, which reports fiscal 2024 to 2026, so the
+search fell back to that filing and the model correctly found no 2017 figure. (2) "aWk revenue
+from 2020 to 2023" and "awk reven from 2020 to 2022" returned "company not found", although
+American Water Works (AWK) is listed. (3) "AWK reve from 2020 to 2022" reached the model as
+"reve" and was declined.
+
+**Causes.** (1) The XBRL answer path handled ranges of two or more years only. (2) Lower-case
+tickers were matched only with four or more letters, to avoid ordinary words. (3) Spelling
+correction accepted a correction only within one letter of the length of the term, so a
+cut-off word ("reve", four letters short of "revenue") was left alone.
+
+**Fixes.** (1) A one-year question about a standard item (revenue, net income, total assets,
+...) is answered from the SEC's XBRL data when no 10-K held for that company covers the year
+(a 10-K is taken to cover its own fiscal year and the one before). The answer is the same
+table as for ranges, with one row and a link to the filing. (2) Tickers of three or more
+letters match in any case, unless the ticker is a common word ("cat", "ups", "dow", months
+and about 150 others), which still require capitals. (3) A word of four or more letters that
+begins exactly one finance term (with its plural), and is at least half its length, is
+completed: "reve" and "reven" become "revenue"; "oper" (operating or operations) is not.
+
+**Tests.** test_series (one-year fallback and its limits), test_rag (three-letter tickers in
+any case, words excluded), test_normalize (cut-off words, ambiguous prefixes untouched).
+
+**On "grounded" for XBRL answers.** In this project, *grounded* means that every number in a
+model-written answer was found in the passage it cites. An XBRL answer has no model step, so
+the check does not apply: each value is copied from the company's own structured filing data
+and linked to the 10-K it was filed with. Since inline XBRL became mandatory (fiscal periods
+ending after 15 June 2019 for the largest filers, phased in to all filers by 2021), the XBRL
+value is a tag on the very number printed in the 10-K; for earlier years it comes from the
+XBRL exhibit filed with the same report. The page therefore states the source ("from SEC
+filings", "figures as first reported in each year's annual report") rather than claiming the
+value was verified against report text. Verifying it against the text is the XBRL
+cross-check planned next.
+
 ## 2026-12-23 · Main-page copy in a product voice
 
 **Symptom.** The tagline and the four result tiles described how the project was built

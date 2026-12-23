@@ -425,3 +425,11 @@ def test_lower_case_ticker_is_detected_unless_it_is_a_word() -> None:
     assert detect_tickers("nflx revenue in 2017", companies) == ["NFLX"]
     assert detect_tickers("what was the cost of sales?", companies) == []
     assert detect_tickers("COST revenue", companies) == ["COST"]
+
+
+def test_three_letter_tickers_in_any_case_unless_a_word() -> None:
+    companies = {"AWK": "American Water Works Company, Inc.", "CAT": "CATERPILLAR INC"}
+    assert detect_tickers("aWk revenue from 2020 to 2023", companies) == ["AWK"]
+    assert detect_tickers("awk reven from 2020 to 2022?", companies) == ["AWK"]
+    assert detect_tickers("is a cat a good pet", companies) == []
+    assert detect_tickers("CAT revenue 2023", companies) == ["CAT"]

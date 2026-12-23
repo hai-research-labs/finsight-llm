@@ -91,12 +91,27 @@ _WORD_TICKERS = {
     "wash",
     "net",
 }
+# Common three-letter words, which a lower-case three-letter ticker must not be
+# ("cat" is Caterpillar only as "CAT"; "awk" is American Water Works either way).
+_SHORT_WORDS_TEXT = """
+    ups dow met peg reg hon luv yum wat jan feb mar apr jun jul aug sep oct nov dec
+    the and for are but not you all any can had her was one our out day get has him his
+    how man new now old see two way who did its let put say she too use per net low key
+    big cat car pay top buy sum tax fee gap hum dis yes off own end far few why ask run
+    set act add age ago air art bad bit box boy bus cut die dog due eat eye fit fly fun
+    god guy hit hot ice job lay leg lie lot mom oil pop raw red sea sir sit six son ten
+    tie toy try war win won yet aim arm bed bet bid bio cap cop cow cry dry ear egg era
+    fan fat fix fox gas gun hat hey lab lap law led lip log mad map mix nor nut odd pan
+    pet pin pit pot pro rat ray rid row sad sat sky spy sun tap tea tin tip van wet via
+    inc ltd plc com usa
+"""
+_SHORT_WORDS = frozenset(_SHORT_WORDS_TEXT.split())
 
 
 def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
     """Tickers whose symbol, name or alias appear in the question. A symbol counts as
-    a word in capitals ("NFLX"), or in lower case when it has 4+ letters and is not
-    an ordinary word ("nflx" yes, "cost" no: Costco's ticker is also a word)."""
+    a word in capitals ("NFLX"), or in any case when it has 3+ letters and is not an
+    ordinary word ("nflx", "awk" yes; "cost", "cat" no: those tickers are also words)."""
     found = []
     lowered = question.lower()
     for ticker, company in companies.items():
@@ -105,9 +120,10 @@ def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
             continue
         low = ticker.lower()
         if (
-            len(low) >= 4
+            len(low) >= 3
             and low.isalpha()
             and low not in _WORD_TICKERS
+            and low not in _SHORT_WORDS
             and re.search(rf"(?<![a-z0-9]){low}(?:'?s)?(?![a-z0-9])", lowered)
         ):
             found.append(ticker)
