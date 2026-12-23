@@ -299,6 +299,7 @@ class QdrantIndex:
         rrf_k: int = 60,
         keyword_query: str | None = None,
         table_boost: float = 0.0,
+        dense_weight: float = 1.0,
     ) -> list[Hit]:
         flt = _filter(ticker=[t.upper() for t in tickers] if tickers else None, fiscal_year=year)
         dense_q, sparse_q = self.embedder.embed_query(query), bm25_query(keyword_query or query)
@@ -326,11 +327,11 @@ class QdrantIndex:
         fused: dict[str, float] = {}
         for p in dense_hits:
             dense_score[str(p.id)] = p.score
-        for ranking in (dense_hits, sparse_hits):
+        for weight, ranking in ((dense_weight, dense_hits), (1.0, sparse_hits)):
             for rank, p in enumerate(ranking, start=1):
                 pid = str(p.id)
                 chunks[pid] = _chunk(p.payload)
-                fused[pid] = fused.get(pid, 0.0) + 1.0 / (rrf_k + rank)
+                fused[pid] = fused.get(pid, 0.0) + weight / (rrf_k + rank)
         top = sorted(fused, key=lambda i: fused[i], reverse=True)[:k]
         missing = [pid for pid in top if pid not in dense_score]
         if missing:  # keyword-only hits still need their cosine for the relevance threshold

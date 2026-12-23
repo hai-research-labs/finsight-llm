@@ -31,7 +31,7 @@ from finsight.data.companies import FINANCEBENCH_TICKERS
 from finsight.evaluation import first_hit_rank
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.index import FastEmbedder, HybridIndex
-from finsight.rag.retriever import LibraryRetriever, detect_tickers, make_reranker
+from finsight.rag.retriever import LibraryRetriever, apply_profile, detect_tickers, make_reranker
 from finsight.rag.store import QdrantIndex, connect
 
 
@@ -85,6 +85,7 @@ def main() -> None:
         candidates=settings.rerank_candidates,
         rerank_mode=settings.rerank_mode,
     )
+    apply_profile(retriever, settings.search_profile)  # FINSIGHT_SEARCH_PROFILE
     ks = sorted(k for k in {1, settings.retrieval_k, 8, args.max_k} if k <= args.max_k)
 
     examples, _ = load_financebench(FINANCEBENCH_RAW)
@@ -134,6 +135,7 @@ def main() -> None:
         "embedder": index.embedder.name,
         "chunks": n_chunks,
         "store": "qdrant" if settings.qdrant_url else "memory",
+        "search_profile": settings.search_profile,
         "reranker": f"{reranker.name} ({settings.rerank_mode})" if reranker else None,
         "max_k": args.max_k,
         "avg_search_ms": round(sum(int(str(r["search_ms"])) for r in rows) / max(len(rows), 1)),

@@ -406,14 +406,16 @@
     return addMsg(div);
   }
 
-  function progressCard() {
+  // `since`: when the question was first sent, so the clock keeps counting
+  // after the visitor leaves the page and comes back (the server keeps working).
+  function progressCard(since) {
     const div = el("div", "msg");
     const ul = el("ul", "steps");
     div.appendChild(ul);
     const clock = el("div", "clock");
     div.appendChild(clock);
     addMsg(div);
-    const t0 = Date.now();
+    const t0 = since || Date.now();
     const tick = () => { clock.textContent = ((Date.now() - t0) / 1000).toFixed(0) + " s"; };
     tick();
     const timer = setInterval(tick, 500);
@@ -706,11 +708,11 @@
     addMsg(div);
   }
 
-  async function ask(question, context) {
-    chat.pending = { question, context };
+  async function ask(question, context, since) {
+    chat.pending = { question, context, since: since || Date.now() };
     save();
     send.disabled = true;
-    const progress = progressCard();
+    const progress = progressCard(chat.pending.since);
     try {
       const res = await fetch("/ask/stream", {
         method: "POST",
@@ -793,7 +795,7 @@
     replaying = false;
     log.scrollTop = log.scrollHeight;
   }
-  if (chat.pending) ask(chat.pending.question, chat.pending.context);
+  if (chat.pending) ask(chat.pending.question, chat.pending.context, chat.pending.since);
 </script>
 </body>
 </html>

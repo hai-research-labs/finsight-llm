@@ -156,10 +156,12 @@ class HybridIndex:
         rrf_k: int = 60,
         keyword_query: str | None = None,
         table_boost: float = 0.0,
+        dense_weight: float = 1.0,
     ) -> list[Hit]:
         """Hybrid search. `keyword_query` (default: the query) feeds BM25 only, so vocabulary
         expansion cannot blur the dense embedding. `table_boost` > 0 scales BM25 scores up
-        for number-dense chunks (financial statements), for questions that want figures."""
+        for number-dense chunks (financial statements), for questions that want figures.
+        `dense_weight` scales the dense ranking's share of the fusion (1.0: equal)."""
         if not self.chunks:
             return []
         mask = self._mask(tickers, year)
@@ -180,9 +182,9 @@ class HybridIndex:
         bm25_order = [int(i) for i in allowed[np.argsort(-bm25)[:candidates]] if bm25_all[i] > 0]
 
         fused: dict[int, float] = {}
-        for ranking in (dense_order.tolist(), bm25_order):
+        for weight, ranking in ((dense_weight, dense_order.tolist()), (1.0, bm25_order)):
             for rank, idx in enumerate(ranking, start=1):
-                fused[idx] = fused.get(idx, 0.0) + 1.0 / (rrf_k + rank)
+                fused[idx] = fused.get(idx, 0.0) + weight / (rrf_k + rank)
 
         top = sorted(fused, key=lambda i: fused[i], reverse=True)[:k]
         return [Hit(self.chunks[i], dense_by_idx[i], fused[i]) for i in top]

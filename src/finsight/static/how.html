@@ -354,12 +354,28 @@
   </div>
 
   <h2 id="search">The search: finding the right passage</h2>
-  <p>The model can only be as good as the passages it is given. When the right passage is supplied, the fine-tuned model answers 33 of 51 numeric FinanceBench questions correctly (FinanceBench is a public set of questions about 10-K filings); when it must rely on the search, 15. The search is therefore the main lever for further improvement.</p>
+  <p>The model can only be as good as the passages it is given. When the right passage is supplied, the fine-tuned model answers 33 of 51 numeric FinanceBench questions correctly (FinanceBench is a public set of questions about 10-K filings); when it must rely on the search, 18 with the first search design and 24 with the current one (below). The search is therefore the main lever for further improvement.</p>
   <h3>A bug that a standard metric could not see</h3>
   <p>Questions such as Alphabet's or Tesla's total revenue were declined although the figure is in the report. Each report is split into passages of about 300 words, and the split often fell inside a financial statement: the title, the row of years and the first lines stayed in one passage, the rest of the table went to the next without any year. The model then could not tell which column belonged to which year. Now a passage boundary inside a statement repeats the statement's title and year row. Both questions are answered correctly since ($402,836 million and $94,827 million).</p>
-  <p>The usual retrieval metric, &ldquo;is the evidence page among the passages found&rdquo;, did not change (45% before and after), because it checks that text overlaps with the page, not that the figure and its year are present. A new test that checks for the answer figure itself is the next step.</p>
+  <p>The usual retrieval metric, &ldquo;is the evidence page among the passages found&rdquo;, did not change (45% before and after), because it checks that text overlaps with the page, not that the figure and its year are present. A new test that checks for the answer figure itself is the next step (below).</p>
   <h3>A vector database</h3>
   <p>The passages first lived in memory. Moving them to Qdrant made companies added by visitors persist and cut search time from 242 ms to 29 ms. The share of questions whose evidence is found among the four passages went from 45% to 49%, a difference within chance (McNemar p = 0.23).</p>
+  <h3>A test that checks for the answer itself</h3>
+  <p><i>Answer-bearing recall@4</i> is the share of questions for which the four passages found print every number the answer is built from, next to its line item. The numbers come from each company's XBRL data (the machine-readable figures filed with the report), so no question is labelled by hand. Test set: 1,420 questions on the 10-Ks of 42 companies not used in training. One setting was changed at a time.</p>
+  <div class="card tbl scroll">
+    <table class="abl">
+      <tr><th>Search setting</th><th class="num">Answer-bearing recall@4</th><th class="num">Casual wording</th><th class="num">Words read</th></tr>
+      <tr><td>First design: meaning and keywords weighted equally, 300-word passages</td><td class="num">54.9%</td><td class="num">39.8%</td><td class="num">1,039</td></tr>
+      <tr><td>Meaning-based search only</td><td class="num">34.9%</td><td class="num"></td><td class="num">967</td></tr>
+      <tr><td>Keyword search only</td><td class="num">61.8%</td><td class="num"></td><td class="num">1,086</td></tr>
+      <tr><td>No preference for number-dense passages</td><td class="num">40.5%</td><td class="num"></td><td class="num">1,041</td></tr>
+      <tr><td>Passages of 150 / 200 words</td><td class="num">40.0% / 43.8%</td><td class="num"></td><td class="num">514 / 691</td></tr>
+      <tr><td>Passages of 450 / 600 words</td><td class="num">61.9% / 63.9%</td><td class="num"></td><td class="num">1,540 / 2,029</td></tr>
+      <tr class="ours"><td>Current: keywords only for questions about reported numbers, statement titles added to the keywords</td><td class="num">63.4%</td><td class="num">64.3%</td><td class="num">1,083</td></tr>
+    </table>
+  </div>
+  <p class="muted">Longer passages find more answers but the model must read them all; 450 words would add about 10 seconds to each answer on the server and was not adopted. Questions about text (risks, strategy) still use both kinds of search.</p>
+  <p>End to end, with the model: 24 of 51 numeric FinanceBench questions correct with the current search against 18 with the first design. Six questions changed from wrong or declined to correct and none the other way (McNemar p = 0.031). Declined answers fell from 17 to 8; wrong answers rose from 16 to 19, which the next safeguard, a check of each figure against the company's XBRL data, is meant to catch.</p>
 
   <h2 id="operations">Running it and measuring it</h2>
   <dl>
@@ -493,8 +509,9 @@
     <table class="abl">
       <tr><th>FinanceBench, 51 numeric questions, fine-tuned model</th><th class="num">Correct</th><th class="num">Wrong</th></tr>
       <tr><td>Right page given instead of searched (upper bound)</td><td class="num">33</td><td class="num">14</td></tr>
-      <tr class="ours"><td>4 passages (served)</td><td class="num">15</td><td class="num">13</td></tr>
-      <tr><td>3 passages (31% faster)</td><td class="num">13</td><td class="num">10</td></tr>
+      <tr><td>4 passages, first search design (measured 22 Dec)</td><td class="num">15</td><td class="num">13</td></tr>
+      <tr><td>3 passages, first search design (22 Dec; 31% faster)</td><td class="num">13</td><td class="num">10</td></tr>
+      <tr class="ours"><td>4 passages, current search (served)</td><td class="num">24</td><td class="num">19</td></tr>
     </table>
   </div>
   <p class="muted">Shortening each passage to the lines that share words with the question was also tested on the server setup: 19 correct with whole passages, 13, 6 and 5 at 1,200, 800 and 500 characters. Both speed-ups were rejected.</p>

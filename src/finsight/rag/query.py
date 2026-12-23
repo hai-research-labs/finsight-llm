@@ -63,8 +63,57 @@ def expand_keywords(question: str) -> str:
     return " ".join([question, *extra])
 
 
+# Candidate wider list (scripts/eval_search.py config "wide-figure-words"): the line
+# items of the held-out questions, so "costco net income 2023" gets the table boost
+# that "Using the income statement, ..." gets today.
+_NUMERIC_WIDE = re.compile(
+    _NUMERIC.pattern
+    + r"|income|profit|earnings|\bsales\b|\bcash\b|dividend|expense|research and development"
+    r"|\bdebt\b|equity|\beps\b|per share|capital",
+    re.IGNORECASE,
+)
+
+
+# Candidate (scripts/eval_search.py config "statement-words"): name the statement a
+# line item is printed in, so "costco net income 2023" finds the income statement
+# as "Using the income statement, ..." does.
+_STATEMENT_OF: tuple[tuple[str, str], ...] = (
+    (
+        r"revenue|net sales|\bsales\b|income|profit|earnings|expense|research and development"
+        r"|cost of|\beps\b|per share",
+        "consolidated statements of operations income",
+    ),
+    (
+        r"assets|liabilit|equity|inventor|receivable|payable|\bdebt\b|cash and cash equivalents",
+        "consolidated balance sheets",
+    ),
+    (
+        r"cash flow|operating activities|capital expenditure|\bcapex\b|dividend|depreciation"
+        r"|repurchase",
+        "consolidated statements of cash flows",
+    ),
+)
+_NAMES_STATEMENT = re.compile(
+    r"income statement|balance sheet|cash flow statement|statements? of", re.IGNORECASE
+)
+
+
+def expand_keywords_statements(question: str) -> str:
+    """expand_keywords, plus the statement's title for each line item named, unless
+    the question already names a statement."""
+    out = expand_keywords(question)
+    if _NAMES_STATEMENT.search(question):
+        return out
+    extra = [title for pattern, title in _STATEMENT_OF if re.search(pattern, question, re.I)]
+    return " ".join([out, *extra])
+
+
 def wants_figures(question: str) -> bool:
     return bool(_NUMERIC.search(question))
+
+
+def wants_figures_wide(question: str) -> bool:
+    return bool(_NUMERIC_WIDE.search(question))
 
 
 def numeric_density(text: str) -> float:

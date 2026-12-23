@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 from finsight.rag.index import Hit, HybridIndex
 from finsight.rag.query import expand_keywords, wants_figures
@@ -181,6 +181,7 @@ class LibraryRetriever:
         reranker: Reranker | None = None,
         candidates: int = 30,
         rerank_mode: str = "fuse",
+        figure_dense_weight: float = 1.0,
     ) -> None:
         self.index = index
         self.k = k
@@ -195,6 +196,12 @@ class LibraryRetriever:
         # Below this cosine similarity the best chunk is not about the question:
         # return nothing, and the service refuses instead of answering from noise.
         self.min_similarity = min_similarity
+        # Decides whether a question wants figures (and so the table boost); the
+        # search-quality harness swaps it to compare word lists.
+        self.wants_figures = wants_figures
+        self.expand_keywords = expand_keywords
+        # Dense-search weight for questions that want figures (Settings.figure_dense_weight).
+        self.figure_dense_weight = figure_dense_weight
 
     def latest_year(self, ticker: str) -> int | None:
         """The most recent fiscal year held for `ticker`, or None."""
@@ -225,16 +232,30 @@ class LibraryRetriever:
         if year is None and latest_by_default and tickers and len(tickers) == 1:
             year = self.latest_year(tickers[0])
 
-        keywords = expand_keywords(question)
-        boost = self.table_boost if wants_figures(question) else 0.0
+        keywords = self.expand_keywords(question)
+        figures = self.wants_figures(question)
+        boost = self.table_boost if figures else 0.0
+        w = self.figure_dense_weight
+        weight: dict[str, Any] = {"dense_weight": w} if figures and w != 1.0 else {}
         hits = self.index.search(
-            question, k=n, tickers=tickers, year=year, keyword_query=keywords, table_boost=boost
+            question,
+            k=n,
+            tickers=tickers,
+            year=year,
+            keyword_query=keywords,
+            table_boost=boost,
+            **weight,
         )
         if not hits and year is not None and not (filters and filters.year):
             # The year came from the question text and the library has no filing for it:
             # search all years rather than return nothing.
             hits = self.index.search(
-                question, k=n, tickers=tickers, keyword_query=keywords, table_boost=boost
+                question,
+                k=n,
+                tickers=tickers,
+                keyword_query=keywords,
+                table_boost=boost,
+                **weight,
             )
         if self.reranker and hits:
             # The section title helps: "Item 8. Financial Statements" vs "Item 1A. Risk".
@@ -260,3 +281,22 @@ class LibraryRetriever:
         if not hits or max(h.dense for h in hits) < self.min_similarity:
             return []
         return [Passage(text=h.chunk.text, source=h.chunk.label, score=h.dense) for h in hits]
+
+
+def apply_profile(retriever: LibraryRetriever, profile: str) -> LibraryRetriever:
+    """Set how figure questions are searched (Settings.search_profile).
+
+    "v2": keyword search alone for questions that want figures, a wider list of
+    figure words (so "costco net income 2023" counts), and the title of the
+    statement each named line item is printed in added to the keywords. Measured
+    with scripts/eval_search.py (docs/engineering-log.md, 2026-12-23).
+    "v1": the earlier behaviour, kept for before/after comparisons."""
+    from finsight.rag.query import expand_keywords_statements, wants_figures_wide
+
+    if profile == "v2":
+        retriever.figure_dense_weight = 0.0
+        retriever.wants_figures = wants_figures_wide
+        retriever.expand_keywords = expand_keywords_statements
+    elif profile != "v1":
+        raise ValueError(f"unknown search profile {profile!r}")
+    return retriever

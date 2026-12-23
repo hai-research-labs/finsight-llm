@@ -4,6 +4,98 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · Search-quality harness: answer-bearing recall and ablations
+
+**Why.** With the right page given, the fine-tuned model answers 33 of 51 FinanceBench number
+questions; when it must search, 15 of 51. Search is the bottleneck. The earlier retrieval metric
+(word-sequence overlap with FinanceBench's evidence page) cannot tell whether a passage shows the
+number, which is why the statement-splitting fix of 2026-12-22 left it unchanged.
+
+**Metric.** *Answer-bearing recall@k*: the share of questions for which the top k passages print
+every number the answer is built from, next to its line item ("383,285" with "net sales"). The
+numbers come from each company's XBRL filing data, so nothing is labelled by hand; a calculation
+needs all its operands. Set: the 42 held-out companies' 10-Ks (no model or earlier tuning has seen
+them), 1,805 questions about each filing's year and the year before, of which 1,420 have every
+number printed in the filing. One setting is changed at a time; McNemar's exact test compares each
+run with the baseline question by question. No model runs (`scripts/eval_search.py`,
+`finsight/search_eval.py`; runs `search-v1`, `v1b`, `v1c`).
+
+**Results (recall@4; words the model reads for 4 passages).**
+
+| Configuration | Formal wording | Casual wording | Words read |
+|---|---|---|---|
+| Baseline (300-word passages, equal fusion, table boost) | 54.9% | 39.8% | 1,039 |
+| Meaning-based (dense) search only | 34.9% | | 967 |
+| Keyword (BM25) search only | 61.8% (+203 / −105) | | 1,086 |
+| Dense weight 0.5 / 0.25 in the fusion | 56.7% / 57.9% | | ~1,055 |
+| No table boost | 40.5% | | 1,041 |
+| Passages of 150 / 200 words | 40.0% / 43.8% | | 514 / 691 |
+| Passages of 450 / 600 words | 61.9% / 63.9% | | 1,540 / 2,029 |
+| Overlap 0 or 100 words | 54.9% (identical) | | 1,039 |
+| No statement-aware splitting | 59.9% (+214 / −142) | | 1,124 |
+| **v2: keyword only for figure questions + wider figure words + statement titles** | **63.4%** (+217 / −96) | **64.3%** | 1,083 |
+| v2 with 450-word passages | 71.5% | 65.4% | 1,623 |
+
+Misspelt line items: 17.0% without correction, 37.2% with the spelling correction of
+finsight.normalize (baseline); 57.0% with the correction under v2.
+
+**Reading.**
+1. For questions about reported numbers, dense search hurts: it ranks prose that *talks about*
+   revenue above the table that *prints* it, and equal-weight fusion lets it push keyword hits
+   out of the top 4. Lowering its weight helps step by step; removing it helps most.
+2. Casual questions ("costco net income 2023") lose 15 points because they do not name the
+   statement; formal questions ("Using the income statement, ...") pull in statement vocabulary.
+   Adding the statement's title for each line item named closes the gap (39.8% -> 64.3% under v2).
+3. Longer passages find more answers but the model reads them all: reading the prompt is about
+   90% of the ~21 s answer time on the 2-vCPU server, so 450 words (+56% text) would cost roughly
+   +10 s per answer. Not adopted; revisit with faster hardware.
+4. Overlap has no effect because the splitter overlaps only inside paragraphs longer than a
+   passage, which barely occur.
+5. Turning statement-aware splitting off scores higher here, but this metric does not check that
+   a passage keeps its table's year row, which was the purpose of the split (wrong-column answers).
+   It stays on until an end-to-end run with the model decides.
+
+**Change.** `Settings.search_profile = "v2"` (default; `FINSIGHT_SEARCH_PROFILE=v1` restores the
+previous behaviour for comparisons): figure questions are searched by keywords alone
+(`dense_weight=0` in both the in-memory index and Qdrant), the figure-word list is wider, and the
+statement title is added to the keywords. Descriptive questions keep the equal fusion. Same passage
+length, so no latency change.
+
+**End to end.** FinanceBench, 112 questions, fine-tuned Gemma 4 E2B, 4 passages, same code
+except `FINSIGHT_SEARCH_PROFILE` (runs `rag-search-v1`, `rag-search-v2`; `scripts/compare_runs.py`):
+
+| 51 number questions | v1 | v2 |
+|---|---|---|
+| Correct | 18 | **24** |
+| Declined | 17 | 8 |
+| Wrong | 16 | 19 |
+
+Six questions flip to correct, none flips the other way (McNemar exact p = 0.031). Of the nine
+questions no longer declined, six are now answered correctly and three wrongly; among answers
+given, the correct share rises from 53% (18/34) to 56% (24/43). Over all 112 questions, answers
+cited 48% -> 58%, grounded 33% -> 41%. Descriptive (text) questions, which keep the equal fusion,
+are unchanged within noise (declined 17 -> 16 of 23, token F1 0.079 -> 0.074). The v1 run scores
+18 rather than the 15 measured on 2026-12-22 because it includes the other changes made since
+(latest filing by default, spelling correction, Qdrant).
+
+**Next.** The three extra wrong answers: inspect them (wrong year column, wrong line item, or a
+calculation), then the XBRL cross-check guardrail, which compares a stated figure with the
+company's own XBRL value before it is shown.
+
+## 2026-12-23 · The answer clock restarted after a page change
+
+**Symptom.** A visitor asked a question, opened the Performance page, and came back: the
+progress clock under the question started again from 0 s, which looked as if the answer was
+being generated again.
+
+**Cause.** Only the clock restarted. On return the page re-sends the pending question, and the
+server joins the generation that is still running for the identical request (in-flight
+de-duplication, entry "Live-site fixes"), so no second generation starts. The clock, however,
+counted from the moment of the re-send.
+
+**Fix.** The pending question in session storage also stores when it was first sent, and the
+clock counts from that time.
+
 ## 2026-12-23 · Years not loaded, three-letter tickers and cut-off words
 
 **Symptoms (live-site test).** (1) "apple revenue in 2017" returned "not found in the report":
