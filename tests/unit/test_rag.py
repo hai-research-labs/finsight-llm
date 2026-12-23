@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from finsight.rag.edgar import EdgarClient, EdgarError
-from finsight.rag.index import Chunk, HybridIndex, Vector, tokenize
+from finsight.rag.index import Chunk, Hit, HybridIndex, Vector, tokenize
 from finsight.rag.parse import chunk_text, html_to_text, split_sections
 from finsight.rag.query import expand_keywords, wants_figures
 from finsight.rag.retriever import LibraryRetriever, detect_tickers, detect_year
@@ -433,3 +433,41 @@ def test_three_letter_tickers_in_any_case_unless_a_word() -> None:
     assert detect_tickers("awk reven from 2020 to 2022?", companies) == ["AWK"]
     assert detect_tickers("is a cat a good pet", companies) == []
     assert detect_tickers("CAT revenue 2023", companies) == ["CAT"]
+
+
+def test_figure_questions_can_weight_keyword_search_up() -> None:
+    # Dense weight 0: keyword search alone orders the figure question's results.
+    class Spy:
+        def __init__(self) -> None:
+            self.companies = {"AAPL": "Apple Inc."}
+            self.chunks: list[Chunk] = []
+            self.calls: list[dict[str, object]] = []
+
+        def search(self, query: str, **kwargs: object) -> list[Hit]:
+            self.calls.append(kwargs)
+            return []
+
+    spy = Spy()
+    retriever = LibraryRetriever(spy, figure_dense_weight=0.0)  # type: ignore[arg-type]
+    retriever.search("Apple revenue in 2023", None)
+    retriever.search("What are Apple's main risks?", None)
+    assert spy.calls[0].get("dense_weight") == 0.0
+    assert "dense_weight" not in spy.calls[-1]  # descriptive: equal fusion, as before
+
+
+def test_dense_weight_zero_ranks_by_keywords(index: HybridIndex) -> None:
+    hits = index.search("Azure cloud revenue grew", k=4, dense_weight=0.0)
+    assert hits and all("Azure" in h.chunk.text for h in hits[:2])
+
+
+def test_search_profile_v2_searches_figure_questions_by_keyword(index: HybridIndex) -> None:
+    from finsight.rag.retriever import apply_profile
+
+    v2 = apply_profile(LibraryRetriever(index), "v2")
+    assert v2.figure_dense_weight == 0.0
+    assert v2.wants_figures("costco net income 2023")  # the wider figure-word list
+    assert "statements of operations" in v2.expand_keywords("costco net income 2023")
+    v1 = apply_profile(LibraryRetriever(index), "v1")
+    assert v1.figure_dense_weight == 1.0 and not v1.wants_figures("costco net income 2023")
+    with pytest.raises(ValueError):
+        apply_profile(LibraryRetriever(index), "v3")
