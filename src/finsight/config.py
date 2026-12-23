@@ -64,8 +64,17 @@ class Settings(BaseSettings):
     # deploy can check that the new version, not the old one, is serving.
     git_sha: str = "dev"
 
+    # OTLP/HTTP endpoint for OpenTelemetry traces, e.g. a self-hosted Arize Phoenix
+    # at "http://phoenix:6006/v1/traces". Empty: traces only go in the responses.
+    otel_endpoint: str = ""
+
     # ---- retrieval -------------------------------------------------------------
     library_dir: Path = DATA_DIR / "library" / "index"
+    # Where passages are searched. Empty: in memory, from library_dir (tests, CI).
+    # "http://qdrant:6333": a Qdrant server; a folder path: Qdrant's embedded mode.
+    # With Qdrant, filings added by visitors persist across restarts.
+    qdrant_url: str = ""
+    qdrant_collection: str = "filings"
     retrieval_k: int = 4
     min_similarity: float = 0.5
     # Cross-encoder reranking of the hybrid search (None = off), e.g.
@@ -77,6 +86,8 @@ class Settings(BaseSettings):
     # server downloads its latest 10-K from SEC EDGAR. SEC requires a User-Agent
     # with a contact email; empty = feature off. Set it on the server, not in git.
     sec_edgar_user_agent: str = ""
+    # Filings added by visitors (each ticker + year counts once). In memory they
+    # are lost on restart; in Qdrant they persist, so the cap bounds disk use.
     max_added_companies: int = 20
     company_loads_per_hour: int = 3
 

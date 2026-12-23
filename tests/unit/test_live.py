@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Iterator
 
@@ -16,7 +17,7 @@ from finsight.rag.index import HybridIndex
 from finsight.rag.live import CompanyLoader, CompositeIndex, LoaderBusy, _limit
 from finsight.rag.retriever import LibraryRetriever
 from finsight.schemas import AskRequest
-from finsight.service import AnswerService
+from finsight.service import AnswerService, library_contents
 from tests.unit.test_rag import CHUNKS, HashEmbedder
 
 TSLA = FilingRef(
@@ -32,14 +33,21 @@ TSLA_HTML = """<html><body>
 
 
 class FakeEdgar:
-    def __init__(self, fail: str | None = None) -> None:
+    def __init__(self, fail: str | None = None, missing_years: tuple[int, ...] = ()) -> None:
         self.fail = fail
+        self.missing_years = missing_years
         self.fetched = 0
+        self.asked: list[int | None] = []
 
     def find_10k(self, ticker: str, fiscal_year: int | None = None) -> FilingRef:
+        self.asked.append(fiscal_year)
         if self.fail:
             raise EdgarError(self.fail)
-        return TSLA
+        if fiscal_year is None:
+            return TSLA
+        if fiscal_year in self.missing_years:
+            raise EdgarError(f"no 10-K for fiscal {fiscal_year}")
+        return dataclasses.replace(TSLA, accession=f"x-{fiscal_year}", fiscal_year=fiscal_year)
 
     def fetch_html(self, ref: FilingRef) -> str:
         self.fetched += 1
@@ -121,6 +129,43 @@ def test_failures_are_reported_in_plain_words(error: str, message: str) -> None:
     assert loader.run_now("ZZZZ").state == "failed"
 
 
+def test_second_share_class_reuses_the_loaded_filing() -> None:
+    # GOOG and GOOGL are one company with one 10-K: the second is not downloaded again.
+    edgar = FakeEdgar()
+    composite, loader = make(edgar)
+    loader.run_now("TSLA")
+    status = loader.run_now("TSLB")
+    assert status.state == "ready" and "Already loaded as TSLA" in status.message
+    assert edgar.fetched == 1 and "TSLB" not in composite.companies
+
+
+def test_chosen_year_is_added_next_to_the_latest() -> None:
+    edgar = FakeEdgar()
+    composite, loader = make(edgar)
+    loader.run_now("TSLA")
+    status = loader.run_now("tsla", 2022)
+    assert status.state == "ready" and status.fiscal_year == 2022 and status.chunks > 0
+    assert edgar.asked == [None, 2022]
+    # One entry in the company list, with both years.
+    retriever = LibraryRetriever(composite, min_similarity=0.0)  # type: ignore[arg-type]
+    tesla = [c for c in library_contents(retriever) if c["ticker"] == "TSLA"]
+    assert tesla == [{"ticker": "TSLA", "company": "Tesla, Inc.", "fiscal_years": [2022, 2025]}]
+    # A question about 2022 is answered from the 2022 report.
+    passages = retriever.retrieve("What were Tesla's total revenues in 2022?", None)
+    assert passages and all("FY2022" in p.source for p in passages)
+    # Asking again costs nothing.
+    assert not loader.would_start("TSLA", 2022)
+
+
+def test_chosen_year_falls_back_to_the_next_filing_year() -> None:
+    # Retailers' fiscal 2022 ends in January 2023 and can be filed as 2023.
+    edgar = FakeEdgar(missing_years=(2022,))
+    _, loader = make(edgar)
+    status = loader.run_now("TSLA", 2022)
+    assert status.state == "ready" and status.fiscal_year == 2023
+    assert edgar.asked == [2022, 2023]
+
+
 def test_one_load_at_a_time() -> None:
     _, loader = make()
     loader._busy.acquire()
@@ -177,6 +222,22 @@ def test_api_add_company_then_poll_until_ready(client: TestClient) -> None:
         time.sleep(0.05)
     assert status["state"] == "ready" and status["fiscal_year"] == 2025
     assert any(c["ticker"] == "TSLA" for c in client.get("/library").json())
+
+
+def test_api_add_a_chosen_year(client: TestClient) -> None:
+    r = client.post("/companies", json={"ticker": "TSLA", "fiscal_year": 2022})
+    assert r.status_code == 202
+    for _ in range(50):
+        status = client.get("/companies/TSLA", params={"fiscal_year": 2022}).json()
+        if status["state"] in ("ready", "failed"):
+            break
+        time.sleep(0.05)
+    assert status["state"] == "ready" and status["fiscal_year"] == 2022
+    years = {c["ticker"]: c["fiscal_years"] for c in client.get("/library").json()}
+    assert 2022 in years["TSLA"]
+    assert (
+        client.post("/companies", json={"ticker": "TSLA", "fiscal_year": 1990}).status_code == 422
+    )
 
 
 def test_api_rejects_bad_tickers_and_limits_loads(client: TestClient) -> None:

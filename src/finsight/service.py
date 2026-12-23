@@ -6,13 +6,14 @@ is exactly what is served.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from finsight import calculator
 from finsight.guardrails import (
@@ -26,13 +27,27 @@ from finsight.guardrails import (
 )
 from finsight.llm import LLM, DecodingParams
 from finsight.prompts import AnswerFormat, build_messages
-from finsight.schemas import AskRequest, AskResponse, CalculationInfo, Citation, Filters
+from finsight.schemas import (
+    AskRequest,
+    AskResponse,
+    CalculationInfo,
+    Citation,
+    Filters,
+    TracePassage,
+)
+from finsight.tracing import Tracer
+
+if TYPE_CHECKING:
+    from finsight.series import SeriesLookup
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class Passage:
     text: str
     source: str
+    score: float | None = None  # cosine similarity to the question, when searched
 
 
 class Retriever(Protocol):
@@ -67,6 +82,8 @@ class AnswerService:
     # through the model are kept; the model, prompt and decoding are fixed for
     # the life of the service, so a repeat would produce the same text.
     cache_size: int = 0
+    # Multi-year questions answered from SEC XBRL data (None = off; they are declined).
+    series: SeriesLookup | None = None
     _cache: OrderedDict[tuple[str, str, str], AskResponse] = field(
         default_factory=OrderedDict, init=False, repr=False
     )
@@ -74,9 +91,11 @@ class AnswerService:
 
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question. `on_step(key, text)` reports each stage as it
-        starts, so a client can show progress during the ~20 s CPU answer."""
+        starts, so a client can show progress during the ~20 s CPU answer.
+        The response carries a trace of every stage (finsight.tracing)."""
         start = time.perf_counter()
         request_id = uuid.uuid4().hex[:12]
+        tracer = Tracer(req.question)
 
         def step(key: str, text: str) -> None:
             if on_step is not None:
@@ -88,19 +107,33 @@ class AnswerService:
             verdict: Verdict,
             calculation: CalculationInfo | None = None,
         ) -> AskResponse:
+            cited = set(cited_sources(text)) if verdict.ok else set()
+            tracer.passages = [
+                TracePassage(source=p.source, similarity=p.score, cited=i in cited)
+                for i, p in enumerate(passages, start=1)
+            ]
+            reason = verdict.reason.value if verdict.reason else None
             return AskResponse(
                 answer=text,
                 citations=_citations(text, passages) if verdict.ok else [],
                 refused=not verdict.ok,
-                reason=verdict.reason.value if verdict.reason else None,
+                reason=reason,
                 model=self.llm.name,
                 request_id=request_id,
                 latency_ms=int((time.perf_counter() - start) * 1000),
                 calculation=calculation,
+                trace=tracer.finish(text, not verdict.ok, reason),
             )
 
         # Cheap checks first (injection, advice) so abusive requests cost nothing.
-        verdict = check_input(req.question, req.context, check_topic=False)
+        with tracer.step("input checks") as t:
+            verdict = check_input(req.question, req.context, check_topic=False)
+            t.ok = verdict.ok
+            t.detail = (
+                "Passed: no request for investment advice or for changed instructions"
+                if verdict.ok
+                else f"Declined: {_reason_words(verdict)}"
+            )
         if not verdict.ok:
             return respond(verdict.message, [], verdict)
 
@@ -111,28 +144,83 @@ class AnswerService:
                 if hit is not None:
                     self._cache.move_to_end(key)
             if hit is not None:
+                with tracer.step("stored answer") as t:
+                    t.detail = "Asked before: the stored answer was returned without the model"
+                trace = tracer.finish(hit.answer, hit.refused, hit.reason)
+                if hit.trace is not None:
+                    trace.passages = hit.trace.passages
                 return hit.model_copy(
                     update={
                         "request_id": request_id,
                         "latency_ms": int((time.perf_counter() - start) * 1000),
                         "cached": True,
+                        "trace": trace,
                     }
                 )
 
+        query = self.series.match(req.question) if self.series and not req.context else None
+        if query is not None and self.series is not None:
+            step("search", "Looking up the figures the company filed with the SEC")
+            info = None
+            with tracer.step("SEC figures", kind="TOOL") as t:
+                try:
+                    info = self.series.fetch(query)
+                except Exception as e:  # SEC unreachable: fall back to the normal path
+                    log.warning("SEC figures for %s failed: %s", query.ticker, e)
+                    t.ok = False
+                    t.detail = "The SEC figures could not be fetched; searching the reports"
+                else:
+                    found = sum(p.value_usd is not None for p in info.points)
+                    t.ok = found > 0
+                    t.detail = (
+                        f"{query.metric.label.capitalize()} of {query.ticker} for "
+                        f"{found} of {len(info.points)} fiscal years, from the SEC's XBRL data"
+                    )
+                    t.attributes["input.value"] = req.question
+                    t.attributes["output.value"] = info.source_url
+            if info is not None and any(p.value_usd is not None for p in info.points):
+                from finsight.series import series_text
+
+                return respond(series_text(info), [], Verdict(True)).model_copy(
+                    update={"series": info}
+                )
+
         # Pasted context wins; otherwise search the 10-K library.
-        if req.context:
-            step("search", "Reading the pasted text")
-            passages = split_context(req.context)
-        else:
-            step("search", "Searching the annual reports")
-            passages = self.retriever.retrieve(req.question, req.filters)
+        with tracer.step("search", kind="RETRIEVER") as t:
+            if req.context:
+                step("search", "Reading the pasted text")
+                passages = split_context(req.context)
+                t.detail = f"Pasted text split into {len(passages)} passages"
+            else:
+                step("search", "Searching the annual reports")
+                passages = self.retriever.retrieve(req.question, req.filters)
+                reports = sorted({p.source.split(",")[0] for p in passages})
+                t.detail = (
+                    f"{len(passages)} passages from {', '.join(reports)}"
+                    if passages
+                    else "No passage of a listed company matched the question"
+                )
+            t.ok = bool(passages)
+            t.attributes["input.value"] = req.question
+            for i, p in enumerate(passages):
+                t.attributes[f"retrieval.documents.{i}.document.id"] = p.source
+                t.attributes[f"retrieval.documents.{i}.document.content"] = p.text
+                if p.score is not None:
+                    t.attributes[f"retrieval.documents.{i}.document.score"] = p.score
         if not passages:
             no_src = Verdict(False, Reason.NO_SOURCES)
             return respond(no_src.message, [], no_src)
 
         sources = [p.text for p in passages]
         # Topic check against the actual sources (pasted or retrieved).
-        verdict = check_input(req.question, "\n\n".join(sources))
+        with tracer.step("topic check") as t:
+            verdict = check_input(req.question, "\n\n".join(sources))
+            t.ok = verdict.ok
+            t.detail = (
+                "Passed: the question is about these passages"
+                if verdict.ok
+                else f"Declined: {_reason_words(verdict)}"
+            )
         if not verdict.ok:
             return respond(verdict.message, [], verdict)
 
@@ -142,9 +230,46 @@ class AnswerService:
             "and writing the answer",
         )
         messages = build_messages(req.question, sources, self.answer_format)
-        generation = self.llm.generate(messages, self.params)
+        with tracer.step("model", kind="LLM") as t:
+            generation = self.llm.generate(messages, self.params)
+            read = (
+                f"about {generation.prompt_tokens:,} tokens"
+                if generation.prompt_tokens
+                else (f"{sum(len(m['content']) for m in messages):,} characters")
+            )
+            wrote = (
+                f", wrote {generation.completion_tokens} tokens"
+                if generation.completion_tokens
+                else ""
+            )
+            t.detail = f"Read {read}{wrote}"
+            t.attributes["llm.model_name"] = generation.model
+            t.attributes["input.value"] = messages[-1]["content"]
+            t.attributes["output.value"] = generation.text
+            if generation.prompt_tokens is not None:
+                t.attributes["llm.token_count.prompt"] = generation.prompt_tokens
+            if generation.completion_tokens is not None:
+                t.attributes["llm.token_count.completion"] = generation.completion_tokens
         step("verify", "Checking the numbers and citations")
-        text, out, calculation = _verify(generation.text, sources)
+        with tracer.step("answer checks") as t:
+            text, out, calculation = _verify(generation.text, sources)
+            t.ok = out.ok
+            if not out.ok:
+                t.detail = f"Failed: {_reason_words(out)}"
+            elif calculation is not None:
+                t.detail = (
+                    f"Each figure found in its cited passage; result recomputed: "
+                    f"{calculation.result}"
+                    + (
+                        ""
+                        if calculation.model_was_right
+                        else f" (the model wrote {calculation.model_answer}, corrected)"
+                    )
+                )
+            elif out.reason is None and cited_sources(text):
+                t.detail = "Every number found in the passage it cites"
+            else:
+                t.detail = "Passed"
         if not out.ok and self.enforce_output_checks:
             result = respond(out.message, passages, out, calculation)
         else:
@@ -157,6 +282,10 @@ class AnswerService:
                 while len(self._cache) > self.cache_size:
                     self._cache.popitem(last=False)
         return result
+
+
+def _reason_words(verdict: Verdict) -> str:
+    return verdict.reason.value.replace("_", " ") if verdict.reason else "check failed"
 
 
 StepCallback = Callable[[str, str], None]
@@ -214,10 +343,19 @@ def library_contents(retriever: Retriever) -> list[dict[str, object]]:
     index = getattr(retriever, "index", None)
     if index is None:
         return []
-    years: dict[tuple[str, str], set[int]] = {}
+    catalog = getattr(index, "catalog", None)
+    if catalog is not None:  # stores that track companies without holding every chunk
+        return [
+            {"ticker": t, "company": name, "fiscal_years": sorted(years)}
+            for t, (name, years) in sorted(catalog().items())
+        ]
+    # One entry per ticker, even when an added year spells the name differently
+    # ("WALMART INC." in the library, "Walmart Inc." from EDGAR's ticker list).
+    names: dict[str, str] = {}
+    years: dict[str, set[int]] = {}
     for c in index.chunks:
-        years.setdefault((c.ticker, c.company), set()).add(c.fiscal_year)
+        names.setdefault(c.ticker, c.company)
+        years.setdefault(c.ticker, set()).add(c.fiscal_year)
     return [
-        {"ticker": t, "company": name, "fiscal_years": sorted(y)}
-        for (t, name), y in sorted(years.items())
+        {"ticker": t, "company": names[t], "fiscal_years": sorted(years[t])} for t in sorted(years)
     ]

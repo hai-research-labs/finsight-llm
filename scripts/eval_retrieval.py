@@ -32,6 +32,7 @@ from finsight.evaluation import first_hit_rank
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.index import FastEmbedder, HybridIndex
 from finsight.rag.retriever import LibraryRetriever, detect_tickers, make_reranker
+from finsight.rag.store import QdrantIndex, connect
 
 
 def target_filing(ex: FinanceBenchExample) -> tuple[str, int] | None:
@@ -64,16 +65,26 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = get_settings()
-    index = HybridIndex.load(settings.library_dir, FastEmbedder())
+    index: HybridIndex | QdrantIndex
+    if settings.qdrant_url:  # FINSIGHT_QDRANT_URL: measure the Qdrant store instead
+        index = QdrantIndex(
+            connect(settings.qdrant_url), settings.qdrant_collection, FastEmbedder()
+        )
+        index.sync_library(settings.library_dir)
+        library = {(t, y) for t, (_, years) in index.catalog().items() for y in years}
+        n_chunks = index.count("library")
+    else:
+        index = HybridIndex.load(settings.library_dir, FastEmbedder())
+        library = {(c.ticker, c.fiscal_year) for c in index.chunks}
+        n_chunks = len(index.chunks)
     reranker = make_reranker(settings.rerank_model)  # FINSIGHT_RERANK_MODEL, off by default
     retriever = LibraryRetriever(
-        index,
+        index,  # type: ignore[arg-type]
         k=settings.retrieval_k,
         reranker=reranker,
         candidates=settings.rerank_candidates,
         rerank_mode=settings.rerank_mode,
     )
-    library = {(c.ticker, c.fiscal_year) for c in index.chunks}
     ks = sorted(k for k in {1, settings.retrieval_k, 8, args.max_k} if k <= args.max_k)
 
     examples, _ = load_financebench(FINANCEBENCH_RAW)
@@ -81,7 +92,7 @@ def main() -> None:
     run_name = args.run_name or f"retrieval-{time.strftime('%Y%m%d-%H%M')}"
     out_dir = DATA_DIR / "eval" / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"{len(index.chunks)} chunks, {len(library)} filings; {len(examples)} questions")
+    print(f"{n_chunks} chunks, {len(library)} filings; {len(examples)} questions")
 
     rows: list[dict[str, object]] = []
     for ex in examples:
@@ -121,7 +132,8 @@ def main() -> None:
     summary = {
         "run_name": run_name,
         "embedder": index.embedder.name,
-        "chunks": len(index.chunks),
+        "chunks": n_chunks,
+        "store": "qdrant" if settings.qdrant_url else "memory",
         "reranker": f"{reranker.name} ({settings.rerank_mode})" if reranker else None,
         "max_k": args.max_k,
         "avg_search_ms": round(sum(int(str(r["search_ms"])) for r in rows) / max(len(rows), 1)),

@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="How finsight-llm was built: the brief, the development process, and each problem, decision and measured result, from the first prototype to the fine-tuned model on AWS.">
+<title>Development · finsight-llm</title>
+<link rel="stylesheet" href="/site.css">
+<style>
+  main { padding:26px 0 10px; }
+  h1 { font-size:28px; letter-spacing:-.02em; margin:0 0 8px; }
+  h2 { font-size:20px; margin:40px 0 8px; letter-spacing:-.01em; }
+  h3 { font-size:15.5px; margin:0 0 4px; }
+  p { margin:0 0 10px; }
+  .lead { font-size:16px; color:var(--muted); }
+  .muted { color:var(--muted); font-size:13.5px; }
+  .toc { display:flex; flex-wrap:wrap; gap:6px 14px; margin:14px 0 0; padding:0; list-style:none; font-size:13.5px; }
+  dl { margin:0; }
+  dt { font-weight:600; margin-top:8px; }
+  dd { margin:2px 0 0; color:var(--muted); font-size:14px; }
+
+  /* System diagram: colours come from the page theme, so it follows dark mode. */
+  .diagram { margin:14px 0 6px; padding:14px 12px 10px; }
+  .diagram svg { display:block; width:100%; height:auto; }
+  .diagram figcaption { color:var(--muted); font-size:12.5px; margin-top:8px; text-align:center; }
+  .diagram .box { fill:var(--card); stroke:var(--line); stroke-width:1.5; }
+  .diagram .core { fill:var(--accent-soft); stroke:var(--accent); }
+  .diagram .frame { fill:var(--bg); stroke:var(--line); stroke-width:1; }
+  .diagram .sep { stroke:var(--accent); stroke-opacity:.25; }
+  .diagram .t { fill:var(--fg); font:600 13px system-ui, sans-serif; }
+  .diagram .s { fill:var(--muted); font:11.5px system-ui, sans-serif; }
+  .diagram .k { fill:var(--accent); font-weight:700; }
+  .diagram .f { fill:var(--muted); font:700 11px system-ui, sans-serif; letter-spacing:.06em; }
+  .diagram .ln { stroke:var(--muted); stroke-width:1.5; fill:none; }
+  .diagram .dash { stroke-dasharray:5 4; }
+  .diagram marker path { fill:var(--muted); }
+
+  .repo a { display:inline-block; margin:2px 0 6px; padding:6px 12px; border:1px solid var(--line); border-radius:9px; background:var(--card); font-size:14px; text-decoration:none; }
+  /* Timeline of the project */
+  .timeline { list-style:none; margin:10px 0 0; padding:0 0 0 22px; border-left:2px solid var(--line); }
+  .timeline > li { position:relative; margin:0 0 22px; }
+  .timeline > li::before { content:""; position:absolute; left:-29px; top:5px; width:12px; height:12px; border-radius:50%; background:var(--card); border:2px solid var(--accent); }
+  .timeline > li.win::before { background:var(--ok); border-color:var(--ok); }
+  .timeline > li.fail::before { background:var(--warn); border-color:var(--warn); }
+  .timeline .date { font-size:12px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+  .facts { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:8px 0 0; font-size:14px; }
+  .facts span:nth-child(odd) { font-weight:600; color:var(--fg); white-space:nowrap; }
+  .facts span:nth-child(even) { color:var(--muted); }
+  .facts .d { color:var(--accent) !important; }
+
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12.5px; color:var(--muted); font-weight:600; }
+  tr:last-child td { border-bottom:0; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  tr.ours td { font-weight:600; }
+  .tools td { font-size:13.5px; }
+  .tools td:first-child { white-space:nowrap; }
+  .scroll { overflow-x:auto; }
+  @media (max-width:860px) { .diagram svg { min-width:760px; } }
+  code { font-family:var(--mono); font-size:12.5px; }
+  .tbl { padding:4px 6px; margin:10px 0 4px; }
+  .legend { display:flex; gap:16px; font-size:12.5px; color:var(--muted); margin:6px 0 0; }
+  .legend span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; border:2px solid var(--accent); }
+  .legend .w::before { background:var(--ok); border-color:var(--ok); }
+  .legend .f::before { background:var(--warn); border-color:var(--warn); }
+
+  @media (max-width:860px) {
+    .facts { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="/">finsight<span>-llm</span></a>
+    <nav>
+      <a href="/">Assistant</a>
+      <a href="/architecture">Architecture</a>
+      <a href="/development" aria-current="page">Development</a>
+      <a href="/integrations">Integrations</a>
+      <a href="/performance">Performance</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap narrow">
+  <h1>Development report</h1>
+  <p class="lead">An independent project built to a realistic brief, from the first prototype to a fine-tuned model in production. This page follows it in order: what was tried, what went wrong, what was decided, and what was measured. Every finding is also recorded in the project's <a href="https://github.com/hai-research-labs/finsight-llm/blob/main/docs/engineering-log.md">engineering log</a>.</p>
+  <p class="repo"><a href="https://github.com/hai-research-labs/finsight-llm">Source code on GitHub: hai-research-labs/finsight-llm</a></p>
+  <ul class="toc">
+    <li><a href="#brief">The brief</a></li>
+    <li><a href="#why">Why fine-tune</a></li>
+    <li><a href="#process">Development process</a></li>
+    <li><a href="#timeline">Timeline of decisions</a></li>
+    <li><a href="#tools">Tools and libraries</a></li>
+    <li><a href="#next">Next</a></li>
+  </ul>
+
+  <h2 id="brief">The brief</h2>
+  <p>A research team wants answers about companies' annual reports (10-K filings) that can be checked, not just plausible text. The constraints:</p>
+  <dl>
+    <dt>Verifiable</dt><dd>Every figure is shown with the passage it came from; a figure that cannot be traced is never shown.</dd>
+    <dt>Self-hosted and inexpensive</dt><dd>An open model with a permissive licence, small enough (2&ndash;4 billion parameters) to answer on an ordinary processor, without a graphics card or a paid AI service.</dd>
+    <dt>A small training budget</dt><dd>Any fine-tuning must run on one laptop graphics card with 8 GB of memory (an NVIDIA RTX 2080).</dd>
+    <dt>Usable by other systems</dt><dd>The same answers must be available to AI assistants and agents, through MCP.</dd>
+  </dl>
+
+  <h2 id="why">Why fine-tune</h2>
+  <p>A small model is cheap, fast and private, but it makes exactly the mistakes this product cannot accept: its arithmetic is unreliable, and when the passage does not contain the answer it tends to produce a figure anyway. A larger model makes these mistakes less often, but costs more to run. Fine-tuning, that is, further training on examples of the exact task, is the way to give a small model the one skill it lacks while keeping its speed and cost. The aim was therefore specific and measurable: pick a small model that already reads figures well, find the skill it lacks, teach that skill with targeted examples, and prove the gain on questions it has never seen.</p>
+
+  <h2 id="process">Development process</h2>
+  <p>Every change, from a one-line fix to the model switch, went through the same path:</p>
+  <figure class="card diagram">
+    <div class="scroll">
+    <svg viewBox="0 0 800 370" role="img" aria-labelledby="dpt dpd">
+      <title id="dpt">Development and delivery process</title>
+      <desc id="dpd">On the laptop, each change is made on a branch and checked with ruff, mypy and pytest. On GitHub, a pull request runs CI with more than 250 tests; a green build is merged, the container image is built once, smoke-tested and published to the GitHub Container Registry with the tag live. On the AWS server, a timer checks every two minutes, pulls and switches to the new image, verifies it with a health check and real questions, and rolls back to the previous image on failure; GitHub then re-tests the public site.</desc>
+      <defs>
+        <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z"/></marker>
+      </defs>
+      <rect class="frame" x="2" y="10" width="796" height="96" rx="12"/>
+      <text class="f" x="16" y="56">LAPTOP</text>
+      <text class="s" x="16" y="72">every change</text>
+      <rect class="frame" x="2" y="122" width="796" height="96" rx="12"/>
+      <text class="f" x="16" y="168">GITHUB</text>
+      <text class="s" x="16" y="184">every pull request</text>
+      <rect class="frame" x="2" y="234" width="796" height="132" rx="12"/>
+      <text class="f" x="16" y="298">AWS SERVER</text>
+      <text class="s" x="16" y="314">every merge</text>
+      <rect class="box" x="146" y="29" width="114" height="58" rx="10"/>
+      <text class="t" x="203" y="53" text-anchor="middle">Branch</text>
+      <text class="s" x="203" y="70" text-anchor="middle">one per issue</text>
+      <rect class="box" x="276" y="29" width="114" height="58" rx="10"/>
+      <text class="t" x="333" y="53" text-anchor="middle">Local checks</text>
+      <text class="s" x="333" y="70" text-anchor="middle">ruff · mypy · pytest</text>
+      <rect class="box" x="146" y="141" width="114" height="58" rx="10"/>
+      <text class="t" x="203" y="165" text-anchor="middle">Pull request</text>
+      <text class="s" x="203" y="182" text-anchor="middle">“Fixes #N”</text>
+      <rect class="box" x="276" y="141" width="114" height="58" rx="10"/>
+      <text class="t" x="333" y="161" text-anchor="middle">CI</text>
+      <text class="s" x="333" y="178" text-anchor="middle">GitHub Actions,</text>
+      <text class="s" x="333" y="192" text-anchor="middle">250+ tests</text>
+      <rect class="box" x="406" y="141" width="114" height="58" rx="10"/>
+      <text class="t" x="463" y="165" text-anchor="middle">Merge</text>
+      <text class="s" x="463" y="182" text-anchor="middle">green build only</text>
+      <rect class="box" x="536" y="141" width="114" height="58" rx="10"/>
+      <text class="t" x="593" y="161" text-anchor="middle">Build once</text>
+      <text class="s" x="593" y="178" text-anchor="middle">Docker image,</text>
+      <text class="s" x="593" y="192" text-anchor="middle">smoke test</text>
+      <rect class="box" x="666" y="141" width="114" height="58" rx="10"/>
+      <text class="t" x="723" y="165" text-anchor="middle">Registry</text>
+      <text class="s" x="723" y="182" text-anchor="middle">GHCR, tag “live”</text>
+      <rect class="box" x="666" y="253" width="114" height="58" rx="10"/>
+      <text class="t" x="723" y="277" text-anchor="middle">Release timer</text>
+      <text class="s" x="723" y="294" text-anchor="middle">checks every 2 min</text>
+      <rect class="box" x="536" y="253" width="114" height="58" rx="10"/>
+      <text class="t" x="593" y="277" text-anchor="middle">Pull and switch</text>
+      <text class="s" x="593" y="294" text-anchor="middle">Docker Compose</text>
+      <rect class="box" x="406" y="253" width="114" height="58" rx="10"/>
+      <text class="t" x="463" y="273" text-anchor="middle">Verify</text>
+      <text class="s" x="463" y="290" text-anchor="middle">health check,</text>
+      <text class="s" x="463" y="304" text-anchor="middle">real questions</text>
+      <rect class="box core" x="276" y="253" width="114" height="58" rx="10"/>
+      <text class="t" x="333" y="277" text-anchor="middle">Live</text>
+      <text class="s" x="333" y="294" text-anchor="middle">new version serves</text>
+      <rect class="box" x="146" y="253" width="114" height="58" rx="10"/>
+      <text class="t" x="203" y="273" text-anchor="middle">Public check</text>
+      <text class="s" x="203" y="290" text-anchor="middle">GitHub re-tests</text>
+      <text class="s" x="203" y="304" text-anchor="middle">the live site</text>
+      <line class="ln" x1="260" y1="58" x2="274" y2="58" marker-end="url(#ar2)"/>
+      <path class="ln" d="M333 87 V114 H203 V139" marker-end="url(#ar2)"/>
+      <line class="ln" x1="260" y1="170" x2="274" y2="170" marker-end="url(#ar2)"/>
+      <line class="ln" x1="390" y1="170" x2="404" y2="170" marker-end="url(#ar2)"/>
+      <line class="ln" x1="520" y1="170" x2="534" y2="170" marker-end="url(#ar2)"/>
+      <line class="ln" x1="650" y1="170" x2="664" y2="170" marker-end="url(#ar2)"/>
+      <line class="ln" x1="723" y1="199" x2="723" y2="251" marker-end="url(#ar2)"/>
+      <line class="ln" x1="666" y1="282" x2="652" y2="282" marker-end="url(#ar2)"/>
+      <line class="ln" x1="536" y1="282" x2="522" y2="282" marker-end="url(#ar2)"/>
+      <line class="ln" x1="406" y1="282" x2="392" y2="282" marker-end="url(#ar2)"/>
+      <line class="ln" x1="276" y1="282" x2="262" y2="282" marker-end="url(#ar2)"/>
+      <path class="ln dash" d="M463 311 V334 H593 V313" marker-end="url(#ar2)"/>
+      <text class="s" x="528" y="352" text-anchor="middle">on failure: back to the previous image</text>
+    </svg>
+    </div>
+    <figcaption>Nothing reaches the live site without passing the tests, and a release that fails its checks undoes itself.</figcaption>
+  </figure>
+  <p class="muted">CI (continuous integration) means every change is tested automatically before it is merged; CD (continuous delivery) means every merged change reaches the live site automatically. Milestones are tagged as versions (v0.1.0 to v0.4.0) with their test results.</p>
+
+  <h3 style="margin-top:18px">From Hugging Face Spaces to AWS</h3>
+  <p>The first public version ran on a Hugging Face Space, a hosting service for machine-learning demos, because it gave a public address within a day. Getting there took five fixes (a network reset on Windows, two token permissions, a paid plan for container Spaces, and the build server running out of memory while compiling the model runtime). CD to the Space then built the image once on GitHub, pointed the Space at it, verified the live answers and restored the previous image on failure.</p>
+  <p>With the larger fine-tuned model the Space took over a minute per answer, and faster hardware there would have meant a recurring fee. The service moved to a server under the project's own control: one AWS EC2 machine with 2 processor cores and 8 GB of memory (about $70 per month), running the app, the model server, the vector database and Caddy as separate containers. The planned delivery method, GitHub assuming an AWS role through OpenID Connect (short-lived credentials, no stored keys), was not available on this AWS account type, and the alternatives were a long-lived key in GitHub or an irreversible account change. Delivery was therefore inverted: GitHub only publishes the tested image and marks it &ldquo;live&rdquo;; the server checks every two minutes, pulls it, verifies it and rolls back by itself. No cloud credentials are stored in GitHub.</p>
+
+  <h2 id="timeline">Timeline of decisions</h2>
+  <div class="legend"><span>step</span><span class="f">setback</span><span class="w">result kept</span></div>
+  <ol class="timeline">
+    <li>
+      <div class="date">Day 1 · A working pipeline</div>
+      <h3>From question to cited answer, with a baseline</h3>
+      <p>The first version used Llama 3.2 3B, a model inherited from an earlier prototype. It searched 73 annual reports of 34 companies downloaded from the SEC, answered with citations and checked every figure against its source. The tests found four bugs before any tuning: Microsoft's report lost 75% of its text in parsing (a repeated page header cut sections short), the local model runtime silently dropped the end of long prompts, the scoring counted years as correct figures, and a numbered list was blocked as &ldquo;invented numbers&rdquo;.</p>
+      <div class="facts">
+        <span>Search</span><span>Right passage among the 4 found: 14%. Questions use analyst words (&ldquo;capex&rdquo;), reports use accounting words (&ldquo;purchases of property and equipment&rdquo;). A glossary, a preference for tables and better company-name matching raised it to <b>45%</b>.</span>
+        <span>Baseline</span><span>48% correct with the right pages given, 26% with the search: the search costs half the accuracy.</span>
+      </div>
+    </li>
+    <li class="fail">
+      <div class="date">Day 2 · First fine-tune</div>
+      <h3>The fine-tuned model was worse than the original</h3>
+      <p>Llama 3.2 3B was fine-tuned with QLoRA (training a small set of added weights on top of a model compressed to 4 bits, which fits in 8 GB) on a public set of 7,171 question-and-answer examples. Its validation loss improved, yet on real reports it answered correctly 20% of the time instead of 48%, and declined 62% of questions.</p>
+      <div class="facts">
+        <span>Diagnosis</span><span>On questions shaped like its training data it was clearly better (right source cited 82% &rarr; 95%). The training passages were short paragraphs; real questions come with whole pages of tables. The model had learned to decline whenever it did not see a ready-made sentence.</span>
+        <span class="d">Decision</span><span>Keep serving the original model, and judge every model on test questions, never on training loss.</span>
+      </div>
+    </li>
+    <li>
+      <div class="date">Day 2 · Going live</div>
+      <h3>Public demo, continuous delivery and MCP</h3>
+      <p>While the model work continued, the original model was put online on a Hugging Face Space with automatic delivery, and the tools were published as an MCP server. Two changes to the answer checks raised the correct answers shown from 9 to 14 of 112 without touching the model: computed figures were accepted, and an uncited figure is attributed to the one source that contains it.</p>
+    </li>
+    <li class="fail">
+      <div class="date">Day 3 · Fine-tunes two to four</div>
+      <h3>Better data, a hidden bug, and a test set that could decide</h3>
+      <p>The second fine-tune trained on passages from the project's own search with answers verified against the companies' machine-readable filings (XBRL): 30% correct, still below 48%. An audit of the whole pipeline then found that training, evaluation and serving each formatted the prompt differently; one shared formatter and a byte-for-byte check fixed it. Reading all 46 wrong answers by hand showed the real weakness: multi-step calculations. The third and fourth fine-tunes added examples answered by a larger model as a teacher.</p>
+      <div class="facts">
+        <span>Test set</span><span>FinanceBench has only 51 plain-number questions, too few to separate two models. A new held-out set was built: 623 questions on 40 companies used nowhere in training, with answers from XBRL.</span>
+        <span>Result</span><span>Accuracy tied the original (284 vs 295, not significant) while invented figures fell from 71 to 32 of 93. Measurably better at the product's promise, but not more accurate.</span>
+      </div>
+    </li>
+    <li>
+      <div class="date">Day 4 · Questioning the base model</div>
+      <h3>The choice of base model mattered more than the fine-tuning</h3>
+      <p>Llama 3.2 3B had never been compared with alternatives. On the held-out set, two newer untrained models beat every Llama fine-tune: Qwen3.5 4B (375 correct) and Gemma 4 E4B (363). Neither fits training in 8 GB, so six models that do were screened skill by skill.</p>
+      <div class="facts">
+        <span>Finding</span><span>Gemma 4 E2B read single figures well (85%) but solved only 13 of 83 multi-step calculations: one specific missing skill, a good fine-tuning target.</span>
+        <span class="d">Decision</span><span>Fine-tune Gemma 4 E2B to &ldquo;show its work&rdquo;, with larger models as reference points.</span>
+      </div>
+    </li>
+    <li class="win">
+      <div class="date">Day 4 · The fine-tune that worked</div>
+      <h3>A calculator, then targeted training</h3>
+      <p>In the new answer format the model names its figures with their sources and gives a formula; a calculator computes the result. Requesting this format by instruction alone raised correct answers from 317 to 365, but invented figures rose from 34 to 77: instructions could not teach when to decline. Fine-tuning on 1,375 examples from 51 other companies, every one checked by the calculator against XBRL and a quarter of them correct refusals, gave both.</p>
+      <div class="facts">
+        <span>Training</span><span>The laptop GPU cannot compute in the usual 16-bit format for this model, so it trained in 32-bit with part of the model kept in system memory: 2 hours 13 minutes.</span>
+        <span>Result</span><span>429 of 530 correct, matching Gemma 4 E4B at twice the size (432); multi-step 61 of 83; invented figures 13 of 93. Against the same model built identically without training (308 correct), McNemar's test gives p = 2&times;10<sup>&minus;19</sup>.</span>
+      </div>
+    </li>
+    <li>
+      <div class="date">Day 5 · Production</div>
+      <h3>AWS, and finding the cause of slow answers</h3>
+      <p>On the AWS server an answer took 30&ndash;33 seconds, 90% of it spent reading the prompt. The cause: the model runtime had been compiled for any processor and used only its older vector instructions (AVX2), not the AVX-512 and AMX units this server has. The official llama.cpp server, which selects the best code for the processor at start-up, read twice as fast (79 &rarr; 151 tokens per second).</p>
+      <div class="facts">
+        <span>Rejected</span><span>Three passages instead of four (15 &rarr; 13 correct of 51) and shortened passages (19 &rarr; 13): faster, but less accurate.</span>
+        <span class="d">Decision</span><span>Keep the inexpensive server at about 20 seconds per answer, show progress while waiting, and answer repeated questions instantly from a stored copy. A server twice as large would halve the wait at twice the cost.</span>
+      </div>
+    </li>
+    <li class="win">
+      <div class="date">Day 5 · Testing as a user</div>
+      <h3>A search bug that the standard metric could not see</h3>
+      <p>Asking about Alphabet's and Tesla's revenue was declined, although the figures are in the reports. Passages were cut every 300 words, often inside a financial statement, leaving the table rows without their year. Passages now repeat the statement's title and year row; both questions are answered correctly. The standard retrieval score did not move (45%), because it checks for overlapping text, not for the figure and its year: a lesson that each metric needs to be tested against the failures it should catch.</p>
+      <div class="facts">
+        <span>Then</span><span>Passages moved into the Qdrant vector database (search 242 &rarr; 29 ms; added companies kept across restarts), every answer got a trace of its steps, and the live outcomes and timings were published on the <a href="/performance">performance page</a>.</span>
+      </div>
+    </li>
+    <li>
+      <div class="date">Day 5 · Multi-year questions</div>
+      <h3>Structured figures where they exist, retrieval for the rest</h3>
+      <p>&ldquo;Walmart's total revenue from 2018 to 2026&rdquo; was declined: one report covers three years, and answering per report would take about 20 seconds of model time per year. Every 10-K also carries its statements in machine-readable XBRL form, which the SEC publishes per company.</p>
+      <div class="facts">
+        <span class="d">Decision</span><span>Answer ranges of standard items from the SEC's XBRL figures, as first reported in each year's 10-K and linked to it, in about a second and without the model. Everything else, including explanations, risks, segments and company-specific measures, stays on the retrieval path, which covers the text that XBRL does not.</span>
+      </div>
+    </li>
+  </ol>
+
+  <h2 id="tools">Tools and libraries, by step</h2>
+  <p>Versions are those pinned in the project's lock files at the time of writing. All software is open source unless marked as a service.</p>
+  <div class="card tbl scroll">
+    <table class="tools">
+      <tr><th>Step</th><th>Tools and libraries</th><th>Used for</th></tr>
+      <tr><td><b>Language and packages</b></td><td>Python 3.12, uv 0.9 (with a committed lock file)</td><td>Identical dependencies on the laptop, in CI and in the container</td></tr>
+      <tr><td><b>Code quality</b></td><td>ruff 0.17, mypy 2.5, pytest 9.2, pre-commit 4.7</td><td>Style, type checks and tests before every commit and in CI</td></tr>
+      <tr><td><b>Data sources</b></td><td>SEC EDGAR (filings and XBRL company facts, service), FinanceBench, virattt/financial-qa-10K; Hugging Face datasets 5.2, huggingface-hub 2.8</td><td>Annual reports, verified figures for training and test answers, public test questions</td></tr>
+      <tr><td><b>Reading the reports</b></td><td>httpx 0.29, Beautiful Soup 4.15</td><td>Downloading 10-K filings and turning their HTML into sections and passages</td></tr>
+      <tr><td><b>Search</b></td><td>BAAI bge-small-en-v1.5 embeddings via fastembed 0.10 (ONNX Runtime 1.32); BM25 (rank-bm25 0.2.2, then Qdrant sparse vectors); Qdrant 1.21 with qdrant-client 1.21; NumPy 2.5</td><td>Matching by meaning and by keyword, fused by reciprocal rank; storing passages and companies added by visitors</td></tr>
+      <tr><td><b>Language model</b></td><td>Gemma 4 E2B (Google, Apache 2.0), fine-tuned, 4-bit GGUF (Q4_K_M, 3.2 GB); llama.cpp server (official image, build b13597); llama-cpp-python 0.3.38 and Ollama for local runs</td><td>Reading passages and writing answers on the processor</td></tr>
+      <tr><td><b>Answer checks</b></td><td>Project code: guardrails and a calculator with a restricted expression parser (Python <code>ast</code>, no <code>eval</code>)</td><td>Tracing every figure to its source, recomputing calculations, declining advice and instruction overrides</td></tr>
+      <tr><td><b>Web service</b></td><td>FastAPI 0.168, Uvicorn 0.58, Pydantic 2.14, pydantic-settings 2.16; plain HTML, CSS and JavaScript</td><td>The API, the chat page and the information pages</td></tr>
+      <tr><td><b>Assistants and agents</b></td><td>MCP Python SDK (<code>mcp</code> 2.4)</td><td>The tools <code>ask_10k</code>, <code>search_filings</code>, <code>list_library</code></td></tr>
+      <tr><td><b>Observability</b></td><td>OpenTelemetry SDK and OTLP exporter 1.46 with OpenInference span conventions; Arize Phoenix 23.2 (self-hosted, reached only through an SSH tunnel); in-process metrics module served at <code>/stats</code></td><td>A trace of every answer (search, prompt, model output, checks, timings); live counts of answered, declined and failed requests, latency medians and 95th percentiles, and model reading speed on the performance page</td></tr>
+      <tr><td><b>Evaluation</b></td><td>Project scripts: held-out test builder, retrieval and answer scoring, exact McNemar test; Ollama for running candidate models</td><td>Comparing models and changes question by question</td></tr>
+      <tr><td><b>Fine-tuning</b></td><td>Unsloth 2026.12, PyTorch 2.14 (CUDA 12.6), Transformers 5.18, PEFT 0.22 (LoRA), TRL 1.20 (supervised fine-tuning), bitsandbytes 0.51 (4-bit weights, 8-bit optimizer), Accelerate 1.16; Qwen2.5 7B as a teacher for earlier runs</td><td>QLoRA training on the laptop</td></tr>
+      <tr><td><b>Model export</b></td><td>llama.cpp <code>convert_hf_to_gguf.py</code> and <code>llama-quantize</code></td><td>Merged model to a 4-bit file for CPU serving</td></tr>
+      <tr><td><b>Build and delivery</b></td><td>Git and GitHub (issues, pull requests), GitHub Actions, Docker with Buildx, GitHub Container Registry, Hugging Face Hub (versioned report index)</td><td>Tests on every change, one image per commit, automatic releases</td></tr>
+      <tr><td><b>Hosting</b></td><td>AWS EC2 m7i-flex.large (2 vCPU, 8 GB, Ubuntu 26.04), Docker Compose, a systemd timer, Caddy 2, Cloudflare DNS; earlier a Hugging Face Space</td><td>Serving the site with HTTPS and pull-based releases</td></tr>
+      <tr><td><b>Hardware for training</b></td><td>Laptop with an NVIDIA RTX 2080 Super Max-Q (8 GB), 32 GB of memory, Windows with Docker and WSL</td><td>All fine-tuning and evaluation runs</td></tr>
+    </table>
+  </div>
+
+  <h2 id="next">Next</h2>
+  <dl>
+    <dt>A search test that checks for the answer itself</dt><dd>Score whether the passages found contain the answer figure and its year, then compare passage sizes, overlaps and the number of passages on that score.</dd>
+    <dt>Cross-checking answers against the filed figures</dt><dd>When the model reports a standard item, compare it with the XBRL value for that year, to catch a figure taken from the wrong year's column.</dd>
+    <dt>A public MCP endpoint</dt><dd>So assistants can connect without installing anything, under the same limits as the web page.</dd>
+    <dt>Canadian companies</dt><dd>Annual reports filed by Canadian companies in the US (form 40-F).</dd>
+  </dl>
+</main>
+
+<footer>
+  <div class="wrap narrow">
+    <p>finsight-llm, an independent project by Yoga Suhas &middot; <a href="https://github.com/hai-research-labs/finsight-llm">Source code</a></p>
+  </div>
+</footer>
+</body>
+</html>

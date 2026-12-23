@@ -128,13 +128,43 @@ def _clean_body(body: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", body).strip()
 
 
-def chunk_text(text: str, max_words: int = 300, overlap_words: int = 50) -> list[str]:
+# A financial statement's title line: "CONSOLIDATED STATEMENTS OF INCOME",
+# "Apple Inc. CONSOLIDATED BALANCE SHEETS" (no page number, so not a contents line).
+_STATEMENT_TITLE = re.compile(
+    r"^(?:[A-Za-z.,&' ]+\s)?consolidated\s+"
+    r"(?:balance\s+sheets?|statements?\s+of\s+[A-Za-z ,'\u2019()-]+)$",
+    re.IGNORECASE,
+)
+# The row naming a table's columns by year: "2023 | 2024 | 2025".
+_YEAR_ROW = re.compile(r"(?:19|20)\d{2}.*\|.*(?:19|20)\d{2}")
+_MAX_HEADER_LINES = 5
+
+
+def _is_statement_title(line: str) -> bool:
+    """Upper-case with an optional company name before it, or starting with
+    "Consolidated": not a row label such as "Total amounts included on the
+    Consolidated Statements of Income"."""
+    if len(line.split()) > 12 or not _STATEMENT_TITLE.match(line):
+        return False
+    return line.isupper() or line.lower().startswith("consolidated")
+
+
+def chunk_text(
+    text: str, max_words: int = 300, overlap_words: int = 50, table_headers: bool = False
+) -> list[str]:
     """Pack whole paragraphs into chunks of about max_words. A paragraph longer than
-    max_words is cut into windows with overlap, so no sentence is lost at a boundary."""
+    max_words is cut into windows with overlap, so no sentence is lost at a boundary.
+
+    With table_headers, a financial statement starts a new chunk, and a chunk that
+    continues a statement's table repeats its title and year row. Otherwise the line
+    "Revenues | 307,394 | 350,018" can end up in the previous statement's chunk, and
+    rows in a continuation chunk have no years to tell their columns apart."""
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n|\n", text) if p.strip()]
     chunks: list[str] = []
     current: list[str] = []
     count = 0
+    header: list[str] = []  # title and column lines of the statement being read
+    collecting = False
 
     def flush() -> None:
         nonlocal current, count
@@ -144,17 +174,37 @@ def chunk_text(text: str, max_words: int = 300, overlap_words: int = 50) -> list
 
     for para in paragraphs:
         words = para.split()
+        if table_headers and _is_statement_title(para):
+            if current != header:  # a list of statement titles stays in one chunk
+                flush()
+            header, collecting = [para], True
+            current.append(para)
+            count += len(words)
+            continue
         if len(words) > max_words:
             flush()
+            header, collecting = [], False
             step = max_words - overlap_words
             for start in range(0, len(words), step):
                 chunks.append(" ".join(words[start : start + max_words]))
                 if start + max_words >= len(words):
                     break
             continue
-        if count + len(words) > max_words:
+        # A chunk holding only a statement's header never stands alone.
+        if count + len(words) > max_words and current != header:
             flush()
+            if header and not collecting and "|" in para:
+                current = list(header)
+                count = sum(len(h.split()) for h in header)
         current.append(para)
         count += len(words)
+        if collecting:
+            header.append(para)
+            if _YEAR_ROW.search(para):
+                collecting = False
+            elif len(header) >= _MAX_HEADER_LINES:  # no year row: a contents list, not a table
+                header, collecting = [], False
+        if para.lower().startswith("see accompanying notes"):
+            header, collecting = [], False
     flush()
     return chunks

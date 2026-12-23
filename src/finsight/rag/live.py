@@ -37,6 +37,27 @@ class Edgar(Protocol):
     def fetch_html(self, ref: FilingRef) -> str: ...
 
 
+def load_key(ticker: str, fiscal_year: int | None = None) -> str:
+    """ "TSLA" for the latest 10-K, "TSLA@2022" for a chosen fiscal year."""
+    return ticker.upper() if fiscal_year is None else f"{ticker.upper()}@{fiscal_year}"
+
+
+def _ticker_of(key: str) -> str:
+    return key.split("@", 1)[0]
+
+
+class LiveIndex(Protocol):
+    """What the loader needs from a store: CompositeIndex (memory) or QdrantIndex."""
+
+    embedder: Embedder
+
+    def add(self, key: str, index: HybridIndex, max_companies: int) -> None: ...
+    def has_added(self, key: str) -> bool: ...
+    def holder(self, company: str, fiscal_year: int) -> str | None: ...
+    def base_years(self, ticker: str) -> set[int]: ...
+    def library_company(self, ticker: str) -> str | None: ...
+
+
 class CompositeIndex:
     """The built library plus companies added at run time, behind the
     HybridIndex interface the retriever uses (chunks, companies, search)."""
@@ -47,11 +68,12 @@ class CompositeIndex:
         self._added: OrderedDict[str, HybridIndex] = OrderedDict()
         self._lock = threading.Lock()
 
-    def add(self, ticker: str, index: HybridIndex, max_companies: int) -> None:
+    def add(self, key: str, index: HybridIndex, max_companies: int) -> None:
+        """`key` is a load_key: one company can be added for several years."""
         with self._lock:
             added = OrderedDict(self._added)
-            added[ticker] = index
-            added.move_to_end(ticker)
+            added[key] = index
+            added.move_to_end(key)
             while len(added) > max_companies:
                 dropped, _ = added.popitem(last=False)
                 log.info("dropped added company %s (limit %d)", dropped, max_companies)
@@ -60,11 +82,38 @@ class CompositeIndex:
     def added(self) -> dict[str, HybridIndex]:
         return dict(self._added)
 
-    def has_added(self, ticker: str) -> bool:
-        return ticker in self._added
+    def has_added(self, key: str) -> bool:
+        return key in self._added
+
+    def holder(self, company: str, fiscal_year: int) -> str | None:
+        """The ticker already holding this company's filing for the year, if any.
+        Share classes (GOOG, GOOGL) are one company with one 10-K."""
+        name = company.lower()
+        for ticker, index in self._added.items():
+            first = index.chunks[0] if index.chunks else None
+            if first and first.company.lower() == name and first.fiscal_year == fiscal_year:
+                return ticker
+        for c in self.base.chunks:
+            if c.company.lower() == name and c.fiscal_year == fiscal_year:
+                return c.ticker
+        return None
 
     def base_years(self, ticker: str) -> set[int]:
         return {c.fiscal_year for c in self.base.chunks if c.ticker == ticker}
+
+    def library_company(self, ticker: str) -> str | None:
+        return self.base.companies.get(ticker)
+
+    def added_keys(self) -> list[str]:
+        return list(self._added)
+
+    def catalog(self) -> dict[str, tuple[str, set[int]]]:
+        """ticker -> (company, fiscal years), library and added together."""
+        out: dict[str, tuple[str, set[int]]] = {}
+        for c in self.chunks:
+            _, years = out.setdefault(c.ticker, (c.company, set()))
+            years.add(c.fiscal_year)
+        return out
 
     @property
     def chunks(self) -> list[Chunk]:
@@ -85,15 +134,23 @@ class CompositeIndex:
     ) -> list[Hit]:
         wanted = {t.upper() for t in tickers} if tickers else set()
         added = self._added
-        parts: list[HybridIndex] = [added[t] for t in wanted if t in added]
+        parts: list[HybridIndex] = [i for key, i in added.items() if _ticker_of(key) in wanted]
+        added_tickers = {_ticker_of(key) for key in added}
         # A company can be in both: older years in the library, the latest added.
-        if not wanted or wanted - added.keys() or wanted & self.base.companies.keys():
+        if not wanted or wanted - added_tickers or wanted & self.base.companies.keys():
             parts.insert(0, self.base)
         hits: list[Hit] = []
         for index in parts:
             hits += index.search(query, k=k, tickers=tickers, **kwargs)  # type: ignore[arg-type]
-        # Fused scores come from the same RRF formula in every index.
-        return sorted(hits, key=lambda h: h.score, reverse=True)[:k]
+        # Fused scores come from the same RRF formula in every index. The same text
+        # twice (a company loaded under two share classes) would waste a slot.
+        out: list[Hit] = []
+        seen: set[str] = set()
+        for hit in sorted(hits, key=lambda h: h.score, reverse=True):
+            if hit.chunk.text not in seen:
+                seen.add(hit.chunk.text)
+                out.append(hit)
+        return out[:k]
 
 
 @dataclass(frozen=True)
@@ -101,6 +158,7 @@ class LoadStatus:
     ticker: str
     state: State
     message: str
+    requested_year: int | None = None  # None: the latest 10-K
     company: str | None = None
     fiscal_year: int | None = None
     chunks: int = 0
@@ -117,7 +175,7 @@ class CompanyLoader:
 
     def __init__(
         self,
-        index: CompositeIndex,
+        index: LiveIndex,
         edgar: Callable[[], Edgar],
         max_companies: int = 20,
         max_chunks: int = 1500,
@@ -131,116 +189,159 @@ class CompanyLoader:
         self._status: dict[str, LoadStatus] = {}
         self._busy = threading.Lock()
 
-    def status(self, ticker: str) -> LoadStatus | None:
-        ticker = ticker.upper()
-        if ticker in self._status:
-            return self._status[ticker]
-        if ticker in self.index.base.companies:
-            return self._already(ticker)
+    def status(self, ticker: str, fiscal_year: int | None = None) -> LoadStatus | None:
+        key = load_key(ticker, fiscal_year)
+        if key in self._status:
+            return self._status[key]
+        if self.index.has_added(key):  # stored before a restart
+            return self._already(key, fiscal_year)
+        if fiscal_year is None and self.index.library_company(key):
+            return self._already(key)
         return None
 
-    def would_start(self, ticker: str) -> bool:
-        """False when `ticker` is loaded or loading, so a repeat costs nothing.
+    def would_start(self, ticker: str, fiscal_year: int | None = None) -> bool:
+        """False when this filing is loaded or loading, so a repeat costs nothing.
         A library company is still checked once: its latest 10-K may be newer
         than the years the library holds."""
-        current = self._status.get(ticker.upper())
+        key = load_key(ticker, fiscal_year)
+        current = self._status.get(key)
         if current is None:
-            return True
+            return not self.index.has_added(key)
         if current.state == "failed":
             return True
         if current.state == "ready":
-            return not (current.chunks == 0 or self.index.has_added(ticker.upper()))
+            return not (current.chunks == 0 or self.index.has_added(key))
         return False
 
-    def request(self, ticker: str) -> LoadStatus:
-        """Start loading `ticker` unless it is ready or already loading.
-        Raises LoaderBusy while another company is being loaded."""
-        ticker = ticker.upper()
-        if not self.would_start(ticker):
-            return self._status[ticker]
+    def request(self, ticker: str, fiscal_year: int | None = None) -> LoadStatus:
+        """Start loading the latest 10-K of `ticker` (or the one for `fiscal_year`)
+        unless it is ready or already loading. Raises LoaderBusy while another
+        company is being loaded."""
+        key = load_key(ticker, fiscal_year)
+        if not self.would_start(ticker, fiscal_year):
+            return self.status(ticker, fiscal_year)  # type: ignore[return-value]
         if not self._busy.acquire(blocking=False):
             raise LoaderBusy("Another company is being loaded. Please try again in a minute.")
-        status = self._set(ticker, "downloading", "Finding the latest annual report on SEC EDGAR")
-        threading.Thread(target=self._run, args=(ticker,), daemon=True).start()
+        which = "latest annual report" if fiscal_year is None else f"fiscal {fiscal_year} report"
+        status = self._set(
+            key,
+            "downloading",
+            f"Finding the {which} on SEC EDGAR",
+            ticker=ticker.upper(),
+            requested_year=fiscal_year,
+        )
+        threading.Thread(target=self._run, args=(key,), daemon=True).start()
         return status
 
-    def run_now(self, ticker: str) -> LoadStatus:
+    def run_now(self, ticker: str, fiscal_year: int | None = None) -> LoadStatus:
         """Synchronous load (debug script, MCP). Same rules as request()."""
-        ticker = ticker.upper()
-        if not self.would_start(ticker):
-            return self._status[ticker]
+        key = load_key(ticker, fiscal_year)
+        if not self.would_start(ticker, fiscal_year):
+            return self.status(ticker, fiscal_year)  # type: ignore[return-value]
         if not self._busy.acquire(blocking=False):
             raise LoaderBusy("Another company is being loaded. Please try again in a minute.")
-        self._run(ticker)
-        return self._status[ticker]
+        self._set(
+            key,
+            "downloading",
+            "Finding the report",
+            ticker=ticker.upper(),
+            requested_year=fiscal_year,
+        )
+        self._run(key)
+        return self._status[key]
 
-    def _already(self, ticker: str) -> LoadStatus:
+    def _already(self, key: str, fiscal_year: int | None = None) -> LoadStatus:
+        ticker = _ticker_of(key)
         years = sorted(self.index.base_years(ticker), reverse=True)
         return LoadStatus(
             ticker,
             "ready",
             "Already loaded",
-            company=self.index.base.companies[ticker],
-            fiscal_year=years[0] if years else None,
+            requested_year=fiscal_year,
+            company=self.index.library_company(ticker),
+            fiscal_year=fiscal_year or (years[0] if years else None),
         )
 
-    def _set(self, ticker: str, state: State, message: str, **kw: object) -> LoadStatus:
-        prev = self._status.get(ticker)
-        base = prev if prev else LoadStatus(ticker, state, message)
+    def _set(self, key: str, state: State, message: str, **kw: object) -> LoadStatus:
+        prev = self._status.get(key)
+        base = prev if prev else LoadStatus(_ticker_of(key), state, message)
         status = replace(base, state=state, message=message, updated=time.time(), **kw)  # type: ignore[arg-type]
-        self._status[ticker] = status
+        self._status[key] = status
         return status
 
-    def _run(self, ticker: str) -> None:
+    def _find(self, edgar: Edgar, ticker: str, fiscal_year: int | None) -> FilingRef:
+        try:
+            return edgar.find_10k(ticker, fiscal_year)
+        except EdgarError:
+            if fiscal_year is None:
+                raise
+            # Retailers' fiscal years end in January: FY2022 can be filed as 2023.
+            return edgar.find_10k(ticker, fiscal_year + 1)
+
+    def _run(self, key: str) -> None:
         start = time.perf_counter()
+        ticker = _ticker_of(key)
+        requested = self._status[key].requested_year if key in self._status else None
         try:
             edgar = self._edgar()
-            ref = edgar.find_10k(ticker)
+            ref = self._find(edgar, ticker, requested)
             if ref.fiscal_year in self.index.base_years(ticker):
+                latest = " is the latest" if requested is None else ""
                 self._set(
-                    ticker,
+                    key,
                     "ready",
-                    f"Already loaded: {ref.company}, fiscal {ref.fiscal_year} is the latest",
+                    f"Already loaded: {ref.company}, fiscal {ref.fiscal_year}{latest}",
+                    company=ref.company,
+                    fiscal_year=ref.fiscal_year,
+                    chunks=0,
+                )
+                return
+            other = self.index.holder(ref.company, ref.fiscal_year)
+            if other is not None:
+                self._set(
+                    key,
+                    "ready",
+                    f"Already loaded as {other}: {ref.company}, fiscal {ref.fiscal_year}",
                     company=ref.company,
                     fiscal_year=ref.fiscal_year,
                     chunks=0,
                 )
                 return
             self._set(
-                ticker,
+                key,
                 "downloading",
                 f"Downloading {ref.company}'s 10-K for fiscal {ref.fiscal_year}",
                 company=ref.company,
                 fiscal_year=ref.fiscal_year,
             )
             html = edgar.fetch_html(ref)
-            self._set(ticker, "reading", "Splitting the report into sections and passages")
+            self._set(key, "reading", "Splitting the report into sections and passages")
             chunks = filing_chunks(ref, html_to_text(html), self.max_words)
             if not chunks:
                 raise EdgarError("the filing has no readable text")
             chunks = _limit(chunks, self.max_chunks)
             self._set(
-                ticker,
+                key,
                 "indexing",
                 f"Indexing {len(chunks)} passages for search (about a minute)",
                 chunks=len(chunks),
             )
             index = HybridIndex.build(chunks, self.index.embedder)
-            self.index.add(ticker, index, self.max_companies)
-            self._set(ticker, "ready", f"Ready: {ref.company}, fiscal {ref.fiscal_year}")
+            self.index.add(key, index, self.max_companies)
+            self._set(key, "ready", f"Ready: {ref.company}, fiscal {ref.fiscal_year}")
             log.info(
                 "added %s FY%d: %d chunks in %.0f s",
-                ticker,
+                key,
                 ref.fiscal_year,
                 len(chunks),
                 time.perf_counter() - start,
             )
         except EdgarError as e:
             log.warning("add %s failed: %s", ticker, e)
-            self._set(ticker, "failed", _friendly(str(e)))
+            self._set(key, "failed", _friendly(str(e)))
         except Exception:
             log.exception("add %s failed", ticker)
-            self._set(ticker, "failed", "Loading failed. Please try again later.")
+            self._set(key, "failed", "Loading failed. Please try again later.")
         finally:
             self._busy.release()
 

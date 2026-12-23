@@ -172,4 +172,4 @@ class LibraryRetriever:
         hits = self.search(question, filters)
         if not hits or max(h.dense for h in hits) < self.min_similarity:
             return []
-        return [Passage(text=h.chunk.text, source=h.chunk.label) for h in hits]
+        return [Passage(text=h.chunk.text, source=h.chunk.label, score=h.dense) for h in hits]

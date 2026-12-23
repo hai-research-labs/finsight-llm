@@ -3,278 +3,253 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Ask questions about SEC 10-K filings. A small fine-tuned model answers with cited sources, and every number is checked before it is shown.">
-<title>finsight-llm · ask a company's annual report, check every answer</title>
+<meta name="description" content="Ask questions about a US company's annual report (10-K). finsight-llm answers with the figure and the passage it came from, or says the report does not contain it.">
+<title>finsight-llm · ask a US company's annual report</title>
+<link rel="stylesheet" href="/site.css">
 <style>
-  :root {
-    --bg:#f6f7f9; --card:#fff; --fg:#16181d; --muted:#5f6673; --line:#e2e5ea;
-    --accent:#0b5cad; --accent-soft:#e8f1fb; --ok:#1f7a3a; --ok-soft:#e9f6ee;
-    --warn:#8a5a00; --warn-soft:#fdf5e4; --mono:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg:#0f1115; --card:#171a20; --fg:#e7e9ee; --muted:#9aa3b2; --line:#2a2f38;
-      --accent:#5aa2f0; --accent-soft:#16263a; --ok:#5cc983; --ok-soft:#132a1c;
-      --warn:#e0b25a; --warn-soft:#2b2312;
-    }
-  }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
-  a { color:var(--accent); }
-  main { max-width:860px; margin:0 auto; padding:28px 16px 56px; }
+  body { min-height:100vh; display:flex; flex-direction:column; }
+  main { flex:1; }
+  .intro { padding:22px 0 4px; }
+  .intro h1 { font-size:26px; line-height:1.25; letter-spacing:-.02em; margin:0 0 8px; }
+  .intro p { color:var(--muted); margin:0 0 6px; max-width:860px; }
+  .intro p b { color:var(--fg); font-weight:600; }
+  .intro .tagline { color:var(--fg); font-size:19px; font-weight:600; margin:0 0 6px; }
+  .stats { list-style:none; margin:14px 0 0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; }
+  .stats li { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; font-size:12.5px; color:var(--muted); line-height:1.4; }
+  .statnote { font-size:12.5px; margin:8px 0 0 !important; }
+  .stats b { display:block; color:var(--accent); font-size:22px; letter-spacing:-.01em; margin-bottom:2px; }
+  /* What the service offers: plain information blocks, not controls. */
+  .features { list-style:none; margin:14px 0 0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; }
+  .features li { border-left:3px solid var(--accent); padding:2px 12px 2px 12px; font-size:13px; color:var(--muted); line-height:1.45; }
+  .features b { display:block; color:var(--fg); font-size:14px; margin-bottom:2px; }
 
-  header h1 { font-size:26px; letter-spacing:-.01em; margin:0; }
-  header h1 span { color:var(--accent); }
-  .tagline { margin:4px 0 14px; color:var(--muted); font-size:16px; }
-  .facts { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 18px; padding:0; list-style:none; }
-  .facts li { font-size:12.5px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--line); color:var(--muted); }
+  .app { display:grid; grid-template-columns:minmax(0, 1fr) 300px; gap:16px; margin:16px 0 4px; align-items:start; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; }
+  .panel-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding:11px 16px; border-bottom:1px solid var(--line); }
+  .panel-head h2 { font-size:15px; margin:0; }
+  .panel-head span { font-size:12.5px; color:var(--muted); }
 
-  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:14px; }
-  .panel > summary { cursor:pointer; padding:11px 14px; font-weight:600; font-size:14px; list-style:none; display:flex; justify-content:space-between; align-items:center; }
-  .panel > summary::-webkit-details-marker { display:none; }
-  .panel > summary::after { content:"+"; color:var(--muted); font-weight:400; font-size:18px; }
-  .panel[open] > summary::after { content:"−"; }
-  .panel .body { padding:0 14px 14px; font-size:14px; }
-  .muted { color:var(--muted); }
-
-  ol.how { margin:0; padding-left:20px; }
-  ol.how li { margin:4px 0; }
-
-  #companies { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:6px; margin-top:8px; }
-  #companies button { text-align:left; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 9px; font:inherit; font-size:13px; cursor:pointer; }
-  #companies button:hover { border-color:var(--accent); }
-  #companies b { font-weight:600; }
-  #companies small { display:block; color:var(--muted); font-size:11.5px; }
-
-  .examples { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 18px; }
-  .examples span { font-size:13px; color:var(--muted); align-self:center; margin-right:2px; }
-  .chip { font:inherit; font-size:13px; padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  /* The chat keeps a fixed height; the conversation scrolls inside it. */
+  .chat { display:flex; flex-direction:column; height:clamp(460px, calc(100vh - 270px), 720px); }
+  #log { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:12px; padding:16px; }
+  .empty { margin:auto; text-align:center; color:var(--muted); font-size:14px; max-width:430px; }
+  .empty b { display:block; color:var(--fg); font-size:15px; margin-bottom:4px; }
+  .composer { border-top:1px solid var(--line); padding:12px 14px; }
+  .examples { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .chip { font:inherit; font-size:12.5px; padding:5px 11px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
   .chip:hover { border-color:var(--accent); color:var(--accent); }
+  .row { display:flex; gap:8px; }
+  textarea, input { width:100%; font:inherit; color:var(--fg); background:var(--bg); padding:9px 11px; border:1px solid var(--line); border-radius:9px; }
+  input:focus, textarea:focus { outline:2px solid var(--accent-soft); border-color:var(--accent); }
+  textarea { min-height:90px; margin-top:8px; }
+  button.send { font:inherit; font-weight:600; padding:9px 20px; border:0; border-radius:9px; background:var(--accent); color:#fff; cursor:pointer; white-space:nowrap; }
+  button.send:disabled { opacity:.5; cursor:default; }
+  button.send.small { padding:7px 13px; font-size:13.5px; }
+  .formfoot { display:flex; justify-content:space-between; gap:10px; margin-top:7px; font-size:12px; color:var(--muted); }
+  .linkbtn { font:inherit; font-size:12px; background:none; border:0; color:var(--accent); cursor:pointer; padding:0; text-decoration:underline; }
+  #ctxwrap[hidden] { display:none; }
 
-  #log { display:flex; flex-direction:column; gap:12px; margin-bottom:16px; }
-  .msg { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:13px 15px; }
+  .msg { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--card); flex-shrink:0; }
   .q { align-self:flex-end; max-width:85%; background:var(--accent-soft); border-color:transparent; }
   .a { border-left:4px solid var(--ok); }
   .refused { border-left:4px solid var(--warn); }
-  .label { font-size:11.5px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
+  .label { font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
   .a .label { color:var(--ok); }
   .refused .label { color:var(--warn); }
   .text { white-space:pre-wrap; }
   .headline { font-size:17px; font-weight:600; }
-
+  .hint { color:var(--muted); font-size:13px; margin-top:6px; }
   .calc { margin-top:10px; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13.5px; }
   .calc table { width:100%; border-collapse:collapse; }
   .calc td { padding:6px 10px; border-top:1px solid var(--line); vertical-align:top; }
   .calc tr:first-child td { border-top:0; }
-  .calc td:first-child { width:92px; color:var(--muted); white-space:nowrap; }
-  .calc code { font-family:var(--mono); font-size:13px; }
-  .calc .note { padding:6px 10px; background:var(--bg); color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); }
-
+  .calc td.k { width:22px; color:var(--accent); font-weight:600; text-align:center; }
+  .calc td.v { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .calc tr.sum td { background:var(--bg); }
+  .calc tr.sum code { font-family:var(--mono); font-size:13px; color:var(--muted); }
+  .calc tr.sum td.v { font-weight:600; }
+  details.sources mark { background:var(--accent-soft); color:var(--fg); border-radius:3px; padding:0 2px; }
+  .series { margin-top:8px; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13.5px; }
+  .series table { width:100%; border-collapse:collapse; }
+  .series th, .series td { padding:6px 10px; border-top:1px solid var(--line); text-align:left; }
+  .series th { border-top:0; font-size:12px; color:var(--muted); font-weight:600; background:var(--bg); }
+  .series td.v { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:600; }
+  .series td.bar { width:34%; }
+  .series td.bar span { display:block; height:10px; border-radius:0 3px 3px 0; background:var(--accent); opacity:.55; }
+  .series td.src { font-size:12.5px; white-space:nowrap; }
+  .series .note { padding:6px 10px; background:var(--bg); color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); }
   details.sources { margin-top:10px; font-size:13px; }
   details.sources summary { cursor:pointer; color:var(--accent); }
   details.sources .src { margin:6px 0; padding:8px 10px; background:var(--bg); border-radius:8px; white-space:pre-wrap; }
   details.sources .src b { display:block; font-size:12px; color:var(--muted); margin-bottom:2px; }
-  .meta { color:var(--muted); font-size:12px; margin-top:8px; }
-
   .steps { list-style:none; margin:0; padding:0; font-size:13.5px; color:var(--muted); }
   .steps li { padding:2px 0; }
   .steps li::before { content:"\25CB  "; }
   .steps li.active { color:var(--fg); }
   .steps li.active::before { content:"\25CF  "; color:var(--accent); }
   .steps li.done::before { content:"\2713  "; color:var(--ok); }
+  .clock { color:var(--muted); font-size:12px; margin-top:6px; }
+  details.trace { margin-top:8px; font-size:12.5px; color:var(--muted); }
+  details.trace summary { cursor:pointer; }
+  details.trace ol { list-style:none; margin:6px 0 0; padding:8px 10px; background:var(--bg); border-radius:8px; }
+  details.trace li { display:grid; grid-template-columns:18px 112px 1fr auto; gap:6px; padding:2px 0; }
+  details.trace li .ok { color:var(--ok); }
+  details.trace li .bad { color:var(--warn); }
+  details.trace li b { color:var(--fg); font-weight:600; }
+  details.trace li .ms { font-variant-numeric:tabular-nums; }
+  details.trace .psg { grid-column:3 / 5; padding-left:2px; }
+  details.trace .psg span { display:block; }
+  .inline-load { margin-top:10px; padding-top:10px; border-top:1px dashed var(--line); font-size:13.5px; }
 
-  form { position:sticky; bottom:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; box-shadow:0 6px 24px rgba(0,0,0,.08); }
-  .row { display:flex; gap:8px; }
-  textarea, input { width:100%; font:inherit; color:var(--fg); background:var(--bg); padding:9px 11px; border:1px solid var(--line); border-radius:9px; }
-  input:focus, textarea:focus { outline:2px solid var(--accent-soft); border-color:var(--accent); }
-  textarea { min-height:110px; margin-top:6px; }
-  button.send { font:inherit; font-weight:600; padding:9px 20px; border:0; border-radius:9px; background:var(--accent); color:#fff; cursor:pointer; }
-  button.send:disabled { opacity:.5; cursor:default; }
-  .formfoot { display:flex; justify-content:space-between; gap:10px; margin-top:6px; font-size:12px; color:var(--muted); }
-  .formfoot button { font:inherit; font-size:12px; background:none; border:0; color:var(--accent); cursor:pointer; padding:0; }
-  #ctxwrap[hidden] { display:none; }
-
-  footer { color:var(--muted); font-size:12.5px; margin-top:26px; line-height:1.7; }
-  @media (max-width:560px) {
-    main { padding:18px 12px 40px; }
-    header h1 { font-size:22px; }
-    .q { max-width:100%; }
-    form { position:static; box-shadow:none; }
-  }
-
-  .hero { padding:18px 0 8px; }
-  .hero h1 { font-size:30px; line-height:1.2; letter-spacing:-.02em; margin:0 0 8px; }
-  .hero p { font-size:16.5px; color:var(--muted); margin:0 0 6px; max-width:680px; }
-  .brand { font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); margin-bottom:10px; }
-  form.top { position:static; margin:18px 0 8px; box-shadow:0 4px 18px rgba(0,0,0,.06); }
-  .examples { margin:10px 0 22px; }
-  h2 { font-size:19px; margin:34px 0 4px; letter-spacing:-.01em; }
-  .lead { color:var(--muted); margin:0 0 14px; font-size:14.5px; }
-  .ways { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
-  .way { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 15px; font-size:14px; display:flex; flex-direction:column; gap:6px; }
-  .way h3 { font-size:15px; margin:0; }
-  .way .num { font-size:12px; font-weight:700; color:var(--accent); }
-  .tag { align-self:flex-start; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent); }
-  .way button.link { font:inherit; font-size:13.5px; background:none; border:0; padding:0; color:var(--accent); cursor:pointer; text-align:left; }
-  .addform { display:flex; gap:6px; position:static; padding:0; border:0; box-shadow:none; background:none; }
-  .addform[hidden] { display:none; }
-  .addform input { text-transform:uppercase; }
-  button.send.small { padding:7px 14px; font-size:13.5px; }
-  .addstatus { font-size:13px; color:var(--muted); }
+  /* The company panel matches the chat's height; its list takes the free space. */
+  .side { display:flex; flex-direction:column; min-height:0; height:clamp(460px, calc(100vh - 270px), 720px); }
+  .side h3:first-child { margin-top:0; }
+  #addbox { padding-bottom:12px; margin-bottom:4px; border-bottom:1px solid var(--line); }
+  .side .body { padding:12px 14px; flex:1; min-height:0; display:flex; flex-direction:column; }
+  .side p { font-size:12.5px; color:var(--muted); margin:0 0 8px; }
+  #filter { font-size:13.5px; padding:7px 10px; }
+  #companies { list-style:none; margin:8px 0 0; padding:0; flex:1; min-height:120px; overflow:auto; border:1px solid var(--line); border-radius:9px; }
+  #companies li button { display:block; width:100%; text-align:left; font:inherit; font-size:13px; background:none; color:var(--fg); border:0; border-bottom:1px solid var(--line); padding:7px 10px; cursor:pointer; }
+  #companies li:last-child button { border-bottom:0; }
+  #companies li button:hover { background:var(--accent-soft); }
+  #companies small { display:block; color:var(--muted); font-size:11.5px; }
+  #companies .none { padding:8px 10px; font-size:12.5px; color:var(--muted); }
+  .side h3 { font-size:13.5px; margin:16px 0 4px; }
+  .addform { display:flex; gap:6px; }
+  .addform input { text-transform:uppercase; padding:7px 10px; font-size:13.5px; }
+  .addform input::placeholder { text-transform:none; }
+  .addform input.year { width:118px; flex:none; text-transform:none; }
+  .addstatus { display:block; margin-top:6px; font-size:12.5px; color:var(--muted); }
   .addstatus.ok { color:var(--ok); }
   .addstatus.bad { color:var(--warn); }
-  .addstatus button { font:inherit; background:none; border:0; padding:0; color:var(--accent); cursor:pointer; text-decoration:underline; }
-  .cols { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-  .cols .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; font-size:14px; }
-  .cols h3 { font-size:14.5px; margin:2px 0 6px; }
-  .cols ul { margin:0; padding-left:18px; }
-  .cols li { margin:4px 0; }
-  .yes h3 { color:var(--ok); }
-  .no h3 { color:var(--warn); }
-  .steps4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; counter-reset:s; }
-  .steps4 div { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; font-size:13.5px; }
-  .steps4 b { display:block; margin-bottom:3px; }
-  .steps4 b::before { counter-increment:s; content:counter(s) ". "; color:var(--accent); }
-  #libpanel { margin-top:12px; }
-  .small { font-size:12px; color:var(--muted); line-height:1.65; }
-  footer { border-top:1px solid var(--line); padding-top:16px; margin-top:36px; }
-  footer p { margin:0 0 8px; }
-  @media (max-width:760px) {
-    .ways, .cols, .steps4 { grid-template-columns:1fr; }
-    .hero h1 { font-size:24px; }
+
+  @media (max-width:900px) {
+    .app { grid-template-columns:1fr; }
+    .side { height:auto; }
+    #companies { flex:none; max-height:280px; }
+    .chat { height:clamp(440px, 75vh, 640px); }
+  }
+  @media (max-width:600px) {
+    .intro h1 { font-size:21px; }
+    .q { max-width:100%; }
   }
 </style>
 </head>
 <body>
-<main>
-  <section class="hero">
-    <div class="brand">finsight</div>
-    <h1>Ask questions about a company&rsquo;s annual report, and check every answer.</h1>
-    <p>Every US public company files an annual report with the SEC, called a 10-K: revenue, profit, debt, risks, all in a document of 100+ pages. Ask a question in plain English and get a short answer that shows <b>where each number comes from</b>. Any calculation is redone by a calculator, not the AI.</p>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="/">finsight<span>-llm</span></a>
+    <nav>
+      <a href="/" aria-current="page">Assistant</a>
+      <a href="/architecture">Architecture</a>
+      <a href="/development">Development</a>
+      <a href="/integrations">Integrations</a>
+      <a href="/performance">Performance</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="intro">
+    <h1>finsight-llm</h1>
+    <p class="tagline">A small language model, fine-tuned on a laptop, that answers 10-K questions with cited sources on two CPU cores and no GPU.</p>
+    <p>Ask about any US public company's annual report (Form 10-K, filed with the SEC).</p>
+    <ul class="stats" aria-label="Measured results">
+      <li><b>81%</b>correct when given the right passage, on 530 questions about companies it never saw in training</li>
+      <li><b>3&times; fewer</b>hallucinated numbers than an untrained model twice its size, at equal accuracy</li>
+      <li><b>2 CPU cores</b>no GPU; the whole service runs for about $70 a month</li>
+      <li><b>2 hours</b>to fine-tune on a single consumer laptop GPU</li>
+    </ul>
+    <ul class="features" aria-label="What finsight-llm offers">
+      <li><b>Source quoted</b>Each answer shows the passage of the 10-K it was read from.</li>
+      <li><b>Calculations shown</b>A ratio or growth rate lists the reported values and the formula used.</li>
+      <li><b>No guessing</b>When the report does not contain the answer, finsight-llm says so.</li>
+      <li><b>Any US company</b>Add a company by its stock ticker; multi-year data comes directly from SEC filings.</li>
+      <li><b>For AI assistants</b>Other AI tools can use the same service through the <a href="/integrations">Model Context Protocol (MCP)</a>.</li>
+    </ul>
   </section>
 
-  <form id="ask" class="top">
-    <div class="row">
-      <input id="question" maxlength="1000" placeholder="e.g. What was Apple's total net sales in fiscal 2026?" required autocomplete="off" aria-label="Your question">
-      <button id="send" class="send" type="submit">Ask</button>
-    </div>
-    <div id="ctxwrap" hidden>
-      <textarea id="context" maxlength="12000" placeholder="Paste a section of an annual report (up to 12,000 characters). The answer will use only this text."></textarea>
-    </div>
-    <div class="formfoot">
-      <span id="status">A new answer takes about 15&ndash;25 seconds; a repeated question is instant.</span>
-      <button type="button" id="ctxtoggle">Paste my own report text</button>
-    </div>
-  </form>
-
-  <div class="examples" id="examples">
-    <span>Try:</span>
-    <button type="button" class="chip">What was Apple's total net sales in fiscal 2026?</button>
-    <button type="button" class="chip">What was Microsoft's operating income in fiscal 2026?</button>
-    <button type="button" class="chip">What were Netflix's main risk factors in 2017?</button>
-    <button type="button" class="chip">Should I buy Apple stock?</button>
-  </div>
-
-  <div id="log" aria-live="polite"></div>
-
-  <h2>Three ways to use it</h2>
-  <p class="lead">Start with the companies already loaded, bring your own, or let your AI assistant call it.</p>
-  <div class="ways">
-    <div class="way">
-      <span class="num">1</span>
-      <h3>Ask about a loaded company</h3>
-      <span>Annual reports of <span id="libcount">several well-known companies</span> are ready to search. Pick one to start a question.</span>
-      <button type="button" class="link" id="showcompanies">See the companies &darr;</button>
-    </div>
-    <div class="way" id="addway">
-      <span class="num">2</span>
-      <h3>Bring your own company</h3>
-      <span id="addintro">Paste a section of any annual report into the box above and the answer will come from that text only.</span>
-      <form id="addform" class="addform" hidden>
-        <input id="ticker" maxlength="10" placeholder="Ticker, e.g. TSLA" autocomplete="off" aria-label="Stock ticker">
-        <button id="addbtn" type="submit" class="send small">Load</button>
+  <div class="app">
+    <div class="panel chat">
+      <div class="panel-head">
+        <h2>Your questions</h2>
+      </div>
+      <div id="log" aria-live="polite">
+        <div class="empty" id="empty"><b>Try an example below</b>or type your own question. The list on the right shows which companies you can ask about.</div>
+      </div>
+      <form id="ask-form" class="composer">
+        <div class="examples" id="examples">
+          <button type="button" class="chip">What was Apple's total net sales in fiscal 2026?</button>
+          <button type="button" class="chip">What was Microsoft's operating income in fiscal 2026?</button>
+          <button type="button" class="chip">What was Apple's gross margin percentage in fiscal 2026?</button>
+          <button type="button" class="chip">Should I buy Apple stock?</button>
+        </div>
+        <div class="row">
+          <input id="question" maxlength="1000" placeholder="e.g. What was Walmart's net income in fiscal 2026?" required autocomplete="off" aria-label="Your question">
+          <button id="send" class="send" type="submit">Ask</button>
+        </div>
+        <div id="ctxwrap" hidden>
+          <textarea id="context" maxlength="12000" placeholder="Paste a section of an annual report (up to 12,000 characters). The answer will use only this text."></textarea>
+        </div>
+        <div class="formfoot">
+          <span>Ask about one company and one year at a time.</span>
+          <button type="button" class="linkbtn" id="ctxtoggle">Paste report text instead</button>
+        </div>
       </form>
-      <span id="addstatus" class="addstatus" aria-live="polite"></span>
     </div>
-    <div class="way">
-      <span class="num">3</span>
-      <h3>Use it from your AI assistant</h3>
-      <span>The same checked answers are available as tools over MCP (Model Context Protocol), the standard way for assistants such as Claude to call outside services.</span>
-      <span class="tag">Coming next: connect from Claude</span>
-    </div>
+
+    <aside class="panel side">
+      <div class="panel-head"><h2>Companies</h2><span id="libcount"></span></div>
+      <div class="body">
+        <div id="addbox" hidden>
+          <h3>Add any US listed company</h3>
+          <p>Enter its stock ticker, and a fiscal year for an older report. The report is fetched from the SEC in 1&ndash;2 minutes and covers that year and the two before it.</p>
+          <form class="addform" id="addform">
+            <input id="ticker" maxlength="10" placeholder="e.g. TSLA" autocomplete="off" aria-label="Stock ticker">
+            <input id="tyear" class="year" maxlength="4" inputmode="numeric" placeholder="Year (optional)" autocomplete="off" aria-label="Fiscal year (optional)">
+            <button class="send small" id="addbtn" type="submit">Add</button>
+          </form>
+          <span class="addstatus" id="addstatus" aria-live="polite"></span>
+        </div>
+        <h3 id="readyhead">Ready to ask</h3>
+        <p>Click a company to start a question about it.</p>
+        <input id="filter" placeholder="Search by name or ticker" autocomplete="off" aria-label="Search companies">
+        <ul id="companies"></ul>
+      </div>
+    </aside>
   </div>
-
-  <details class="panel" id="libpanel">
-    <summary id="libsummary">Companies already loaded</summary>
-    <div class="body">
-      <span class="muted">Each entry is one company and the fiscal years of its annual reports. Click one to start a question.</span>
-      <div id="companies"></div>
-    </div>
-  </details>
-
-  <h2>How an answer is made</h2>
-  <p class="lead">An answer is shown only after it passes the checks.</p>
-  <div class="steps4">
-    <div><b>Find</b>The four passages of the report that best match the question are retrieved.</div>
-    <div><b>Read and write</b>A small AI model reads them and writes a short answer, naming the passage behind each number.</div>
-    <div><b>Check</b>Every number must appear in the passage it names; any formula is recomputed by a calculator.</div>
-    <div><b>Show or decline</b>A checked answer is shown with its sources. Otherwise you are told why it was declined.</div>
-  </div>
-
-  <h2>What to expect</h2>
-  <div class="cols">
-    <div class="card yes">
-      <h3>It will</h3>
-      <ul>
-        <li>Find reported figures: revenue, net income, cash, debt, segments.</li>
-        <li>Calculate ratios and growth from reported figures, showing its inputs.</li>
-        <li>Summarise text such as risk factors, with the passage it used.</li>
-        <li>Say &ldquo;not answered&rdquo; when the report does not support an answer.</li>
-      </ul>
-    </div>
-    <div class="card no">
-      <h3>It won&rsquo;t</h3>
-      <ul>
-        <li>Give investment advice or say what to buy or sell.</li>
-        <li>Answer from news, share prices or anything outside the report.</li>
-        <li>Guess a number it cannot find in the passages.</li>
-        <li>Answer topics unrelated to company reports.</li>
-      </ul>
-    </div>
-  </div>
-
-  <footer>
-    <p class="small"><b>Limitations.</b> Answers come only from annual reports (10-K) that are loaded, so quarterly results and recent events are not covered. The search sometimes misses the right passage, in which case the answer is declined rather than guessed. The model is small (Gemma 4 E2B, 2 billion active parameters, fine-tuned on one laptop GPU) and runs on a 2-CPU server, so answers take 15&ndash;25 seconds and only one question is processed at a time. Questions are rate-limited per visitor. Nothing here is investment advice.</p>
-    <p class="small">An independent project by Yoga Suhas. <a href="https://github.com/hai-research-labs/finsight-llm">Source code</a> &middot; <a href="https://github.com/hai-research-labs/finsight-llm/blob/main/docs/engineering-log.md">Engineering log</a> &middot; <a href="/docs">API for developers</a></p>
-  </footer>
 </main>
+
+<footer>
+  <div class="wrap">
+    <p><b>Limitations.</b> Only annual reports (10-K) of US listed companies are used, so quarterly results, news and share prices are not covered. One report covers at most three fiscal years. finsight-llm is built for figures; descriptive questions, such as risk factors, are often declined. The search sometimes misses the right passage, and then the question is declined. In tables that show several years, a figure from the neighbouring year can occasionally be picked; it does appear in the report, so this cannot be detected automatically, which is why every answer shows its source. The 20 most recently added companies are kept; older additions are removed. Nothing here is investment advice.</p>
+    <p>finsight-llm, an independent project by Yoga Suhas &middot; <a href="https://github.com/hai-research-labs/finsight-llm">Source code</a></p>
+  </div>
+</footer>
 <script>
   // All server text is inserted with textContent, never innerHTML, so nothing
   // in a question, a pasted document or a model answer can run as code.
   const log = document.getElementById("log");
-  const form = document.getElementById("ask");
+  const form = document.getElementById("ask-form");
   const send = document.getElementById("send");
-  const status = document.getElementById("status");
   const questionEl = document.getElementById("question");
   const contextEl = document.getElementById("context");
   const ctxwrap = document.getElementById("ctxwrap");
   const ctxtoggle = document.getElementById("ctxtoggle");
-  const idleStatus = status.textContent;
+  let canLoad = false;
 
   const REASONS = {
     investment_advice: "Declined: investment advice",
-    prompt_injection: "Declined: instruction change attempt",
-    off_topic: "Declined: not about SEC filings",
-    no_sources: "No matching filing in the library",
-    model_refused: "Not answered: the passages do not state it",
-    ungrounded_numbers: "Blocked: a number was not found in the sources",
-    missing_citation: "Blocked: the answer cited no source",
-    ungrounded_inputs: "Blocked: an input was not in the cited source",
-    bad_calculation: "Blocked: the calculation could not be checked",
+    prompt_injection: "Declined",
+    off_topic: "Declined: not about an annual report",
+    no_sources: "Company not found",
+    model_refused: "Not found in the report",
+    ungrounded_numbers: "Not shown: a figure could not be verified",
+    missing_citation: "Not shown: the source could not be verified",
+    ungrounded_inputs: "Not shown: a figure could not be verified",
+    bad_calculation: "Not shown: the calculation could not be verified",
   };
-
-  // Input guardrails and an empty search answer without calling the model.
-  const BEFORE_MODEL = new Set(["investment_advice", "prompt_injection", "off_topic", "no_sources"]);
+  const NOT_VERIFIED = new Set(["ungrounded_numbers", "missing_citation", "ungrounded_inputs", "bad_calculation"]);
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -283,127 +258,134 @@
     return e;
   }
 
-  function ask(question) {
+  function prefill(question) {
     questionEl.value = question;
     questionEl.focus();
-    if (!send.disabled) form.requestSubmit();
   }
 
-  document.getElementById("showcompanies").addEventListener("click", () => {
-    const panel = document.getElementById("libpanel");
-    panel.open = true;
-    panel.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-
   for (const chip of document.querySelectorAll("#examples .chip")) {
-    chip.addEventListener("click", () => ask(chip.textContent));
+    chip.addEventListener("click", () => {
+      questionEl.value = chip.textContent;
+      if (!send.disabled) form.requestSubmit();
+    });
   }
 
   ctxtoggle.addEventListener("click", () => {
     ctxwrap.hidden = !ctxwrap.hidden;
-    ctxtoggle.textContent = ctxwrap.hidden ? "Paste my own report text" : "Search the loaded reports instead";
+    ctxtoggle.textContent = ctxwrap.hidden ? "Paste report text instead" : "Use the company list instead";
     if (ctxwrap.hidden) contextEl.value = ""; else contextEl.focus();
   });
 
-  function loadLibrary() { return fetch("/library").then(r => r.json()).then(items => {
+  // ---- company list ---------------------------------------------------------
+  const filterEl = document.getElementById("filter");
+  let companies = [];
+
+  function renderCompanies() {
     const box = document.getElementById("companies");
+    const q = filterEl.value.trim().toLowerCase();
     box.replaceChildren();
-    const summary = document.getElementById("libsummary");
-    if (!items.length) {
-      summary.textContent = "No reports loaded: paste report text to ask about it";
-      return;
-    }
-    const years = items.flatMap(i => i.fiscal_years);
-    summary.textContent = "Companies already loaded: " + items.length + ", annual reports from fiscal " +
-      Math.min(...years) + " to " + Math.max(...years);
-    document.getElementById("libcount").textContent = items.length + " companies";
-    for (const i of [...items].sort((a, b) => a.company.localeCompare(b.company))) {
+    for (const c of companies) {
+      if (q && !(c.company.toLowerCase().includes(q) || c.ticker.toLowerCase().includes(q))) continue;
+      const li = el("li");
       const b = el("button");
       b.type = "button";
-      b.appendChild(el("b", "", i.company));
-      b.appendChild(el("small", "", i.ticker + " \u00b7 FY" + i.fiscal_years.join(", ")));
-      const latest = Math.max(...i.fiscal_years);
-      b.addEventListener("click", () => {
-        questionEl.value = "What was " + i.company + "'s total revenue in fiscal " + latest + "?";
-        form.scrollIntoView({ behavior: "smooth", block: "center" });
-        questionEl.focus({ preventScroll: true });
-      });
-      box.appendChild(b);
+      b.appendChild(document.createTextNode(displayName(c.company)));
+      b.appendChild(el("small", "", c.ticker + " \u00b7 fiscal " + c.fiscal_years.join(", ")));
+      const latest = Math.max(...c.fiscal_years);
+      b.addEventListener("click", () => prefill("What was " + displayName(c.company) + "'s total revenue in fiscal " + latest + "?"));
+      li.appendChild(b);
+      box.appendChild(li);
     }
-  }).catch(() => {}); }
+    if (!box.children.length) {
+      box.appendChild(el("li", "none", q
+        ? (canLoad ? "Not added yet. Add it above by its ticker." : "Not in the list.")
+        : "No companies yet."));
+    }
+  }
+  filterEl.addEventListener("input", renderCompanies);
+
+  function loadLibrary() {
+    return fetch("/library").then(r => r.json()).then(items => {
+      companies = [...items].sort((a, b) => a.company.localeCompare(b.company));
+      document.getElementById("libcount").textContent = items.length + " ready";
+      renderCompanies();
+    }).catch(() => {});
+  }
   loadLibrary();
 
-  // Bring your own company: ticker -> latest 10-K from SEC EDGAR, indexed on the server.
-  const addform = document.getElementById("addform");
-  const addstatus = document.getElementById("addstatus");
-  const addbtn = document.getElementById("addbtn");
-  const tickerEl = document.getElementById("ticker");
+  // ---- add a company by ticker (sidebar, and inside the chat) -----------------
   fetch("/companies").then(r => r.json()).then(f => {
-    if (!f.enabled) return;
-    document.getElementById("addintro").textContent =
-      "Type the stock ticker of any US listed company. Its latest annual report is downloaded " +
-      "from the SEC and prepared for questions, which takes about one to two minutes.";
-    addform.hidden = false;
+    canLoad = !!f.enabled;
+    document.getElementById("addbox").hidden = !canLoad;
+    renderCompanies();
   }).catch(() => {});
 
-  function setAddStatus(text, cls) {
-    addstatus.className = "addstatus" + (cls ? " " + cls : "");
-    addstatus.textContent = text;
-  }
-
-  function ready(st) {
-    setAddStatus("Ready: " + st.company + ", fiscal " + st.fiscal_year + ". ", "ok");
-    const go = el("button", "", "Ask about it");
-    go.type = "button";
-    go.addEventListener("click", () => {
-      questionEl.value = "What were " + st.company + "'s total revenues in fiscal " + st.fiscal_year + "?";
-      form.scrollIntoView({ behavior: "smooth", block: "center" });
-      questionEl.focus({ preventScroll: true });
+  function tickerLoader(formEl, inputEl, yearEl, buttonEl, statusEl) {
+    function say(text, cls) {
+      statusEl.className = "addstatus" + (cls ? " " + cls : "");
+      statusEl.textContent = text;
+    }
+    function ready(st) {
+      say("Ready: " + displayName(st.company) + ", fiscal " + st.fiscal_year + ". ", "ok");
+      const go = el("button", "linkbtn", "Ask about it");
+      go.type = "button";
+      go.addEventListener("click", () => prefill("What was " + displayName(st.company) + "'s total revenue in fiscal " + st.fiscal_year + "?"));
+      statusEl.appendChild(go);
+      // Show the new company in the list rather than leave it somewhere in A-Z order.
+      filterEl.value = st.ticker;
+      loadLibrary();
+    }
+    async function poll(ticker, year) {
+      const url = "/companies/" + encodeURIComponent(ticker) + (year ? "?fiscal_year=" + year : "");
+      for (let i = 0; i < 120; i++) {
+        await new Promise(r => setTimeout(r, 2500));
+        const res = await fetch(url);
+        if (!res.ok) break;
+        const st = await res.json();
+        if (st.state === "ready") return ready(st);
+        if (st.state === "failed") return say(st.message, "bad");
+        say(st.message + "\u2026");
+      }
+      say("This is taking longer than expected. Please check again later.", "bad");
+    }
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ticker = inputEl.value.trim().toUpperCase();
+      if (!/^[A-Z.\-]{1,10}$/.test(ticker)) return say("A ticker is 1-10 letters, e.g. TSLA.", "bad");
+      const yearText = yearEl.value.trim();
+      const year = yearText ? Number(yearText) : null;
+      if (yearText && !(/^\d{4}$/.test(yearText) && year >= 2001 && year <= new Date().getFullYear() + 1)) {
+        return say("The year should look like 2022 (reports from 2001 on).", "bad");
+      }
+      buttonEl.disabled = true;
+      say("Starting\u2026");
+      try {
+        const res = await fetch("/companies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(year ? { ticker, fiscal_year: year } : { ticker }),
+        });
+        const st = await res.json().catch(() => ({}));
+        if (!res.ok) return say(typeof st.detail === "string" ? st.detail : "Could not start.", "bad");
+        if (st.state === "ready") return ready(st);
+        say(st.message + "\u2026");
+        await poll(ticker, year);
+      } catch (err) {
+        say("Network error. Please try again.", "bad");
+      } finally {
+        buttonEl.disabled = false;
+      }
     });
-    addstatus.appendChild(go);
-    loadLibrary();
   }
+  tickerLoader(document.getElementById("addform"), document.getElementById("ticker"),
+    document.getElementById("tyear"), document.getElementById("addbtn"), document.getElementById("addstatus"));
 
-  async function poll(ticker) {
-    for (let i = 0; i < 120; i++) {
-      await new Promise(r => setTimeout(r, 2500));
-      const res = await fetch("/companies/" + encodeURIComponent(ticker));
-      if (!res.ok) break;
-      const st = await res.json();
-      if (st.state === "ready") return ready(st);
-      if (st.state === "failed") return setAddStatus(st.message, "bad");
-      setAddStatus(st.message + "\u2026");
-    }
-    setAddStatus("This is taking longer than expected. Please check again later.", "bad");
-  }
-
-  addform.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const ticker = tickerEl.value.trim().toUpperCase();
-    if (!/^[A-Z.\-]{1,10}$/.test(ticker)) return setAddStatus("A ticker is 1-10 letters, e.g. TSLA.", "bad");
-    addbtn.disabled = true;
-    setAddStatus("Starting\u2026");
-    try {
-      const res = await fetch("/companies", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticker }),
-      });
-      const st = await res.json().catch(() => ({}));
-      if (!res.ok) return setAddStatus(typeof st.detail === "string" ? st.detail : "Could not start.", "bad");
-      if (st.state === "ready") return ready(st);
-      setAddStatus(st.message + "\u2026");
-      await poll(ticker);
-    } catch (err) {
-      setAddStatus("Network error. Please try again.", "bad");
-    } finally {
-      addbtn.disabled = false;
-    }
-  });
-
+  // ---- chat -----------------------------------------------------------------
   function addMsg(div) {
+    const empty = document.getElementById("empty");
+    if (empty) empty.remove();
     log.appendChild(div);
-    div.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
     return div;
   }
 
@@ -414,12 +396,11 @@
     return addMsg(div);
   }
 
-  // Progress card: one line per stage the server reports, plus a seconds counter.
   function progressCard() {
     const div = el("div", "msg");
     const ul = el("ul", "steps");
     div.appendChild(ul);
-    const clock = el("div", "meta");
+    const clock = el("div", "clock");
     div.appendChild(clock);
     addMsg(div);
     const t0 = Date.now();
@@ -429,80 +410,264 @@
     return {
       step(text) {
         for (const li of ul.children) li.className = "done";
-        const li = el("li", "active", text);
-        ul.appendChild(li);
+        ul.appendChild(el("li", "active", text));
+        log.scrollTo({ top: log.scrollHeight });
       },
       close() { clearInterval(timer); div.remove(); },
     };
-  }
-
-  // A show-your-work answer has "Answer: ..." as its last line; the inputs and
-  // formula are shown from the structured calculation instead of as raw text.
-  function headline(answer) {
-    const m = answer.match(/^\s*Answer:\s*(.+?)\s*$/m);
-    return m ? stripTags(m[1]) : null;
   }
 
   function stripTags(text) {
     return text.replace(/\s*\[Source[^\]]*\]/g, "").trim();
   }
 
+  // A calculated answer ends with "Answer: ..."; inputs and formula are
+  // shown from the structured calculation instead of as raw text.
+  function headline(answer) {
+    const m = answer.match(/^\s*Answer:\s*(.+?)\s*$/m);
+    return m ? stripTags(m[1]) : null;
+  }
+
+  // A 10-K reports three fiscal years, so "2018 to 2026" cannot come from one report.
+  function yearSpan(question) {
+    const years = (question.match(/\b(?:19|20)\d{2}\b/g) || []).map(Number);
+    return years.length > 1 ? Math.max(...years) - Math.min(...years) : 0;
+  }
+
+  // "... from 2018 to 2026?" -> "... in fiscal 2026?", as an example to click on.
+  function oneYear(question) {
+    const range = /\s*\b(?:from|between|for|in)?\s*(?:fiscal\s+|FY\s*)?((?:19|20)\d{2})\s*(?:to|and|through|-|\u2013)\s*(?:fiscal\s+|FY\s*)?((?:19|20)\d{2})\b/i;
+    const m = question.match(range);
+    return m ? question.replace(range, " in fiscal " + m[2]) : "What was Walmart's net income in fiscal 2026?";
+  }
+
+  // EDGAR registers some names in capitals ("VERIZON COMMUNICATIONS INC").
+  function displayName(name) {
+    if (name !== name.toUpperCase()) return name;
+    return name.toLowerCase().replace(/\b([a-z])/g, (c) => c.toUpperCase()).replace(/\s*\/[A-Za-z]+\/?$/, "");
+  }
+
+  function refusalText(data, question, hadContext) {
+    if (data.reason === "no_sources" && !hadContext) {
+      return "None of the companies in the list matches this question. Name the company, for example \u201cApple\u201d or \u201cWalmart\u201d.";
+    }
+    if (data.reason === "model_refused") {
+      if (yearSpan(question) > 2) {
+        return "Each annual report covers at most three fiscal years, so a range this long cannot be answered at once. Ask about one year at a time, for example \u201c" + oneYear(question) + "\u201d.";
+      }
+      return "The passages found in the report do not state this.";
+    }
+    if (NOT_VERIFIED.has(data.reason)) {
+      return "An answer was written, but a figure in it could not be found in the report passages, so it is not shown.";
+    }
+    return stripTags(data.answer);
+  }
+
+  function refusalHint(data, question) {
+    if (yearSpan(question || "") > 2) return null;
+    if (data.reason === "model_refused" || NOT_VERIFIED.has(data.reason)) {
+      return "Tip: use the report's own term (\u201cnet income\u201d rather than \u201cprofit\u201d) and name one fiscal year.";
+    }
+    return null;
+  }
+
+  // Multi-year answer: one row per fiscal year, each linked to the 10-K it was filed in.
+  function seriesBlock(s) {
+    const wrap = document.createDocumentFragment();
+    const title = s.metric.charAt(0).toUpperCase() + s.metric.slice(1) + " of " + displayName(s.company) + ", fiscal " + s.start + "\u2013" + s.end;
+    wrap.appendChild(el("div", "text headline", title));
+    const box = el("div", "series");
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const h of ["Fiscal year", "USD millions", "", "Source"]) head.appendChild(el("th", "", h));
+    table.appendChild(head);
+    const max = Math.max(...s.points.map((p) => Math.abs(p.value_usd || 0)), 1);
+    for (const p of s.points) {
+      const tr = document.createElement("tr");
+      tr.appendChild(el("td", "", "FY" + p.fiscal_year));
+      const has = p.value_usd !== null;
+      tr.appendChild(el("td", "v", has ? Math.round(p.value_usd / 1e6).toLocaleString("en-US") : "\u2013"));
+      const bar = el("td", "bar");
+      if (has) {
+        const b = document.createElement("span");
+        b.style.width = (100 * Math.abs(p.value_usd) / max).toFixed(1) + "%";
+        bar.appendChild(b);
+      }
+      tr.appendChild(bar);
+      const src = el("td", "src");
+      if (has && p.filing_url && p.filing_url.startsWith("https://www.sec.gov/")) {
+        const a = document.createElement("a");
+        a.href = p.filing_url; a.target = "_blank"; a.rel = "noopener";
+        a.textContent = "10-K filed " + p.filed;
+        src.appendChild(a);
+      } else if (!has) {
+        src.textContent = "not reported in a 10-K";
+      }
+      tr.appendChild(src);
+      table.appendChild(tr);
+    }
+    box.appendChild(table);
+    box.appendChild(el("div", "note", "Figures as first reported in each year's annual report, from the data companies file with the SEC (XBRL). Later reports may restate them."));
+    wrap.appendChild(box);
+    return wrap;
+  }
+
+  function sourcesBlock(citations, figures) {
+    const d = el("details", "sources");
+    d.appendChild(el("summary", "", citations.length === 1 ? "Show the source passage" : "Show the " + citations.length + " source passages"));
+    for (const c of citations) {
+      const p = el("div", "src");
+      p.appendChild(el("b", "", c.tag + " \u00b7 " + c.source));
+      p.appendChild(marked(c.text, figures));
+      d.appendChild(p);
+    }
+    return d;
+  }
+
+  function inlineLoad(div) {
+    const box = el("div", "inline-load");
+    box.appendChild(el("div", "", "Is the company missing? Add it by its stock ticker:"));
+    const f = el("form", "addform");
+    f.style.marginTop = "6px";
+    const input = el("input");
+    input.maxLength = 10;
+    input.placeholder = "e.g. COST";
+    input.setAttribute("aria-label", "Stock ticker");
+    const year = el("input", "year");
+    year.maxLength = 4;
+    year.inputMode = "numeric";
+    year.placeholder = "Year (optional)";
+    year.setAttribute("aria-label", "Fiscal year (optional)");
+    const btn = el("button", "send small", "Add");
+    btn.type = "submit";
+    f.appendChild(input);
+    f.appendChild(year);
+    f.appendChild(btn);
+    box.appendChild(f);
+    const st = el("span", "addstatus");
+    box.appendChild(st);
+    tickerLoader(f, input, year, btn, st);
+    div.appendChild(box);
+  }
+
+  // The figures the answer was computed from, one row each, then the formula and
+  // its result, laid out like a worked sum.
   function calcBlock(calc) {
     const box = el("div", "calc");
     const table = el("table");
     for (const [name, value] of Object.entries(calc.inputs)) {
+      const text = stripTags(value);
+      const cut = text.lastIndexOf(":");
       const tr = el("tr");
-      tr.appendChild(el("td", "", "Input " + name));
-      tr.appendChild(el("td", "", value));
+      tr.appendChild(el("td", "k", name));
+      tr.appendChild(el("td", "", cut > 0 ? text.slice(0, cut) : text));
+      tr.appendChild(el("td", "v", cut > 0 ? text.slice(cut + 1).trim() : ""));
       table.appendChild(tr);
     }
-    const f = el("tr");
-    f.appendChild(el("td", "", "Formula"));
-    const ftd = el("td");
-    ftd.appendChild(el("code", "", calc.formula));
-    f.appendChild(ftd);
-    table.appendChild(f);
-    const r = el("tr");
-    r.appendChild(el("td", "", "Result"));
-    r.appendChild(el("td", "", calc.result));
-    table.appendChild(r);
+    const tr = el("tr", "sum");
+    tr.appendChild(el("td"));
+    const f = el("td");
+    f.appendChild(el("code", "", calc.formula));
+    tr.appendChild(f);
+    tr.appendChild(el("td", "v", "= " + calc.result));
+    table.appendChild(tr);
     box.appendChild(table);
-    box.appendChild(el("div", "note", calc.model_was_right
-      ? "Recomputed by the calculator; the model's own arithmetic agreed."
-      : "Recomputed by the calculator; the model's own result" +
-        (calc.model_answer ? " (" + stripTags(calc.model_answer) + ")" : "") + " was corrected."));
     return box;
   }
 
-  function showAnswer(data) {
+  // Numbers the answer used, as they are printed in a report ("14,189").
+  function figuresOf(calc) {
+    const out = new Set();
+    if (!calc) return out;
+    for (const v of Object.values(calc.inputs)) {
+      const text = stripTags(v);
+      const cut = text.lastIndexOf(":");
+      for (const m of (cut > 0 ? text.slice(cut) : text).matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
+        if (m[0].replace(/\D/g, "").length >= 3) out.add(m[0]);
+      }
+    }
+    return out;
+  }
+
+  // Passage text with the figures the answer used highlighted.
+  function marked(text, figures) {
+    const frag = document.createDocumentFragment();
+    if (!figures.size) { frag.appendChild(document.createTextNode(text)); return frag; }
+    const esc = [...figures].map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp("(?<![\\d,.])(" + esc.join("|") + ")(?![\\d]|,\\d)", "g");
+    let last = 0;
+    for (const m of text.matchAll(re)) {
+      frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      frag.appendChild(el("mark", "", m[0]));
+      last = m.index + m[0].length;
+    }
+    frag.appendChild(document.createTextNode(text.slice(last)));
+    return frag;
+  }
+
+  const STEP_NAMES = {
+    "input checks": "Input checks", "stored answer": "Stored answer", "search": "Search",
+    "topic check": "Topic check", "model": "Language model", "answer checks": "Answer checks",
+    "SEC figures": "SEC figures",
+  };
+
+  function seconds(ms) {
+    return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";
+  }
+
+  // "How this answer was made": the server's trace of this answer, step by step.
+  function traceBlock(trace) {
+    const d = el("details", "trace");
+    d.appendChild(el("summary", "", "How this answer was made \u00b7 " + seconds(trace.total_ms)));
+    const ol = el("ol");
+    for (const s of trace.steps) {
+      const li = el("li");
+      li.appendChild(el("span", s.ok === false ? "bad" : "ok", s.ok === false ? "\u2717" : "\u2713"));
+      li.appendChild(el("b", "", STEP_NAMES[s.name] || s.name));
+      li.appendChild(el("span", "", s.detail));
+      li.appendChild(el("span", "ms", seconds(s.ms)));
+      ol.appendChild(li);
+      if (s.name === "search" && trace.passages.length) {
+        const box = el("li");
+        box.appendChild(el("span"));
+        box.appendChild(el("span"));
+        const list = el("span", "psg");
+        trace.passages.forEach((p, i) => {
+          const sim = p.similarity === null ? "" : " \u00b7 similarity " + p.similarity.toFixed(2);
+          list.appendChild(el("span", "", "Source " + (i + 1) + ": " + p.source + sim + (p.cited ? " \u00b7 cited" : "")));
+        });
+        box.appendChild(list);
+        ol.appendChild(box);
+      }
+    }
+    d.appendChild(ol);
+    return d;
+  }
+
+  function showAnswer(data, question, hadContext) {
     const refused = data.refused;
     const div = el("div", "msg " + (refused ? "refused" : "a"));
     div.appendChild(el("div", "label", refused
       ? (REASONS[data.reason] || "Not answered")
-      : (data.calculation ? "Answer \u00b7 calculated and checked" : "Answer \u00b7 checked against the sources")));
-    const head = !refused && data.calculation ? headline(data.answer) : null;
-    if (head) {
-      div.appendChild(el("div", "text headline", head));
-      div.appendChild(calcBlock(data.calculation));
+      : (data.series ? "Answer \u00b7 from SEC filings" : data.calculation ? "Answer \u00b7 calculated" : "Answer")));
+    if (refused) {
+      div.appendChild(el("div", "text", refusalText(data, question, hadContext)));
+      const hint = refusalHint(data, question);
+      if (hint) div.appendChild(el("div", "hint", hint));
+      if (data.reason === "no_sources" && !hadContext && canLoad) inlineLoad(div);
     } else {
-      div.appendChild(el("div", "text", data.answer));
-    }
-    if (data.citations.length) {
-      const d = el("details", "sources");
-      d.appendChild(el("summary", "", "Show " + (data.citations.length === 1 ? "the source" : data.citations.length + " sources")));
-      for (const c of data.citations) {
-        const p = el("div", "src");
-        p.appendChild(el("b", "", c.tag + " \u00b7 " + c.source));
-        p.appendChild(document.createTextNode(c.text));
-        d.appendChild(p);
+      const head = data.calculation ? headline(data.answer) : null;
+      if (data.series) {
+        div.appendChild(seriesBlock(data.series));
+      } else if (head) {
+        div.appendChild(el("div", "text headline", head));
+        div.appendChild(calcBlock(data.calculation));
+      } else {
+        div.appendChild(el("div", "text", stripTags(data.answer)));
       }
-      div.appendChild(d);
+      if (data.citations.length) div.appendChild(sourcesBlock(data.citations, figuresOf(data.calculation)));
     }
-    div.appendChild(el("div", "meta", data.cached
-      ? "Asked before: stored answer, returned instantly"
-      : BEFORE_MODEL.has(data.reason)
-        ? "Decided before the model was called"
-        : (data.latency_ms / 1000).toFixed(1) + " s \u00b7 " + data.model.replace(/^llamaserver:/, "")));
+    if (data.trace) div.appendChild(traceBlock(data.trace));
     addMsg(div);
   }
 
@@ -514,7 +679,6 @@
     bubble(question, "q");
     questionEl.value = "";
     send.disabled = true;
-    status.textContent = "Working: the answer appears once its numbers and citations are checked.";
     const progress = progressCard();
     try {
       const res = await fetch("/ask/stream", {
@@ -546,7 +710,7 @@
             progress.step(msg.text);
           } else if (msg.result) {
             progress.close();
-            showAnswer(msg.result);
+            showAnswer(msg.result, question, !!context);
             finished = true;
           } else if (msg.error) {
             progress.close();
@@ -561,7 +725,6 @@
     } finally {
       progress.close();
       send.disabled = false;
-      status.textContent = idleStatus;
     }
   });
 </script>

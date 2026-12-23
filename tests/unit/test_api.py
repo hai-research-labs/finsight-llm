@@ -39,6 +39,25 @@ def test_index_serves_chat_page_with_security_headers(client: TestClient) -> Non
     assert "default-src 'self'" in r.headers["Content-Security-Policy"]
 
 
+def test_info_pages_and_stylesheet_are_served(client: TestClient) -> None:
+    for path in ("/architecture", "/development", "/integrations", "/performance"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert 'href="/site.css"' in r.text
+    for old, new in [
+        ("/how-it-works", "/architecture"),
+        ("/story", "/development"),
+        ("/connect", "/integrations"),
+        ("/use-from-claude", "/integrations"),
+        ("/status", "/performance"),
+    ]:
+        r = client.get(old, follow_redirects=False)
+        assert (r.status_code, r.headers["location"]) == (301, new)
+    css = client.get("/site.css")
+    assert css.status_code == 200
+    assert css.headers["content-type"].startswith("text/css")
+
+
 def test_ask_returns_contract(client: TestClient) -> None:
     r = client.post("/ask", json={"question": "What were net sales in 2023?", "context": CTX})
     assert r.status_code == 200
@@ -53,8 +72,14 @@ def test_ask_returns_contract(client: TestClient) -> None:
         "latency_ms",
         "calculation",
         "cached",
+        "trace",
+        "series",
     }
     assert body["refused"] is False
+    # The trace says what happened, in order, without span-only attributes.
+    names = [s["name"] for s in body["trace"]["steps"]]
+    assert names == ["input checks", "search", "topic check", "model", "answer checks"]
+    assert all("attributes" not in s for s in body["trace"]["steps"])
 
 
 @pytest.mark.parametrize(
@@ -126,3 +151,14 @@ def test_ask_stream_reports_model_failure() -> None:
         r = c.post("/ask/stream", json={"question": "What were net sales?", "context": CTX})
     last = json.loads(r.text.splitlines()[-1])
     assert last["status"] == 503 and "unavailable" in last["error"]
+
+
+def test_stats_count_answers(client: TestClient) -> None:
+    before = client.get("/stats").json()
+    client.post("/ask", json={"question": "Should I buy Apple stock?"})
+    after = client.get("/stats").json()
+    assert after["questions"] == before["questions"] + 1
+    assert after["declined_by_reason"].get("investment_advice", 0) == (
+        before["declined_by_reason"].get("investment_advice", 0) + 1
+    )
+    assert "latency_ms" in after

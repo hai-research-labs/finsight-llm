@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +15,8 @@ class Filters(BaseModel):
 
 class AddCompanyRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.\-]+$")
+    # None: the latest 10-K. EDGAR has full-text 10-Ks from 2001 on.
+    fiscal_year: int | None = Field(default=None, ge=2001, le=2100)
 
 
 class AskRequest(BaseModel):
@@ -39,6 +43,49 @@ class CalculationInfo(BaseModel):
     model_was_right: bool
 
 
+class SeriesPoint(BaseModel):
+    fiscal_year: int
+    value_usd: float | None  # None: no 10-K reports this item for that year
+    period_end: str | None = None  # "2026-01-31"
+    filed: str | None = None  # date of the 10-K the value comes from
+    filing_url: str | None = None  # folder of that 10-K on sec.gov
+
+
+class SeriesInfo(BaseModel):
+    """Set when a multi-year question was answered from SEC XBRL data (finsight.series)."""
+
+    ticker: str
+    company: str
+    metric: str  # "total revenue"
+    start: int
+    end: int
+    points: list[SeriesPoint]
+    source_url: str  # the SEC company-facts document
+
+
+class TraceStep(BaseModel):
+    """One stage of an answer, for the "How this answer was made" panel."""
+
+    name: str  # "search", "model", "checks", ...
+    ms: int
+    detail: str  # plain words, e.g. "4 passages from AAPL 10-K FY2026"
+    ok: bool | None = None  # for checks: passed or not
+    # Extra OpenTelemetry span attributes; not sent to the browser.
+    attributes: dict[str, Any] = Field(default_factory=dict, exclude=True)
+
+
+class TracePassage(BaseModel):
+    source: str  # "AAPL 10-K FY2026, Item 8. Financial Statements"
+    similarity: float | None  # cosine similarity to the question (None: pasted)
+    cited: bool  # the answer cites it
+
+
+class Trace(BaseModel):
+    steps: list[TraceStep]
+    passages: list[TracePassage] = []
+    total_ms: int
+
+
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation]
@@ -50,3 +97,6 @@ class AskResponse(BaseModel):
     calculation: CalculationInfo | None = None
     # True when the same question was answered before and the stored answer is returned.
     cached: bool = False
+    trace: Trace | None = None
+    # Multi-year answers from SEC XBRL data, shown as a table.
+    series: SeriesInfo | None = None
