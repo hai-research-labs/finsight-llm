@@ -238,6 +238,18 @@
   const ctxtoggle = document.getElementById("ctxtoggle");
   let canLoad = false;
 
+  // The conversation survives moving to another page of the site and back:
+  // it is kept in sessionStorage (this tab only, cleared when the tab closes),
+  // and a question still being answered is asked again on return. The server
+  // keeps working on it and joins the repeated request to the running answer.
+  const STORE = "finsight.chat.v1";
+  let chat = { items: [], pending: null };
+  try { chat = JSON.parse(sessionStorage.getItem(STORE)) || chat; } catch (e) {}
+  function save() {
+    try { sessionStorage.setItem(STORE, JSON.stringify(chat)); } catch (e) {}
+  }
+  let replaying = false;
+
   const REASONS = {
     investment_advice: "Declined: investment advice",
     prompt_injection: "Declined",
@@ -390,6 +402,7 @@
   }
 
   function bubble(text, cls, label) {
+    if (!replaying) { chat.items.push({ t: "b", text, cls, label: label || null }); save(); }
     const div = el("div", "msg " + cls);
     if (label) div.appendChild(el("div", "label", label));
     div.appendChild(el("div", "text", text));
@@ -408,9 +421,13 @@
     tick();
     const timer = setInterval(tick, 500);
     return {
-      step(text) {
+      step(text, key) {
+        const last = ul.lastElementChild;
+        if (key === "queue" && last && last.dataset.key === "queue") { last.textContent = text; return; }
         for (const li of ul.children) li.className = "done";
-        ul.appendChild(el("li", "active", text));
+        const li = el("li", "active", text);
+        li.dataset.key = key || "";
+        ul.appendChild(li);
         log.scrollTo({ top: log.scrollHeight });
       },
       close() { clearInterval(timer); div.remove(); },
@@ -463,12 +480,18 @@
     return stripTags(data.answer);
   }
 
+  // Questions that ask for a description rather than a reported number.
+  const DESCRIPTIVE = /\b(risks?|why|describe|explain|strategy|strategies|competition|competitors|business model|outlook|plans?|lawsuits?|litigation|products?|segments? (?:do|does)|what does|how does)\b/i;
+  const NUMERIC = /\b(revenues?|sales|income|profit|margins?|cash|assets|liabilities|debt|earnings|eps|expenses?|costs?|dividends?|capex|capital expenditures?|ratio|growth|percent|%|how much|how many)\b/i;
+
   function refusalHint(data, question) {
-    if (yearSpan(question || "") > 2) return null;
-    if (data.reason === "model_refused" || NOT_VERIFIED.has(data.reason)) {
-      return "Tip: use the report's own term (\u201cnet income\u201d rather than \u201cprofit\u201d) and name one fiscal year.";
+    question = question || "";
+    if (yearSpan(question) > 2) return null;
+    if (data.reason !== "model_refused" && !NOT_VERIFIED.has(data.reason)) return null;
+    if (DESCRIPTIVE.test(question) && !NUMERIC.test(question)) {
+      return "Questions that ask for a description, such as risks or strategy, are not answered yet. Ask for a number the report states, for example total revenue in one fiscal year.";
     }
-    return null;
+    return "Tip: use the report's own term (\u201cnet income\u201d rather than \u201cprofit\u201d) and name one fiscal year.";
   }
 
   // Multi-year answer: one row per fiscal year, each linked to the 10-K it was filed in.
@@ -616,9 +639,11 @@
   }
 
   // "How this answer was made": the server's trace of this answer, step by step.
-  function traceBlock(trace) {
+  function traceBlock(trace, cached) {
     const d = el("details", "trace");
-    d.appendChild(el("summary", "", "How this answer was made \u00b7 " + seconds(trace.total_ms)));
+    d.appendChild(el("summary", "", cached
+      ? "How this answer was made \u00b7 answered instantly, asked before"
+      : "How this answer was made \u00b7 " + seconds(trace.total_ms)));
     const ol = el("ol");
     for (const s of trace.steps) {
       const li = el("li");
@@ -645,6 +670,7 @@
   }
 
   function showAnswer(data, question, hadContext) {
+    if (!replaying) { chat.items.push({ t: "a", data, question, hadContext }); save(); }
     const refused = data.refused;
     const div = el("div", "msg " + (refused ? "refused" : "a"));
     div.appendChild(el("div", "label", refused
@@ -667,17 +693,13 @@
       }
       if (data.citations.length) div.appendChild(sourcesBlock(data.citations, figuresOf(data.calculation)));
     }
-    if (data.trace) div.appendChild(traceBlock(data.trace));
+    if (data.trace) div.appendChild(traceBlock(data.trace, data.cached));
     addMsg(div);
   }
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const question = questionEl.value.trim();
-    const context = ctxwrap.hidden ? "" : contextEl.value.trim();
-    if (!question) return;
-    bubble(question, "q");
-    questionEl.value = "";
+  async function ask(question, context) {
+    chat.pending = { question, context };
+    save();
     send.disabled = true;
     const progress = progressCard();
     try {
@@ -688,6 +710,7 @@
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        chat.pending = null;
         bubble(typeof data.detail === "string" ? data.detail : "Invalid request.", "refused", "Not sent");
         return;
       }
@@ -707,26 +730,61 @@
           if (!line) continue;
           const msg = JSON.parse(line);
           if (msg.step) {
-            progress.step(msg.text);
+            progress.step(msg.text, msg.step);
           } else if (msg.result) {
             progress.close();
+            chat.pending = null;
             showAnswer(msg.result, question, !!context);
             finished = true;
           } else if (msg.error) {
             progress.close();
+            chat.pending = null;
             bubble(msg.error, "refused", "Error");
             finished = true;
           }
         }
       }
-      if (!finished) bubble("The connection closed early. Please try again.", "refused", "Error");
+      if (!finished) {
+        chat.pending = null;
+        bubble("The connection closed early. Please try again.", "refused", "Error");
+      }
     } catch (err) {
-      bubble("Network error. Please try again.", "refused", "Error");
+      // Leaving the page aborts the request: keep it pending so it resumes on return.
+      if (document.visibilityState !== "hidden" && !leaving) {
+        chat.pending = null;
+        bubble("Network error. Please try again.", "refused", "Error");
+      }
     } finally {
       progress.close();
       send.disabled = false;
+      save();
     }
+  }
+
+  let leaving = false;
+  window.addEventListener("pagehide", () => { leaving = true; });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const question = questionEl.value.trim();
+    const context = ctxwrap.hidden ? "" : contextEl.value.trim();
+    if (!question) return;
+    bubble(question, "q");
+    questionEl.value = "";
+    ask(question, context);
   });
+
+  // Restore this tab's conversation, then resume a question left unanswered.
+  if (chat.items.length) {
+    replaying = true;
+    for (const item of chat.items) {
+      if (item.t === "a") showAnswer(item.data, item.question, item.hadContext);
+      else bubble(item.text, item.cls, item.label || undefined);
+    }
+    replaying = false;
+    log.scrollTop = log.scrollHeight;
+  }
+  if (chat.pending) ask(chat.pending.question, chat.pending.context);
 </script>
 </body>
 </html>

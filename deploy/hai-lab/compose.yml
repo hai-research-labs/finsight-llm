@@ -86,8 +86,12 @@ services:
       FINSIGHT_BACKEND: llamaserver
       FINSIGHT_LLAMA_SERVER_URL: http://llama:8080
       FINSIGHT_QDRANT_URL: http://qdrant:6333
+    volumes:
+      # All-time question counts for the Performance page survive releases.
+      - finsight_state:/app/state
 
 volumes:
+  finsight_state:
   caddy_data:
   caddy_config:
   llama_models:

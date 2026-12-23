@@ -248,6 +248,16 @@ def test_retriever_falls_back_when_year_missing(index: HybridIndex) -> None:
     assert r.retrieve("iPhone sales", Filters(ticker="AAPL", year=2019)) == []  # explicit filter
 
 
+def test_retriever_uses_latest_filing_when_no_year_is_named(index: HybridIndex) -> None:
+    r = LibraryRetriever(index, min_similarity=0.0)
+    assert r.latest_year("MSFT") == 2023
+    passages = r.retrieve("How fast did Microsoft Azure revenue grow?", None)
+    assert passages and all(p.source.startswith("MSFT 10-K FY2023") for p in passages)
+    # A named year still wins.
+    passages = r.retrieve("How fast did Microsoft Azure revenue grow in 2022?", None)
+    assert passages and passages[0].source.startswith("MSFT 10-K FY2022")
+
+
 def test_retriever_needs_a_company(index: HybridIndex) -> None:
     # Without a company the passages would belong to an arbitrary filing.
     r = LibraryRetriever(index, min_similarity=0.0)

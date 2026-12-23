@@ -448,6 +448,17 @@
   </div>
   <p class="muted">Fine-tuned versus control: <i>p</i> = 2&times;10<sup>&minus;19</sup>; versus the released model: <i>p</i> = 8&times;10<sup>&minus;8</sup>; versus Gemma 4 E4B: <i>p</i> = 0.85, a tie in accuracy with three times fewer invented figures (<i>p</i> = 3&times;10<sup>&minus;6</sup>).</p>
 
+  <div class="card callout" id="why-e2b">
+    <p><b>Why Gemma 4 E2B, not Qwen3 4B, although Qwen3 4B scored higher before training.</b></p>
+    <ol>
+      <li><b>A weakness that training can fix.</b> Qwen3 4B already calculated well (calculation 78%, multi-step 59%), so a fine-tune would have had little to add. Gemma 4 E2B read single values almost as well (lookup 85% versus 87%) but solved only 16% of multi-step questions. Fine-tuning raised its multi-step score from 48 to 61 of 83.</li>
+      <li><b>Speed on a processor.</b> Gemma 4 E2B has about half the effective parameters of Qwen3 4B. Reading the prompt (prefill) is about 90% of the answer time on the server, and its cost grows roughly with model size.</li>
+      <li><b>The answer format.</b> The calculator check needs the show-your-work format. Qwen3 4B largely ignored it (416 &rarr; 414 correct); Gemma 4 E2B followed it (317 &rarr; 365).</li>
+      <li><b>The result.</b> Fine-tuned Gemma 4 E2B: 429 correct of 530; untrained Qwen3 4B with its better prompt (plain): 416 (<i>p</i> = 0.25, a tie), with 13 versus 19 invented answers, at the speed of the smaller model.</li>
+    </ol>
+    <p class="muted">Not tested: a fine-tuned Qwen3 4B. It fits the same 8 GB card and might score higher; this is a planned follow-up experiment.</p>
+  </div>
+
   <h3>4. Earlier fine-tunes of Llama 3.2 3B</h3>
   <div class="card tbl scroll">
     <table class="abl">

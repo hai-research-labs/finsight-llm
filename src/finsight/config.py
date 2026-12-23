@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # Answers kept in memory for repeated questions (0 = off). A CPU answer takes
     # ~20 s; decoding is greedy (temperature 0), so a repeat gets the same answer.
     answer_cache_size: int = 256
+    # All-time question counts for the Performance page ("All visitors"), kept on
+    # a volume so they survive releases. Empty: counted since start only.
+    metrics_file: Path | None = None
 
 
 @lru_cache
