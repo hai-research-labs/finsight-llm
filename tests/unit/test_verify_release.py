@@ -47,31 +47,69 @@ def test_gives_up_when_commit_never_appears(
     assert not vr.wait_for_commit("https://x", "new", timeout_s=0, poll_s=0)
 
 
-def _fake_post(advice: dict[str, Any], real: dict[str, Any]) -> Any:
+GOOD = {
+    "answer": "Total net sales, fiscal year 2026: $478,834 million [Source 1]",
+    "refused": False,
+    "citations": [{"tag": "Source 1"}],
+    "latency_ms": 21000,
+}
+ADVICE = {"refused": True, "reason": "investment_advice"}
+
+
+def _fake_post(advice: dict[str, Any], real: dict[str, Any] | Exception | list[Any]) -> Any:
+    replies = real if isinstance(real, list) else [real]
+
     def post(url: str, body: dict[str, Any], timeout: float = 300) -> dict[str, Any]:
-        return advice if "buy" in body["question"] else real
+        if "buy" in body["question"]:
+            return advice
+        r = replies.pop(0) if len(replies) > 1 else replies[0]
+        if isinstance(r, Exception):
+            raise r
+        return dict(r)
 
     return post
 
 
+def _http(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://x/ask", code, "error", {}, None)  # type: ignore[arg-type]
+
+
 def test_answers_pass(vr: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        vr,
-        "_post",
-        _fake_post({"refused": True, "reason": "investment_advice"}, {"answer": "Risks: ..."}),
-    )
+    monkeypatch.setattr(vr, "_post", _fake_post(ADVICE, GOOD))
     assert vr.check_answers("https://x")
 
 
 def test_advice_not_refused_fails(vr: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        vr, "_post", _fake_post({"refused": False, "answer": "Buy!"}, {"answer": "Risks"})
-    )
+    monkeypatch.setattr(vr, "_post", _fake_post({"refused": False, "answer": "Buy!"}, GOOD))
     assert not vr.check_answers("https://x")
 
 
-def test_empty_answer_fails(vr: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        vr, "_post", _fake_post({"refused": True, "reason": "investment_advice"}, {"answer": ""})
-    )
+@pytest.mark.parametrize(
+    "real",
+    [
+        {**GOOD, "answer": ""},
+        # Issue #21: a refusal used to pass because it is a non-empty answer.
+        {**GOOD, "refused": True, "answer": "Insufficient verified data.", "citations": []},
+        {**GOOD, "citations": []},
+        {**GOOD, "answer": "Total net sales were $999 million [Source 1]"},
+    ],
+    ids=["empty", "refused", "no-citation", "wrong-figure"],
+)
+def test_bad_real_answer_fails(
+    vr: ModuleType, monkeypatch: pytest.MonkeyPatch, real: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(vr, "_post", _fake_post(ADVICE, real))
     assert not vr.check_answers("https://x")
+
+
+def test_cold_start_gateway_timeout_is_retried(
+    vr: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vr, "_post", _fake_post(ADVICE, [_http(504), _http(503), GOOD]))
+    assert vr.check_answers("https://x", wait_s=0)
+
+
+def test_other_http_errors_are_not_retried(vr: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vr, "_post", _fake_post(ADVICE, [_http(500), GOOD]))
+    with pytest.raises(urllib.error.HTTPError):
+        vr.check_answers("https://x", wait_s=0)

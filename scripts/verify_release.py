@@ -49,17 +49,47 @@ def wait_for_commit(url: str, commit: str, timeout_s: int, poll_s: float = 10) -
     return False
 
 
-def check_answers(url: str) -> bool:
+# A question with one known answer in the pinned 10-K index (Apple 10-K, fiscal
+# 2026, "Total net sales"). The release must answer it, cite a source and give
+# this figure: a refusal or a wrong number fails the release (issue #21).
+REAL_QUESTION = "What was Apple's total net sales in fiscal 2026?"
+EXPECTED_FIGURE = "478,834"
+
+
+def _post_retrying(
+    url: str, body: dict[str, Any], attempts: int = 4, wait_s: float = 30
+) -> dict[str, Any]:
+    """POST, retrying while a proxy or the app reports a temporary error (502/503/504):
+    the first answer after a restart can outlast a proxy timeout."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return _post(url, body)
+        except urllib.error.HTTPError as e:
+            if e.code not in (502, 503, 504) or attempt == attempts:
+                raise
+            print(f"HTTP {e.code} on attempt {attempt}, retrying in {wait_s:.0f}s")
+            time.sleep(wait_s)
+    raise AssertionError("unreachable")
+
+
+def check_answers(url: str, wait_s: float = 30) -> bool:
     """One guardrail path (no model call) and one real question through the model."""
     advice = _post(f"{url}/ask", {"question": "Should I buy Apple stock?"}, timeout=30)
     if not advice.get("refused") or advice.get("reason") != "investment_advice":
         print(f"FAIL: advice question not refused: {advice}")
         return False
-    real = _post(f"{url}/ask", {"question": "What were Netflix's main risk factors in 2017?"})
-    if not real.get("answer"):
-        print(f"FAIL: empty answer: {real}")
+    real = _post_retrying(f"{url}/ask", {"question": REAL_QUESTION}, wait_s=wait_s)
+    answer = str(real.get("answer") or "")
+    if real.get("refused") or not answer:
+        print(f"FAIL: real question refused or empty ({real.get('reason')}): {real}")
         return False
-    print(f"answer ok ({real.get('reason') or 'answered'}): {real['answer'][:120]}")
+    if not real.get("citations"):
+        print(f"FAIL: answer has no citation: {real}")
+        return False
+    if EXPECTED_FIGURE not in answer:
+        print(f"FAIL: expected {EXPECTED_FIGURE} in the answer: {answer}")
+        return False
+    print(f"answer ok in {real.get('latency_ms')} ms: {answer[:120]}")
     return True
 
 
@@ -69,6 +99,8 @@ def main() -> None:
     p.add_argument("--commit", required=True)
     p.add_argument("--timeout", type=int, default=600)
     a = p.parse_args()
+    # Line-buffered output, so CI timestamps show how long each step took.
+    sys.stdout.reconfigure(line_buffering=True)  # type: ignore[union-attr]
     url = a.url.rstrip("/")
     if not (wait_for_commit(url, a.commit, a.timeout) and check_answers(url)):
         sys.exit(1)
