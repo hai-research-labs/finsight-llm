@@ -44,6 +44,12 @@ services:
     depends_on:
       llama:
         condition: service_healthy
+    # Server-only settings kept out of git, e.g. FINSIGHT_SEC_EDGAR_USER_AGENT
+    # (SEC requires a contact email to download filings). release.sh rewrites
+    # .env on every release, so these live in finsight.env, created once by hand.
+    env_file:
+      - path: ./finsight.env
+        required: false
     environment:
       FINSIGHT_BACKEND: llamaserver
       FINSIGHT_LLAMA_SERVER_URL: http://llama:8080

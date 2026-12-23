@@ -124,7 +124,7 @@ class AnswerService:
             step("search", "Reading the pasted text")
             passages = split_context(req.context)
         else:
-            step("search", "Searching the 10-K library")
+            step("search", "Searching the annual reports")
             passages = self.retriever.retrieve(req.question, req.filters)
         if not passages:
             no_src = Verdict(False, Reason.NO_SOURCES)

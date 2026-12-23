@@ -11,7 +11,9 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from importlib.resources import files
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -20,7 +22,7 @@ from finsight import __version__
 from finsight.config import Settings, get_settings
 from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
-from finsight.schemas import AskRequest, AskResponse
+from finsight.schemas import AddCompanyRequest, AskRequest, AskResponse
 from finsight.service import (
     AnswerService,
     NoRetriever,
@@ -28,6 +30,9 @@ from finsight.service import (
     StepCallback,
     library_contents,
 )
+
+if TYPE_CHECKING:
+    from finsight.rag.live import CompanyLoader
 
 log = logging.getLogger("finsight")
 
@@ -48,15 +53,18 @@ def build_retriever(settings: Settings) -> Retriever:
         log.warning("no 10-K library at %s: pasted context only", settings.library_dir)
         return NoRetriever()
     from finsight.rag.index import FastEmbedder, HybridIndex
+    from finsight.rag.live import CompositeIndex
     from finsight.rag.retriever import LibraryRetriever, make_reranker
 
-    index = HybridIndex.load(settings.library_dir, FastEmbedder())
-    log.info("10-K library loaded: %d chunks", len(index.chunks))
+    base = HybridIndex.load(settings.library_dir, FastEmbedder())
+    log.info("10-K library loaded: %d chunks", len(base.chunks))
+    # Companies added at run time by ticker are searched next to the built library.
+    index = CompositeIndex(base)
     reranker = make_reranker(settings.rerank_model)
     if reranker:
         log.info("reranker: %s over %d candidates", reranker.name, settings.rerank_candidates)
     return LibraryRetriever(
-        index,
+        index,  # type: ignore[arg-type]
         k=settings.retrieval_k,
         min_similarity=settings.min_similarity,
         reranker=reranker,
@@ -70,6 +78,26 @@ def build_retriever(settings: Settings) -> Retriever:
 #     The RAG stage replaces this with the EDGAR library retriever."""
 #     log.info("no 10-K library in this version: pasted context only")
 #     return NoRetriever()
+
+
+def build_loader(settings: Settings, retriever: Retriever) -> CompanyLoader | None:
+    """Live company loading needs the built library and an SEC User-Agent."""
+    from finsight.rag.live import CompanyLoader, CompositeIndex
+
+    index = getattr(retriever, "index", None)
+    if not settings.sec_edgar_user_agent or not isinstance(index, CompositeIndex):
+        log.info("adding companies by ticker: off")
+        return None
+    if "@" not in settings.sec_edgar_user_agent:
+        # SEC rejects anonymous clients; say so at startup instead of failing every load.
+        log.warning("adding companies by ticker: off (SEC_EDGAR_USER_AGENT needs an email)")
+        return None
+    from finsight.rag.edgar import EdgarClient
+
+    user_agent = settings.sec_edgar_user_agent
+    return CompanyLoader(
+        index, lambda: EdgarClient(user_agent), max_companies=settings.max_added_companies
+    )
 
 
 def create_app(
@@ -91,6 +119,7 @@ def create_app(
             cache_size=settings.answer_cache_size,
         )
         log.info("model ready: %s", model.name)
+        app.state.loader = build_loader(settings, app.state.service.retriever)
         yield
 
     app = FastAPI(
@@ -101,6 +130,7 @@ def create_app(
         redoc_url=None,
     )
     limiter = RateLimiter(settings.rate_limit_per_minute)
+    load_limiter = RateLimiter(settings.company_loads_per_hour, window_s=3600)
     gate = GenerationGate(settings.max_concurrent_generations, settings.max_queued_requests)
     page = files("finsight").joinpath("static/index.html").read_text(encoding="utf-8")
 
@@ -171,6 +201,46 @@ def create_app(
             result.latency_ms,
         )
         return result
+
+    def loader_of(request: Request) -> CompanyLoader:
+        loader: CompanyLoader | None = getattr(request.app.state, "loader", None)
+        if loader is None:
+            raise HTTPException(status_code=503, detail="Adding companies is not enabled here.")
+        return loader
+
+    @app.get("/companies")
+    def companies_feature(request: Request) -> dict[str, object]:
+        """Whether visitors can add a company by ticker on this deployment."""
+        return {"enabled": getattr(request.app.state, "loader", None) is not None}
+
+    @app.post("/companies", status_code=202)
+    def add_company(body: AddCompanyRequest, request: Request) -> dict[str, object]:
+        """Start loading the latest 10-K of `ticker` from SEC EDGAR; poll
+        GET /companies/{ticker} until state is "ready" or "failed"."""
+        from finsight.rag.live import LoaderBusy
+
+        loader = loader_of(request)
+        ticker = body.ticker.upper()
+        if not loader.would_start(ticker):
+            return asdict(loader.status(ticker))  # type: ignore[arg-type]
+        client = request.client.host if request.client else "unknown"
+        if not load_limiter.allow(client):
+            raise HTTPException(
+                status_code=429,
+                detail="You can add a few companies per hour. Please try again later.",
+                headers={"Retry-After": str(load_limiter.retry_after(client))},
+            )
+        try:
+            return asdict(loader.request(ticker))
+        except LoaderBusy as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    @app.get("/companies/{ticker}")
+    def company_status(ticker: str, request: Request) -> dict[str, object]:
+        status = loader_of(request).status(ticker)
+        if status is None:
+            raise HTTPException(status_code=404, detail="This company has not been requested.")
+        return asdict(status)
 
     @app.post("/ask", response_model=AskResponse)
     async def ask(req: AskRequest, request: Request) -> AskResponse:

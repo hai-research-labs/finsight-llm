@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Ask questions about SEC 10-K filings. A small fine-tuned model answers with cited sources, and every number is checked before it is shown.">
-<title>finsight-llm · verified answers from SEC 10-K filings</title>
+<title>finsight-llm · ask a company's annual report, check every answer</title>
 <style>
   :root {
     --bg:#f6f7f9; --card:#fff; --fg:#16181d; --muted:#5f6673; --line:#e2e5ea;
@@ -101,41 +101,71 @@
     .q { max-width:100%; }
     form { position:static; box-shadow:none; }
   }
+
+  .hero { padding:18px 0 8px; }
+  .hero h1 { font-size:30px; line-height:1.2; letter-spacing:-.02em; margin:0 0 8px; }
+  .hero p { font-size:16.5px; color:var(--muted); margin:0 0 6px; max-width:680px; }
+  .brand { font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); margin-bottom:10px; }
+  form.top { position:static; margin:18px 0 8px; box-shadow:0 4px 18px rgba(0,0,0,.06); }
+  .examples { margin:10px 0 22px; }
+  h2 { font-size:19px; margin:34px 0 4px; letter-spacing:-.01em; }
+  .lead { color:var(--muted); margin:0 0 14px; font-size:14.5px; }
+  .ways { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
+  .way { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 15px; font-size:14px; display:flex; flex-direction:column; gap:6px; }
+  .way h3 { font-size:15px; margin:0; }
+  .way .num { font-size:12px; font-weight:700; color:var(--accent); }
+  .tag { align-self:flex-start; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent); }
+  .way button.link { font:inherit; font-size:13.5px; background:none; border:0; padding:0; color:var(--accent); cursor:pointer; text-align:left; }
+  .addform { display:flex; gap:6px; position:static; padding:0; border:0; box-shadow:none; background:none; }
+  .addform[hidden] { display:none; }
+  .addform input { text-transform:uppercase; }
+  button.send.small { padding:7px 14px; font-size:13.5px; }
+  .addstatus { font-size:13px; color:var(--muted); }
+  .addstatus.ok { color:var(--ok); }
+  .addstatus.bad { color:var(--warn); }
+  .addstatus button { font:inherit; background:none; border:0; padding:0; color:var(--accent); cursor:pointer; text-decoration:underline; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .cols .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; font-size:14px; }
+  .cols h3 { font-size:14.5px; margin:2px 0 6px; }
+  .cols ul { margin:0; padding-left:18px; }
+  .cols li { margin:4px 0; }
+  .yes h3 { color:var(--ok); }
+  .no h3 { color:var(--warn); }
+  .steps4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; counter-reset:s; }
+  .steps4 div { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; font-size:13.5px; }
+  .steps4 b { display:block; margin-bottom:3px; }
+  .steps4 b::before { counter-increment:s; content:counter(s) ". "; color:var(--accent); }
+  #libpanel { margin-top:12px; }
+  .small { font-size:12px; color:var(--muted); line-height:1.65; }
+  footer { border-top:1px solid var(--line); padding-top:16px; margin-top:36px; }
+  footer p { margin:0 0 8px; }
+  @media (max-width:760px) {
+    .ways, .cols, .steps4 { grid-template-columns:1fr; }
+    .hero h1 { font-size:24px; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <h1>finsight<span>-llm</span></h1>
-    <p class="tagline">Questions about SEC 10-K annual reports, answered from the filings, with every number cited and checked.</p>
-    <ul class="facts">
-      <li>Gemma 4 E2B, fine-tuned on one 8 GB laptop GPU</li>
-      <li>Runs on a 2-CPU cloud server</li>
-      <li>Arithmetic recomputed by a calculator</li>
-      <li>Refuses when the filing does not say</li>
-    </ul>
-  </header>
+  <section class="hero">
+    <div class="brand">finsight</div>
+    <h1>Ask questions about a company&rsquo;s annual report, and check every answer.</h1>
+    <p>Every US public company files an annual report with the SEC, called a 10-K: revenue, profit, debt, risks, all in a document of 100+ pages. Ask a question in plain English and get a short answer that shows <b>where each number comes from</b>. Any calculation is redone by a calculator, not the AI.</p>
+  </section>
 
-  <details class="panel">
-    <summary>How an answer is made</summary>
-    <div class="body">
-      <ol class="how">
-        <li><b>Search.</b> The question is matched against the indexed 10-K filings (keyword and meaning search combined), and the four best passages are kept.</li>
-        <li><b>Read and write.</b> The model reads those passages and writes a short answer. For a calculation it lists its inputs, each with the passage it came from, and the formula.</li>
-        <li><b>Check.</b> Each number must appear in the passage it cites, and the formula is recomputed by a calculator, not by the model. An answer that fails a check is replaced by a refusal.</li>
-        <li><b>Show.</b> Only a checked answer is displayed, with its sources. This is why an answer takes about 15&ndash;25 s on this small server.</li>
-      </ol>
-      <p class="muted">Not investment advice: questions asking what to buy or sell are declined.</p>
+  <form id="ask" class="top">
+    <div class="row">
+      <input id="question" maxlength="1000" placeholder="e.g. What was Apple's total net sales in fiscal 2026?" required autocomplete="off" aria-label="Your question">
+      <button id="send" class="send" type="submit">Ask</button>
     </div>
-  </details>
-
-  <details class="panel" id="libpanel">
-    <summary id="libsummary">Filings in the library</summary>
-    <div class="body">
-      <span class="muted">Click a company to start a question about it.</span>
-      <div id="companies"></div>
+    <div id="ctxwrap" hidden>
+      <textarea id="context" maxlength="12000" placeholder="Paste a section of an annual report (up to 12,000 characters). The answer will use only this text."></textarea>
     </div>
-  </details>
+    <div class="formfoot">
+      <span id="status">A new answer takes about 15&ndash;25 seconds; a repeated question is instant.</span>
+      <button type="button" id="ctxtoggle">Paste my own report text</button>
+    </div>
+  </form>
 
   <div class="examples" id="examples">
     <span>Try:</span>
@@ -147,25 +177,75 @@
 
   <div id="log" aria-live="polite"></div>
 
-  <form id="ask">
-    <div class="row">
-      <input id="question" maxlength="1000" placeholder="Ask about a company in the library, e.g. What was Apple's total net sales in fiscal 2026?" required autocomplete="off">
-      <button id="send" class="send" type="submit">Ask</button>
+  <h2>Three ways to use it</h2>
+  <p class="lead">Start with the companies already loaded, bring your own, or let your AI assistant call it.</p>
+  <div class="ways">
+    <div class="way">
+      <span class="num">1</span>
+      <h3>Ask about a loaded company</h3>
+      <span>Annual reports of <span id="libcount">several well-known companies</span> are ready to search. Pick one to start a question.</span>
+      <button type="button" class="link" id="showcompanies">See the companies &darr;</button>
     </div>
-    <div id="ctxwrap" hidden>
-      <textarea id="context" maxlength="12000" placeholder="Paste a 10-K excerpt (up to 12,000 characters). The answer will use only this text."></textarea>
+    <div class="way" id="addway">
+      <span class="num">2</span>
+      <h3>Bring your own company</h3>
+      <span id="addintro">Paste a section of any annual report into the box above and the answer will come from that text only.</span>
+      <form id="addform" class="addform" hidden>
+        <input id="ticker" maxlength="10" placeholder="Ticker, e.g. TSLA" autocomplete="off" aria-label="Stock ticker">
+        <button id="addbtn" type="submit" class="send small">Load</button>
+      </form>
+      <span id="addstatus" class="addstatus" aria-live="polite"></span>
     </div>
-    <div class="formfoot">
-      <span id="status">New answers take about 15&ndash;25 s; repeated questions are instant.</span>
-      <button type="button" id="ctxtoggle">Answer from my own excerpt</button>
+    <div class="way">
+      <span class="num">3</span>
+      <h3>Use it from your AI assistant</h3>
+      <span>The same checked answers are available as tools over MCP (Model Context Protocol), the standard way for assistants such as Claude to call outside services.</span>
+      <span class="tag">Coming next: connect from Claude</span>
     </div>
-  </form>
+  </div>
+
+  <details class="panel" id="libpanel">
+    <summary id="libsummary">Companies already loaded</summary>
+    <div class="body">
+      <span class="muted">Each entry is one company and the fiscal years of its annual reports. Click one to start a question.</span>
+      <div id="companies"></div>
+    </div>
+  </details>
+
+  <h2>How an answer is made</h2>
+  <p class="lead">An answer is shown only after it passes the checks.</p>
+  <div class="steps4">
+    <div><b>Find</b>The four passages of the report that best match the question are retrieved.</div>
+    <div><b>Read and write</b>A small AI model reads them and writes a short answer, naming the passage behind each number.</div>
+    <div><b>Check</b>Every number must appear in the passage it names; any formula is recomputed by a calculator.</div>
+    <div><b>Show or decline</b>A checked answer is shown with its sources. Otherwise you are told why it was declined.</div>
+  </div>
+
+  <h2>What to expect</h2>
+  <div class="cols">
+    <div class="card yes">
+      <h3>It will</h3>
+      <ul>
+        <li>Find reported figures: revenue, net income, cash, debt, segments.</li>
+        <li>Calculate ratios and growth from reported figures, showing its inputs.</li>
+        <li>Summarise text such as risk factors, with the passage it used.</li>
+        <li>Say &ldquo;not answered&rdquo; when the report does not support an answer.</li>
+      </ul>
+    </div>
+    <div class="card no">
+      <h3>It won&rsquo;t</h3>
+      <ul>
+        <li>Give investment advice or say what to buy or sell.</li>
+        <li>Answer from news, share prices or anything outside the report.</li>
+        <li>Guess a number it cannot find in the passages.</li>
+        <li>Answer topics unrelated to company reports.</li>
+      </ul>
+    </div>
+  </div>
 
   <footer>
-    Built by Yoga Suhas as an independent project: retrieval over 10-K filings, a fine-tuned small model, a calculator and guardrails, served with FastAPI and llama.cpp on AWS.
-    <a href="https://github.com/hai-research-labs/finsight-llm">Source code</a> ·
-    <a href="https://github.com/hai-research-labs/finsight-llm/blob/main/docs/engineering-log.md">Engineering log</a> ·
-    <a href="/docs">API docs</a>
+    <p class="small"><b>Limitations.</b> Answers come only from annual reports (10-K) that are loaded, so quarterly results and recent events are not covered. The search sometimes misses the right passage, in which case the answer is declined rather than guessed. The model is small (Gemma 4 E2B, 2 billion active parameters, fine-tuned on one laptop GPU) and runs on a 2-CPU server, so answers take 15&ndash;25 seconds and only one question is processed at a time. Questions are rate-limited per visitor. Nothing here is investment advice.</p>
+    <p class="small">An independent project by Yoga Suhas. <a href="https://github.com/hai-research-labs/finsight-llm">Source code</a> &middot; <a href="https://github.com/hai-research-labs/finsight-llm/blob/main/docs/engineering-log.md">Engineering log</a> &middot; <a href="/docs">API for developers</a></p>
   </footer>
 </main>
 <script>
@@ -209,26 +289,34 @@
     if (!send.disabled) form.requestSubmit();
   }
 
+  document.getElementById("showcompanies").addEventListener("click", () => {
+    const panel = document.getElementById("libpanel");
+    panel.open = true;
+    panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
   for (const chip of document.querySelectorAll("#examples .chip")) {
     chip.addEventListener("click", () => ask(chip.textContent));
   }
 
   ctxtoggle.addEventListener("click", () => {
     ctxwrap.hidden = !ctxwrap.hidden;
-    ctxtoggle.textContent = ctxwrap.hidden ? "Answer from my own excerpt" : "Search the library instead";
+    ctxtoggle.textContent = ctxwrap.hidden ? "Paste my own report text" : "Search the loaded reports instead";
     if (ctxwrap.hidden) contextEl.value = ""; else contextEl.focus();
   });
 
-  fetch("/library").then(r => r.json()).then(items => {
+  function loadLibrary() { return fetch("/library").then(r => r.json()).then(items => {
     const box = document.getElementById("companies");
+    box.replaceChildren();
     const summary = document.getElementById("libsummary");
     if (!items.length) {
-      summary.textContent = "No 10-K library loaded: paste an excerpt to ask about it";
+      summary.textContent = "No reports loaded: paste report text to ask about it";
       return;
     }
     const years = items.flatMap(i => i.fiscal_years);
-    summary.textContent = "Filings in the library: " + items.length + " companies, fiscal " +
-      Math.min(...years) + "\u2013" + Math.max(...years);
+    summary.textContent = "Companies already loaded: " + items.length + ", annual reports from fiscal " +
+      Math.min(...years) + " to " + Math.max(...years);
+    document.getElementById("libcount").textContent = items.length + " companies";
     for (const i of [...items].sort((a, b) => a.company.localeCompare(b.company))) {
       const b = el("button");
       b.type = "button";
@@ -237,11 +325,81 @@
       const latest = Math.max(...i.fiscal_years);
       b.addEventListener("click", () => {
         questionEl.value = "What was " + i.company + "'s total revenue in fiscal " + latest + "?";
-        questionEl.focus();
+        form.scrollIntoView({ behavior: "smooth", block: "center" });
+        questionEl.focus({ preventScroll: true });
       });
       box.appendChild(b);
     }
+  }).catch(() => {}); }
+  loadLibrary();
+
+  // Bring your own company: ticker -> latest 10-K from SEC EDGAR, indexed on the server.
+  const addform = document.getElementById("addform");
+  const addstatus = document.getElementById("addstatus");
+  const addbtn = document.getElementById("addbtn");
+  const tickerEl = document.getElementById("ticker");
+  fetch("/companies").then(r => r.json()).then(f => {
+    if (!f.enabled) return;
+    document.getElementById("addintro").textContent =
+      "Type the stock ticker of any US listed company. Its latest annual report is downloaded " +
+      "from the SEC and prepared for questions, which takes about one to two minutes.";
+    addform.hidden = false;
   }).catch(() => {});
+
+  function setAddStatus(text, cls) {
+    addstatus.className = "addstatus" + (cls ? " " + cls : "");
+    addstatus.textContent = text;
+  }
+
+  function ready(st) {
+    setAddStatus("Ready: " + st.company + ", fiscal " + st.fiscal_year + ". ", "ok");
+    const go = el("button", "", "Ask about it");
+    go.type = "button";
+    go.addEventListener("click", () => {
+      questionEl.value = "What were " + st.company + "'s total revenues in fiscal " + st.fiscal_year + "?";
+      form.scrollIntoView({ behavior: "smooth", block: "center" });
+      questionEl.focus({ preventScroll: true });
+    });
+    addstatus.appendChild(go);
+    loadLibrary();
+  }
+
+  async function poll(ticker) {
+    for (let i = 0; i < 120; i++) {
+      await new Promise(r => setTimeout(r, 2500));
+      const res = await fetch("/companies/" + encodeURIComponent(ticker));
+      if (!res.ok) break;
+      const st = await res.json();
+      if (st.state === "ready") return ready(st);
+      if (st.state === "failed") return setAddStatus(st.message, "bad");
+      setAddStatus(st.message + "\u2026");
+    }
+    setAddStatus("This is taking longer than expected. Please check again later.", "bad");
+  }
+
+  addform.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ticker = tickerEl.value.trim().toUpperCase();
+    if (!/^[A-Z.\-]{1,10}$/.test(ticker)) return setAddStatus("A ticker is 1-10 letters, e.g. TSLA.", "bad");
+    addbtn.disabled = true;
+    setAddStatus("Starting\u2026");
+    try {
+      const res = await fetch("/companies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticker }),
+      });
+      const st = await res.json().catch(() => ({}));
+      if (!res.ok) return setAddStatus(typeof st.detail === "string" ? st.detail : "Could not start.", "bad");
+      if (st.state === "ready") return ready(st);
+      setAddStatus(st.message + "\u2026");
+      await poll(ticker);
+    } catch (err) {
+      setAddStatus("Network error. Please try again.", "bad");
+    } finally {
+      addbtn.disabled = false;
+    }
+  });
 
   function addMsg(div) {
     log.appendChild(div);

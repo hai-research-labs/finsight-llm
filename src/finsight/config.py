@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     rerank_model: str | None = None
     rerank_candidates: int = 30
     rerank_mode: Literal["replace", "fuse"] = "fuse"
+    # Visitors can add any US listed company by ticker (finsight.rag.live): the
+    # server downloads its latest 10-K from SEC EDGAR. SEC requires a User-Agent
+    # with a contact email; empty = feature off. Set it on the server, not in git.
+    sec_edgar_user_agent: str = ""
+    max_added_companies: int = 20
+    company_loads_per_hour: int = 3
 
     # ---- decoding (shared with evaluation) -----------------------------------
     max_new_tokens: int = 256

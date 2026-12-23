@@ -11,6 +11,10 @@ class Filters(BaseModel):
     year: int | None = Field(default=None, ge=1993, le=2100)
 
 
+class AddCompanyRequest(BaseModel):
+    ticker: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.\-]+$")
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
     context: str | None = Field(
