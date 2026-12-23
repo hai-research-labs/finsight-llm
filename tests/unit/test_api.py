@@ -52,6 +52,7 @@ def test_ask_returns_contract(client: TestClient) -> None:
         "request_id",
         "latency_ms",
         "calculation",
+        "cached",
     }
     assert body["refused"] is False
 
@@ -91,3 +92,37 @@ def test_backend_failure_is_a_503_not_a_500() -> None:
         r = c.post("/ask", json={"question": "What were total net sales?", "context": CTX})
     assert r.status_code == 503
     assert "unavailable" in r.json()["detail"]
+
+
+def test_ask_stream_reports_steps_then_the_checked_answer(client: TestClient) -> None:
+    import json
+
+    r = client.post(
+        "/ask/stream", json={"question": "What were net sales in 2023?", "context": CTX}
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/x-ndjson")
+    lines = [json.loads(line) for line in r.text.splitlines() if line]
+    assert [m["step"] for m in lines[:-1]] == ["search", "generate", "verify"]
+    result = lines[-1]["result"]
+    assert result["refused"] is False and "[Source 1]" in result["answer"]
+
+
+def test_ask_stream_is_rate_limited_like_ask(client: TestClient) -> None:
+    body = {"question": "What were net sales in 2023?", "context": CTX}
+    codes = [client.post("/ask/stream", json=body).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+
+
+def test_ask_stream_reports_model_failure() -> None:
+    import json
+
+    class Broken(FakeLLM):
+        def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
+            raise RuntimeError("llama server down")
+
+    app = create_app(Settings(backend="fake"), llm=Broken(), retriever=NoRetriever())
+    with TestClient(app) as c:
+        r = c.post("/ask/stream", json={"question": "What were net sales?", "context": CTX})
+    last = json.loads(r.text.splitlines()[-1])
+    assert last["status"] == 503 and "unavailable" in last["error"]

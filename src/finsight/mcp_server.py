@@ -48,6 +48,7 @@ def get_service() -> AnswerService:
         params=DecodingParams.from_settings(settings),
         retriever=build_retriever(settings),
         answer_format=settings.answer_format,
+        cache_size=settings.answer_cache_size,
     )
     log.info("finsight MCP ready: %s", service.llm.name)
     return service

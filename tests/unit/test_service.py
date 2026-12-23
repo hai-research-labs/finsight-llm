@@ -142,3 +142,53 @@ def test_plain_lookup_still_uses_the_normal_checks_in_show_work_mode() -> None:
     service = AnswerService(llm=FakeLLM(), answer_format="show_work")
     out = ask(service, "What were total net sales in 2023?")
     assert out["refused"] is False and out["calculation"] is None
+
+
+def test_repeated_question_is_answered_from_the_cache() -> None:
+    llm = FakeLLM()
+    service = AnswerService(llm=llm, cache_size=2)
+    first = service.answer(AskRequest(question="What were total net sales in 2023?", context=CTX))
+    again = service.answer(AskRequest(question="  what were TOTAL net sales in 2023 ", context=CTX))
+    assert len(llm.calls) == 1
+    assert again.cached is True and first.cached is False
+    assert again.answer == first.answer and again.citations == first.citations
+    assert again.request_id != first.request_id
+
+
+def test_cache_is_bounded_and_off_by_default() -> None:
+    llm = FakeLLM()
+    service = AnswerService(llm=llm, cache_size=1)
+    for q in (
+        "What were net sales in 2023?",
+        "How many employees?",
+        "What were net sales in 2023?",
+    ):
+        service.answer(AskRequest(question=q, context=CTX))
+    assert len(llm.calls) == 3  # the first answer was evicted by the second
+
+    llm = FakeLLM()
+    plain = AnswerService(llm=llm)
+    for _ in range(2):
+        plain.answer(AskRequest(question="What were net sales in 2023?", context=CTX))
+    assert len(llm.calls) == 2
+
+
+def test_refusals_before_the_model_are_not_cached_and_report_no_steps() -> None:
+    steps: list[str] = []
+    service = AnswerService(llm=FakeLLM(), cache_size=4)
+    out = service.answer(
+        AskRequest(question="Should I buy Apple stock?", context=CTX),
+        on_step=lambda key, text: steps.append(key),
+    )
+    assert out.refused and steps == []
+    assert len(service._cache) == 0
+
+
+def test_steps_are_reported_in_order() -> None:
+    steps: list[tuple[str, str]] = []
+    AnswerService(llm=FakeLLM()).answer(
+        AskRequest(question="What were total net sales in 2023?", context=CTX),
+        on_step=lambda key, text: steps.append((key, text)),
+    )
+    assert [k for k, _ in steps] == ["search", "generate", "verify"]
+    assert steps[1][1] == "Reading 2 passages and writing the answer"
