@@ -42,7 +42,8 @@ def wait_for_commit(url: str, commit: str, timeout_s: int, poll_s: float = 10) -
                 print(f"health ok: {health}")
                 return True
             print(f"still serving {health.get('commit')}, waiting for {commit}")
-        except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        # OSError covers URLError, timeouts and a reset connection while the app starts.
+        except (OSError, ValueError) as e:
             print(f"health not ready: {e}")
         time.sleep(poll_s)
     print(f"FAIL: not serving {commit} after {timeout_s}s")

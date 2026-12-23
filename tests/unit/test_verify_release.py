@@ -25,6 +25,7 @@ def vr() -> ModuleType:
 def test_waits_until_new_commit_is_served(vr: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     replies: list[Any] = [
         urllib.error.URLError("502 while the app restarts"),
+        ConnectionResetError(104, "reset while the app process starts"),
         {"commit": "old"},
         {"commit": "new"},
     ]
