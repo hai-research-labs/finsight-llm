@@ -6,7 +6,8 @@ even when the report holds the answer. Two narrow rules, both shown to the user:
 
 1. Spelling. A word that is not a known word is replaced by the closest finance term
    when the two are very similar (difflib ratio >= 0.85, same first letter, length
-   within one letter, so "Costco" does not become "cost"). Company names in the
+   within one letter, so "Costco" does not become "cost"), or when it is the start
+   of exactly one term and at least half of it ("reve" -> "revenue"). Company names in the
    library are never changed. The answer shows "Interpreted as: ...".
 2. Ambiguity. "margin" alone can mean gross, operating or net margin, which differ
    by tens of percentage points. Instead of guessing, the user is offered the three
@@ -71,12 +72,27 @@ def correct_spelling(
             return word
         match = difflib.get_close_matches(low, targets, n=1, cutoff=0.85)
         if not match or match[0][0] != low[0] or abs(len(match[0]) - len(low)) > 1:
+            done = _completion(low)
+            match = [done] if done else []
+        if not match:
             return word
         changes.append((word, match[0]))
         return match[0]
 
     fixed = _WORD.sub(fix, question)
     return fixed, changes
+
+
+def _completion(word: str) -> str | None:
+    """A cut-off finance term ("reve", "reven" -> "revenue"): the word starts one
+    term, and its singular and plural, only, and is at least half of it."""
+    found = sorted((t for t in FINANCE_TERMS if t.startswith(word) and t != word), key=len)
+    if not found or 2 * len(word) < len(found[0]):
+        return None
+    base = found[0]
+    if any(t not in (base + "s", base + "es") for t in found[1:]):
+        return None  # "oper" -> operating or operations: do not guess
+    return base
 
 
 def clarify_margin(question: str) -> list[str]:

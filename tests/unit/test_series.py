@@ -123,6 +123,18 @@ def test_match_needs_one_known_company() -> None:
     assert s.match("Revenue of Nike from 2018 to 2021") is None
 
 
+def test_one_year_not_held_is_answered_from_sec_figures() -> None:
+    held = {"WMT": {2026}, "AAPL": {2026}}
+    s = SeriesLookup(FakeEdgar, lambda: {"WMT": "Walmart Inc.", "AAPL": "Apple Inc."}, lambda: held)
+    q = s.match("apple revenue in 2017")
+    assert q is not None and (q.ticker, q.start, q.end) == ("AAPL", 2017, 2017)
+    # The FY2026 report covers 2026 and 2025: those go to the report, as before.
+    assert s.match("apple revenue in 2025") is None
+    assert s.match("apple revenue in 2026") is None
+    assert s.match("Apple's gross margin in 2017") is None  # not a single XBRL item
+    assert lookup().match("apple revenue in 2017") is None  # no year list: off
+
+
 def test_facts_are_cached() -> None:
     s = lookup()
     FakeEdgar.calls = 0

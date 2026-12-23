@@ -17,6 +17,8 @@ NAMES = name_words(["Apple Inc.", "AAPL", "Marinus Pharmaceuticals", "Boeing"])
         ("Microsoft operatng incme 2024", "Microsoft operating income 2024"),
         ("How much went to reserch and developmnt?", "How much went to research and development?"),
         ("What were the dividents?", "What were the dividends?"),
+        ("AWK reve from 2020 to 2022", "AWK revenue from 2020 to 2022"),  # cut off
+        ("awk reven 2021", "awk revenue 2021"),
     ],
 )
 def test_misspelt_terms_are_corrected(question: str, expected: str) -> None:
@@ -33,6 +35,7 @@ def test_misspelt_terms_are_corrected(question: str, expected: str) -> None:
         "What does Costco sell?",
         "Who audits Apple and what was their opinion?",
         "What was Marinus Pharmaceuticals' revenue?",  # a company name, not "margin"
+        "What was Apple's oper income?",  # operating or operations: not guessed
     ],
 )
 def test_ordinary_words_and_names_are_left_alone(question: str) -> None:

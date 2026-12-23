@@ -132,7 +132,13 @@ def build_series(settings: Settings, retriever: Retriever) -> SeriesLookup | Non
     def companies() -> dict[str, str]:
         return {str(c["ticker"]): str(c["company"]) for c in library_contents(retriever)}
 
-    return SeriesLookup(lambda: EdgarClient(user_agent), companies)
+    def years() -> dict[str, set[int]]:
+        return {
+            str(c["ticker"]): {int(y) for y in c["fiscal_years"]}  # type: ignore[attr-defined]
+            for c in library_contents(retriever)
+        }
+
+    return SeriesLookup(lambda: EdgarClient(user_agent), companies, years=years)
 
 
 def create_app(
