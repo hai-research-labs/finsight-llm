@@ -45,12 +45,12 @@ jobs:
         id: sha
         run: echo "sha=${{ inputs.sha || github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.sha.outputs.sha }}
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -71,12 +71,12 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         if: steps.exists.outputs.found == 'false'
 
       - name: Build
         if: steps.exists.outputs.found == 'false'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -95,20 +95,9 @@ jobs:
           compose="docker compose -f deploy/hai-lab/compose.yml -f deploy/hai-lab/compose.ci.yml"
           # Waits until the model server is healthy (model download + load), then starts the app.
           timeout 900 $compose up -d llama finsight
-          for i in $(seq 1 60); do
-            curl -fsS localhost:7860/health > health.json 2>/dev/null && break
-            sleep 5
-          done
-          cat health.json
-          test "$(jq -r .commit health.json)" = "$SHA"
-          curl -fsS localhost:7860/ask -H 'Content-Type: application/json' \
-            -d '{"question":"Should I buy Apple stock?"}' > advice.json
-          cat advice.json
-          test "$(jq -r .reason advice.json)" = "investment_advice"
-          curl -fsS --max-time 300 localhost:7860/ask -H 'Content-Type: application/json' \
-            -d '{"question":"What were Netflix main risk factors in 2017?"}' > answer.json
-          cat answer.json
-          test -n "$(jq -r .answer answer.json)"
+          # Same checks as after the release: advice refused, one real answer with
+          # citation and the expected figure (scripts/verify_release.py).
+          python3 scripts/verify_release.py --url http://localhost:7860 --commit "$SHA" --timeout 300
 
       - name: Container logs
         if: failure()
@@ -142,12 +131,12 @@ jobs:
     env:
       SHA: ${{ needs.image.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.image.outputs.sha }}
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
