@@ -89,6 +89,13 @@ class AnswerService:
     )
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
+    def is_stored(self, req: AskRequest) -> bool:
+        """True if this question was answered before and is still in the cache."""
+        if self.cache_size <= 0:
+            return False
+        with self._lock:
+            return _cache_key(req) in self._cache
+
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question. `on_step(key, text)` reports each stage as it
         starts, so a client can show progress during the ~20 s CPU answer.
@@ -160,7 +167,7 @@ class AnswerService:
 
         query = self.series.match(req.question) if self.series and not req.context else None
         if query is not None and self.series is not None:
-            step("search", "Looking up the figures the company filed with the SEC")
+            step("search", "Looking up the company's SEC filings")
             info = None
             with tracer.step("SEC figures", kind="TOOL") as t:
                 try:
@@ -192,7 +199,7 @@ class AnswerService:
                 passages = split_context(req.context)
                 t.detail = f"Pasted text split into {len(passages)} passages"
             else:
-                step("search", "Searching the annual reports")
+                step("search", "Searching the report")
                 passages = self.retriever.retrieve(req.question, req.filters)
                 reports = sorted({p.source.split(",")[0] for p in passages})
                 t.detail = (
@@ -224,11 +231,7 @@ class AnswerService:
         if not verdict.ok:
             return respond(verdict.message, [], verdict)
 
-        step(
-            "generate",
-            f"Reading {len(passages)} passage{'s' if len(passages) != 1 else ''} "
-            "and writing the answer",
-        )
+        step("generate", "Writing the answer")
         messages = build_messages(req.question, sources, self.answer_format)
         with tracer.step("model", kind="LLM") as t:
             generation = self.llm.generate(messages, self.params)
@@ -250,7 +253,7 @@ class AnswerService:
                 t.attributes["llm.token_count.prompt"] = generation.prompt_tokens
             if generation.completion_tokens is not None:
                 t.attributes["llm.token_count.completion"] = generation.completion_tokens
-        step("verify", "Checking the numbers and citations")
+        step("verify", "Checking the answer")
         with tracer.step("answer checks") as t:
             text, out, calculation = _verify(generation.text, sources)
             t.ok = out.ok

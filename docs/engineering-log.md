@@ -4,6 +4,146 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · Live-site fixes: chat across pages, queue position, all-visitor counts
+
+**Symptoms (found on the live site).** (1) Leaving the Assistant page while an answer was
+being written, then coming back, reloaded the page and lost the conversation. (2) With several
+visitors, a question waited silently behind others. (3) A repeated question showed "0 ms"
+as its time. (4) The tip "use the report's own term" was shown for descriptive questions
+("What is the risk with Boeing?"), where it does not help. (5) A question with no year mixed
+passages from several filings (FY2018 and FY2022). (6) The Performance page counted only
+since the last restart, and its "reasons below" pointed to nothing visible.
+
+**Causes and fixes.**
+1. The site has separate pages, so navigation discards the page's memory. The conversation is
+   now kept in `sessionStorage` (this browser tab only, cleared when the tab closes) and
+   redrawn on return; an unfinished question is sent again. On the server the answer no longer
+   stops when the browser disconnects, and an identical question that arrives while the first
+   is still running joins it (*in-flight de-duplication*) instead of queueing a second
+   generation, so the returning visitor receives the original answer.
+2. `GenerationGate.acquire()` keeps a first-come, first-served line and reports
+   "N questions ahead of yours, about X s"; X is N times a moving average of recent answer
+   times. A question answered before skips the line, since it needs no model time.
+3. Stored answers are labelled "answered instantly, asked before".
+4. The tip now depends on the question: descriptive questions are told that descriptions are
+   not answered yet; numeric questions keep the wording tip.
+5. When a question names one company and no year, the search uses that company's latest
+   filing (`LibraryRetriever.latest_year`); a named year still wins.
+6. All-time counts are written to `/app/state/metrics.json` on a Docker volume
+   (`finsight_state`), so "All visitors" survives releases; "Your session" is computed in the
+   browser from the stored conversation. Progress text is plain ("Searching the report",
+   "Writing the answer", "Checking the answer").
+
+**Tests.** 290 unit tests (new: queue order and position, estimate update, totals surviving a
+restart, unreadable state file, latest-filing default). Browser check with a slowed fake
+model: conversation restored after visiting another page, answer delivered once, second
+visitor shown "1 question ahead of yours, about 20 s", repeated question answered at once
+while another was generating.
+
+## 2026-12-23 · Design: an analyst agent with a large orchestrator and the fine-tuned small model as specialist (planned)
+
+**Goal.** Extend finsight from single questions to multi-step analysis, and justify the
+small language model (SLM) inside an agentic system rather than beside it.
+
+**Scope (decided 2026-12-23).** One agent with tools, MCP access and memory, built in
+two phases before release v1.0.0. Phase A: descriptive answers, year-over-year changes, peer
+comparison with a ratio library, follow-up questions, charts, robustness to typos, and a
+screening task. Phase B: 10-Q and 8-K filings, watchlists with "what changed" briefs, and
+exportable memos. Login, multi-tenancy and subscriptions are deferred.
+
+**Reference task.** Portfolio screening: the user gives 10–30 companies and criteria, e.g.
+"Of these 20 retailers, which had falling operating margins for two years and added new
+supply-chain risks in their latest 10-K?" An analyst does this by reading every report; the
+agent returns a memo in which each statement is cited.
+
+**Memory.** *Short-term memory* is the conversation itself, so a follow-up such as "and in
+2024?" inherits the company and the item; long conversations are summarised to fit the
+context window. *Working memory* is the per-task scratchpad: the plan and every tool result
+with its citation. *Long-term memory* stores earlier analyses and pre-computed extractions in
+Qdrant and reuses them like a cache; per-visitor preferences and watchlists are keyed to an
+anonymous browser identifier until accounts exist.
+
+**Division of work.**
+
+| Component | Role | Calls per screening |
+|---|---|---|
+| Large LLM (orchestrator) | Turns the request into a plan, chooses checks per company, handles exceptions, writes the cited memo | a few |
+| Fine-tuned SLM (specialist) | Reads filing passages and extracts cited values and calculations, checked by the calculator and guardrails | one per company per text check |
+| SEC XBRL | Standard figures (revenue, margins, growth) without any model | one per company |
+
+**Why the SLM is justified.** Most tokens are spent reading filing passages (about 2,300 tokens
+per extraction), and a screening needs hundreds of such extractions. These are narrow,
+repetitive tasks on which the fine-tuned SLM was trained and measured (held-out: 429/530
+correct with the right passage; 13 invented numbers vs 39 for a model twice its size). The
+large model handles only planning and writing. The claim is to be measured, not asserted:
+the same task set will be run (a) with the large model only and (b) large model + SLM,
+comparing cost, tokens, time and accuracy.
+
+**Orchestrator provider.** OpenRouter, an OpenAI-compatible API in front of many vendors,
+so the provider is a configuration value. Development uses a pinned free model that supports
+tool calling, with a fallback configured. Free tier at the time of writing: about 20
+requests per minute; about 50 per day on an account without purchased credits, about 1,000
+per day after a one-time purchase of at least $10 of credits (OpenRouter documentation,
+December 2026). The public demo must stop at a daily cap. Some free providers may log
+prompts; acceptable here because all inputs are public SEC filings.
+
+**Latency on the existing 2-vCPU server (no extra cost).**
+
+| Work | Where | Time |
+|---|---|---|
+| Orchestrator calls | OpenRouter | ~10–20 s per screening |
+| Standard figures | SEC XBRL | ~1 s per company |
+| SLM text check, live | 2 CPU cores | ~20 s per call (20 companies ≈ 7 min) |
+| SLM text check, pre-computed | stored results | milliseconds |
+
+Decision: pre-compute a fixed set of text extractions (risk-factor changes, segment drivers,
+guidance) for the built-in companies offline (laptop GPU, under 1 s per answer, or overnight on
+the server) and store them with citations; companies not pre-computed run as background jobs
+with progress and a cache. Target: a 20-company screening in about 20–40 s. A GPU becomes
+necessary only if live text checks at scale are required.
+
+**Engineering requirements.** Bounded plan–act–verify–report loop; step budget, tool allowlist
+and typed tool inputs/outputs; every number verified before it reaches the memo; each run
+traced in Phoenix (plan and every tool call as spans); evaluation on ~30 screening tasks
+(task success, citation correctness, steps, time, cost); exposed through the public MCP
+endpoint so other agents can call it.
+
+## 2026-12-23 · Concurrency and scaling on the 2-vCPU server
+
+**Isolation.** Each question is its own HTTP request; progress and answer stream back only on
+that connection. Users share only the answer cache (identical questions; public data).
+
+**Current behaviour.** Rate limit 10 questions per minute per client (3 company additions per
+hour); one generation at a time; a queue of 4; a further simultaneous request receives HTTP 503
+("busy"). Answers take ~20 s, so the fourth in line waits ~80–100 s.
+
+**Why parallel slots do not help here.** About 90% of an answer is prefill (reading ~2,300
+prompt tokens), which saturates both cores. Two parallel slots on the same cores (llama.cpp
+`--parallel 2`) would each take about twice as long; throughput is unchanged. On a GPU,
+continuous batching processes many requests together and does raise throughput.
+
+**Options, cheapest first.** (1) Show queue position and expected wait (decided: build).
+(2) Less work per question: XBRL path, de-duplicate identical in-flight questions, prompt-prefix
+reuse. (3) 4 vCPU (~$140/month, ~half the time per answer). (4) Replicas of the model server
+(~$70 each). (5) GPU instance g4dn.xlarge (~$380/month, ~1–2 s per answer, batching).
+(6) Serverless GPU (pay per second; 10–30 s cold start). Decision: keep the 2-vCPU server for
+the demo, add queue position, document (3)–(6) as the scaling path.
+
+## 2026-12-23 · Why Gemma 4 E2B and not Qwen3 4B (the strongest untrained model)
+
+1. **A trainable weakness.** Qwen3 4B already calculated well (calculation 78%, multi-step 59%),
+   leaving a fine-tune little to show. Gemma 4 E2B read single values well (lookup 85% vs Qwen
+   87%) but solved 16% of multi-step questions; fine-tuning raised multi-step from 48 to 61 of 83.
+2. **CPU speed.** E2B has about half of Qwen3 4B's effective parameters; prefill time on a CPU
+   grows roughly with model size, and prefill is ~90% of the answer time.
+3. **Format compliance.** The calculator check needs the show-your-work format. Qwen3 4B did not
+   follow it (416 → 414 correct); Gemma did (317 → 365 before training).
+4. **Result.** Fine-tuned E2B 429 vs Qwen3 4B 416 (McNemar p = 0.25, a tie), with 13 vs 19
+   invented numbers, at the smaller model's speed.
+
+**Caveat.** Qwen3 4B was not fine-tuned; it fits the 8 GB card, so a fine-tuned Qwen might score
+higher. This is a candidate follow-up experiment.
+
 ## 2026-12-22 · Multi-year questions from SEC XBRL figures (routing)
 
 **Symptom.** "What was Walmart's total revenue from 2018 to 2026?" was declined

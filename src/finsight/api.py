@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -171,7 +172,7 @@ def create_app(
     limiter = RateLimiter(settings.rate_limit_per_minute)
     load_limiter = RateLimiter(settings.company_loads_per_hour, window_s=3600)
     gate = GenerationGate(settings.max_concurrent_generations, settings.max_queued_requests)
-    metrics = Metrics()
+    metrics = Metrics(state_file=settings.metrics_file)
     static = files("finsight").joinpath("static")
     pages = {
         name: static.joinpath(name).read_text(encoding="utf-8")
@@ -247,8 +248,12 @@ def create_app(
         service: AnswerService = request.app.state.service
         return library_contents(service.retriever)
 
-    def admit(request: Request) -> None:
-        """Rate limit per client, then a bounded queue for the single model."""
+    # Identical questions being answered right now share one answer: a visitor who
+    # leaves the page and comes back, or two visitors asking the same thing,
+    # wait for the running answer instead of queueing a second one.
+    inflight: dict[str, asyncio.Task[AskResponse]] = {}
+
+    def rate_limit(request: Request) -> None:
         client = request.client.host if request.client else "unknown"
         if not limiter.allow(client):
             metrics.record_failure("rate_limited")
@@ -257,6 +262,10 @@ def create_app(
                 detail="Too many questions. Please wait a minute.",
                 headers={"Retry-After": str(limiter.retry_after(client))},
             )
+
+    def admit(request: Request) -> None:
+        """Rate limit per client, then a bounded queue for the single model."""
+        rate_limit(request)
         if not gate.try_enter():
             metrics.record_failure("busy")
             raise HTTPException(status_code=503, detail="Busy. Please try again shortly.")
@@ -265,14 +274,31 @@ def create_app(
         req: AskRequest, request: Request, on_step: StepCallback | None = None
     ) -> AskResponse:
         """Answer off the event loop (generation blocks for seconds). Caller has
-        passed admit() and must call gate.leave() afterwards."""
+        passed admit(); run() leaves the gate itself when the work is done, so a
+        closed browser tab does not free the slot while the model still works."""
+
+        def waiting(ahead: int, eta_s: int) -> None:
+            if on_step is not None:
+                plural = "s" if ahead != 1 else ""
+                on_step("queue", f"{ahead} question{plural} ahead of yours, about {eta_s} s")
+
+        service: AnswerService = request.app.state.service
+        result: AskResponse | None = None
         try:
-            async with gate.semaphore:
-                service: AnswerService = request.app.state.service
+            if service.is_stored(req):
+                # Asked before: no model work, so it does not wait in line.
+                result = await asyncio.to_thread(service.answer, req, on_step)
+                return finish(result)
+            await gate.acquire(waiting)
+            started = time.perf_counter()
+            try:
                 result = await asyncio.wait_for(
                     asyncio.to_thread(service.answer, req, on_step),
                     timeout=settings.request_timeout_s,
                 )
+            finally:
+                fresh = result is not None and not result.cached
+                gate.release(time.perf_counter() - started if fresh else None)
         except TimeoutError as e:
             metrics.record_failure("failed")
             raise HTTPException(status_code=504, detail="The model took too long.") from e
@@ -283,6 +309,12 @@ def create_app(
             raise HTTPException(
                 status_code=503, detail="The model is unavailable. Please try again shortly."
             ) from e
+        finally:
+            gate.leave()
+        assert result is not None
+        return finish(result)
+
+    def finish(result: AskResponse) -> AskResponse:
         metrics.record(result)
         log.info(
             "ask id=%s refused=%s reason=%s cached=%s latency_ms=%d",
@@ -293,6 +325,21 @@ def create_app(
             result.latency_ms,
         )
         return result
+
+    def start(
+        key: str, req: AskRequest, request: Request, on_step: StepCallback | None
+    ) -> asyncio.Task[AskResponse]:
+        task = asyncio.ensure_future(run(req, request, on_step))
+        inflight[key] = task
+
+        def done(t: asyncio.Task[AskResponse]) -> None:
+            if inflight.get(key) is t:
+                del inflight[key]
+            if not t.cancelled():
+                t.exception()  # retrieved here, so an unwatched failure is not logged twice
+
+        task.add_done_callback(done)
+        return task
 
     def loader_of(request: Request) -> CompanyLoader:
         loader: CompanyLoader | None = getattr(request.app.state, "loader", None)
@@ -339,27 +386,39 @@ def create_app(
 
     @app.post("/ask", response_model=AskResponse)
     async def ask(req: AskRequest, request: Request) -> AskResponse:
-        admit(request)
-        try:
-            return await run(req, request)
-        finally:
-            gate.leave()
+        key = req.model_dump_json()
+        task = inflight.get(key)
+        if task is not None:
+            rate_limit(request)
+        else:
+            admit(request)
+            task = start(key, req, request, None)
+        return await asyncio.shield(task)
 
     @app.post("/ask/stream")
     async def ask_stream(req: AskRequest, request: Request) -> StreamingResponse:
         """Same answer as /ask, as newline-delimited JSON: one {"step", "text"}
         line per stage while it works, then {"result": AskResponse} or
         {"error", "status"}. The answer itself is sent only after the guardrails
-        and the calculator have checked it, so nothing unverified is shown."""
-        admit(request)
+        and the calculator have checked it, so nothing unverified is shown.
+        The work continues if the client disconnects; the answer is cached."""
         loop = asyncio.get_running_loop()
         steps: asyncio.Queue[dict[str, str]] = asyncio.Queue()
 
         def on_step(key: str, text: str) -> None:  # runs in the worker thread
             loop.call_soon_threadsafe(steps.put_nowait, {"step": key, "text": text})
 
+        key = req.model_dump_json()
+        task = inflight.get(key)
+        if task is not None:
+            rate_limit(request)
+            steps.put_nowait({"step": "generate", "text": "Writing the answer"})
+        else:
+            admit(request)
+            task = start(key, req, request, on_step)
+
         async def lines() -> AsyncIterator[str]:
-            task = asyncio.ensure_future(run(req, request, on_step))
+            get: asyncio.Future[dict[str, str]] | None = None
             try:
                 while True:
                     get = asyncio.ensure_future(steps.get())
@@ -367,7 +426,6 @@ def create_app(
                     if get in done:
                         yield json.dumps(get.result()) + "\n"
                         continue
-                    get.cancel()
                     break
                 while not steps.empty():
                     yield json.dumps(steps.get_nowait()) + "\n"
@@ -378,7 +436,8 @@ def create_app(
                 else:
                     yield json.dumps({"result": result.model_dump()}) + "\n"
             finally:
-                gate.leave()
+                if get is not None and not get.done():
+                    get.cancel()
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
 

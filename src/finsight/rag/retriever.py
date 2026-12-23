@@ -129,14 +129,34 @@ class LibraryRetriever:
         # return nothing, and the service refuses instead of answering from noise.
         self.min_similarity = min_similarity
 
-    def search(self, question: str, filters: Filters | None, k: int | None = None) -> list[Hit]:
+    def latest_year(self, ticker: str) -> int | None:
+        """The most recent fiscal year held for `ticker`, or None."""
+        catalog = getattr(self.index, "catalog", None)
+        if catalog is not None:
+            entry = catalog().get(ticker)
+            return max(entry[1]) if entry and entry[1] else None
+        years = {c.fiscal_year for c in getattr(self.index, "chunks", ()) if c.ticker == ticker}
+        return max(years) if years else None
+
+    def search(
+        self,
+        question: str,
+        filters: Filters | None,
+        k: int | None = None,
+        latest_by_default: bool = False,
+    ) -> list[Hit]:
         """Ranked hits without the relevance threshold (used by retrieve and by the
-        retrieval evaluation, which needs to see what a larger k would add)."""
+        retrieval evaluation, which needs to see what a larger k would add).
+        With `latest_by_default`, a question about one company that names no year
+        searches that company's latest filing, instead of mixing passages from
+        several years (user test: an undated Apple question cited FY2018 and FY2022)."""
         k = k or self.k
         n = max(k, self.candidates) if self.reranker else k
         tickers = [filters.ticker] if filters and filters.ticker else None
         tickers = tickers or detect_tickers(question, self.index.companies) or None
         year = filters.year if filters and filters.year else detect_year(question)
+        if year is None and latest_by_default and tickers and len(tickers) == 1:
+            year = self.latest_year(tickers[0])
 
         keywords = expand_keywords(question)
         boost = self.table_boost if wants_figures(question) else 0.0
@@ -169,7 +189,7 @@ class LibraryRetriever:
         # Return nothing, so the user is asked to name a company.
         if not (filters and filters.ticker) and not detect_tickers(question, self.index.companies):
             return []
-        hits = self.search(question, filters)
+        hits = self.search(question, filters, latest_by_default=True)
         if not hits or max(h.dense for h in hits) < self.min_similarity:
             return []
         return [Passage(text=h.chunk.text, source=h.chunk.label, score=h.dense) for h in hits]

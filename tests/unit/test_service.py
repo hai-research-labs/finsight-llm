@@ -191,4 +191,4 @@ def test_steps_are_reported_in_order() -> None:
         on_step=lambda key, text: steps.append((key, text)),
     )
     assert [k for k, _ in steps] == ["search", "generate", "verify"]
-    assert steps[1][1] == "Reading 2 passages and writing the answer"
+    assert steps[1][1] == "Writing the answer"

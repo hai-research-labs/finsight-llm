@@ -56,8 +56,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
-# Non-root user with uid 1000 (what Hugging Face Spaces expects).
-RUN useradd --create-home --uid 1000 app
+# Non-root user with uid 1000 (what Hugging Face Spaces expects). /app/state is
+# owned by that user, so a named volume mounted there is writable.
+RUN useradd --create-home --uid 1000 app \
+    && mkdir -p /app/state && chown app:app /app/state
 WORKDIR /app
 
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
@@ -73,7 +75,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     FINSIGHT_LLAMA_SERVER_MODEL=finsight-e2b-sw-r16-Q4_K_M \
     FINSIGHT_PROMPT_FORMAT=gemma4 \
     FINSIGHT_ANSWER_FORMAT=show_work \
-    FINSIGHT_LIBRARY_DIR=/weights/index
+    FINSIGHT_LIBRARY_DIR=/weights/index \
+    FINSIGHT_METRICS_FILE=/app/state/metrics.json
 
 # Last, so a new commit does not invalidate the cached layers above.
 ARG GIT_SHA=dev

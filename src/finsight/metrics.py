@@ -6,18 +6,26 @@ so a slow hour shows up instead of being averaged away. Nothing about a
 question's text is kept, only its outcome and timings, so the summary can be
 shown publicly on the status page (GET /stats).
 
+With `state_file`, the counts are also kept on disk as all-time totals, so
+the "All visitors" figures survive restarts and releases (the latencies do not:
+they describe the current server).
+
 Per-request detail lives in the traces (finsight.tracing); this module is the
 aggregate view of the same steps.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import math
+import os
 import threading
 import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from finsight.guardrails import Reason
@@ -31,6 +39,7 @@ _OUTPUT_CHECKS = {
     Reason.BAD_CALCULATION.value,
 }
 FAILURES = ("failed", "busy", "rate_limited")
+log = logging.getLogger("finsight")
 
 
 @dataclass
@@ -54,13 +63,47 @@ def percentile(values: list[float], q: float) -> float | None:
 class Metrics:
     window: int = 1000
     started: float = field(default_factory=time.time)
+    state_file: Path | None = None
     _counts: Counter[str] = field(default_factory=Counter, init=False)
     _reasons: Counter[str] = field(default_factory=Counter, init=False)
+    _total_counts: Counter[str] = field(default_factory=Counter, init=False)
+    _total_reasons: Counter[str] = field(default_factory=Counter, init=False)
+    _first: float = field(init=False)
     _samples: deque[_Sample] = field(init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._samples = deque(maxlen=self.window)
+        self._first = self.started
+        if self.state_file is not None and self.state_file.exists():
+            try:
+                state = json.loads(self.state_file.read_text(encoding="utf-8"))
+                self._total_counts.update(state.get("counts", {}))
+                self._total_reasons.update(state.get("declined_by_reason", {}))
+                self._first = float(state.get("since", self.started))
+            except (OSError, ValueError, TypeError):
+                log.warning("metrics state %s unreadable; starting new totals", self.state_file)
+
+    def _count(self, key: str) -> None:
+        self._counts[key] += 1
+        self._total_counts[key] += 1
+
+    def _save(self) -> None:
+        """Write the all-time totals atomically (called with the lock held)."""
+        if self.state_file is None:
+            return
+        state = {
+            "since": self._first,
+            "counts": dict(self._total_counts),
+            "declined_by_reason": dict(self._total_reasons),
+        }
+        tmp = self.state_file.with_suffix(".tmp")
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(tmp, self.state_file)
+        except OSError:
+            log.warning("could not save metrics state to %s", self.state_file)
 
     def record(self, result: AskResponse) -> None:
         steps: dict[str, int] = {}
@@ -73,19 +116,21 @@ class Metrics:
                     tokens_per_s = prompt / (s.ms / 1000)
         sample = _Sample(result.cached, result.latency_ms, steps, tokens_per_s)
         with self._lock:
-            self._counts["questions"] += 1
-            self._counts["declined" if result.refused else "answered"] += 1
+            self._count("questions")
+            self._count("declined" if result.refused else "answered")
             if result.cached:
-                self._counts["stored"] += 1
+                self._count("stored")
             if result.refused and result.reason:
                 self._reasons[result.reason] += 1
+                self._total_reasons[result.reason] += 1
                 if result.reason in _OUTPUT_CHECKS:
-                    self._counts["blocked_by_checks"] += 1
+                    self._count("blocked_by_checks")
             if result.calculation is not None and not result.refused:
-                self._counts["calculations"] += 1
+                self._count("calculations")
                 if not result.calculation.model_was_right:
-                    self._counts["calculations_corrected"] += 1
+                    self._count("calculations_corrected")
             self._samples.append(sample)
+            self._save()
 
     def record_failure(self, kind: str) -> None:
         """A question that got no answer: "failed" (model error or timeout),
@@ -93,13 +138,16 @@ class Metrics:
         if kind not in FAILURES:
             raise ValueError(kind)
         with self._lock:
-            self._counts["questions"] += 1
-            self._counts[kind] += 1
+            self._count("questions")
+            self._count(kind)
+            self._save()
 
     def summary(self) -> dict[str, Any]:
         with self._lock:
             counts = dict(self._counts)
             reasons = dict(self._reasons.most_common())
+            totals = dict(self._total_counts)
+            total_reasons = dict(self._total_reasons.most_common())
             samples = list(self._samples)
         # Answers the model worked on; quick declines and stored answers are apart.
         new = [s for s in samples if not s.cached and "model" in s.steps]
@@ -139,4 +187,24 @@ class Metrics:
                 "model": stats(step("model")),
             },
             "model_reading_tokens_per_s": None if speed is None else round(speed),
+            # All-time totals (kept on disk when a state file is configured).
+            "all_visitors": {
+                "since": datetime.fromtimestamp(self._first, UTC).isoformat(timespec="seconds"),
+                **{
+                    k: totals.get(k, 0)
+                    for k in (
+                        "questions",
+                        "answered",
+                        "declined",
+                        "failed",
+                        "busy",
+                        "rate_limited",
+                        "blocked_by_checks",
+                        "calculations",
+                        "calculations_corrected",
+                    )
+                },
+                "stored_answers": totals.get("stored", 0),
+                "declined_by_reason": total_reasons,
+            },
         }

@@ -90,3 +90,29 @@ def test_latency_window_keeps_the_most_recent() -> None:
 def test_unknown_failure_kind_is_rejected() -> None:
     with pytest.raises(ValueError):
         Metrics().record_failure("weird")
+
+
+def test_all_visitor_totals_survive_a_restart(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    state = tmp_path / "metrics.json"
+    first = Metrics(state_file=state)
+    first.record(response())
+    first.record(response(refused=True, reason="model_refused"))
+    first.record_failure("busy")
+    since = first.summary()["all_visitors"]["since"]
+
+    second = Metrics(state_file=state)  # e.g. a new release
+    second.record(response())
+    s = second.summary()
+    assert s["questions"] == 1  # since this start
+    total = s["all_visitors"]
+    assert (total["questions"], total["answered"], total["declined"], total["busy"]) == (4, 2, 1, 1)
+    assert total["declined_by_reason"] == {"model_refused": 1}
+    assert total["since"] == since
+
+
+def test_unreadable_state_starts_new_totals(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    state = tmp_path / "metrics.json"
+    state.write_text("not json", encoding="utf-8")
+    m = Metrics(state_file=state)
+    m.record(response())
+    assert m.summary()["all_visitors"]["questions"] == 1

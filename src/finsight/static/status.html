@@ -48,19 +48,29 @@
 
 <main class="wrap narrow">
   <h1>Performance</h1>
-  <p class="lead">Live figures from this server, followed by the results of the accuracy tests. Only the outcome and timing of each question are counted; the text of questions is not stored.</p>
+  <p class="lead">Live counts from this server, followed by the results of the accuracy tests. Only the outcome and timing of each question are counted; the text of questions is not stored.</p>
   <p><span class="live" id="live">Loading&hellip;</span></p>
 
-  <h2>Questions since the last restart</h2>
+  <h2>All visitors</h2>
+  <p class="muted" id="all-since">Every question this service has received.</p>
   <div class="tiles">
-    <div class="card tile"><div class="n" id="t-questions">&ndash;</div><div class="l">questions</div><div class="x" id="t-since"></div></div>
+    <div class="card tile"><div class="n" id="t-questions">&ndash;</div><div class="l">questions</div><div class="x" id="t-stored"></div></div>
     <div class="card tile"><div class="n" id="t-answered">&ndash;</div><div class="l">answered</div><div class="x" id="t-answered-x"></div></div>
-    <div class="card tile"><div class="n" id="t-declined">&ndash;</div><div class="l">declined</div><div class="x">reasons below</div></div>
-    <div class="card tile"><div class="n" id="t-failed">&ndash;</div><div class="l">failed</div><div class="x" id="t-failed-x">error or time-out</div></div>
+    <div class="card tile"><div class="n" id="t-declined">&ndash;</div><div class="l">declined</div><div class="x"><a href="#checks-at-work">reasons in Checks at work</a></div></div>
+    <div class="card tile"><div class="n" id="t-failed">&ndash;</div><div class="l">failed</div><div class="x">error or time-out</div></div>
+  </div>
+
+  <h2>Your session</h2>
+  <p class="muted">Questions asked in this browser tab. Counted in your browser only; nothing extra is sent to the server.</p>
+  <div class="tiles">
+    <div class="card tile"><div class="n" id="s-questions">0</div><div class="l">questions</div></div>
+    <div class="card tile"><div class="n" id="s-answered">0</div><div class="l">answered</div></div>
+    <div class="card tile"><div class="n" id="s-declined">0</div><div class="l">declined</div></div>
+    <div class="card tile"><div class="n" id="s-wait">&ndash;</div><div class="l">median wait for an answer</div><div class="x">questions asked before not counted</div></div>
   </div>
 
   <h2>Response time</h2>
-  <p class="muted" id="lat-note">Over the most recent answers. The median is the time within which half of the answers arrived; the 95th percentile, the time within which 95 of 100 arrived.</p>
+  <p class="muted" id="lat-note">Since the last restart of the server, over the most recent answers. The median is the time within which half of the answers arrived; the 95th percentile, the time within which 95 of 100 arrived.</p>
   <div class="card tablecard">
     <table>
       <tr><th>Measured</th><th class="num">Median</th><th class="num">95th percentile</th><th class="num">Answers</th></tr>
@@ -69,7 +79,8 @@
   </div>
   <p class="muted" style="margin-top:8px" id="speed"></p>
 
-  <h2>Checks at work</h2>
+  <h2 id="checks-at-work">Checks at work</h2>
+  <p class="muted">All visitors. A declined question is one the service chose not to answer; the reasons are listed here.</p>
   <div class="card tablecard">
     <table><tbody id="checks"></tbody></table>
   </div>
@@ -132,20 +143,18 @@
     tbody.appendChild(tr);
   }
 
-  function since(iso, uptime) {
-    const h = Math.floor(uptime / 3600), d = Math.floor(h / 24);
-    const span = d >= 1 ? `${d} day${d > 1 ? "s" : ""}` : h >= 1 ? `${h} h` : `${Math.max(1, Math.floor(uptime / 60))} min`;
-    return `in the last ${span}`;
-  }
-
   function render(s) {
-    $("t-questions").textContent = num(s.questions);
-    $("t-since").textContent = since(s.since, s.uptime_s);
-    $("t-answered").textContent = num(s.answered);
-    const decided = s.answered + s.declined;
-    $("t-answered-x").textContent = decided ? `${Math.round(100 * s.answered / decided)}% of questions` : "";
-    $("t-declined").textContent = num(s.declined);
-    $("t-failed").textContent = num(s.failed);
+    const A = s.all_visitors || s;
+    $("t-questions").textContent = num(A.questions);
+    $("t-stored").textContent = A.stored_answers ? `${num(A.stored_answers)} asked before` : "";
+    $("t-answered").textContent = num(A.answered);
+    const decided = A.answered + A.declined;
+    $("t-answered-x").textContent = decided ? `${Math.round(100 * A.answered / decided)}% of questions` : "";
+    $("t-declined").textContent = num(A.declined);
+    $("t-failed").textContent = num(A.failed);
+    if (A.since) {
+      $("all-since").textContent = `Every question this service has received since ${new Date(A.since).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}.`;
+    }
 
     const lat = $("lat");
     lat.replaceChildren();
@@ -154,25 +163,41 @@
     row(lat, ["Search", secs(L.search.p50), secs(L.search.p95), num(L.search.n)], true);
     row(lat, ["Model reading and writing", secs(L.model.p50), secs(L.model.p95), num(L.model.n)], true);
     row(lat, ["Question asked before (stored answer)", secs(L.stored_answer.p50), secs(L.stored_answer.p95), num(L.stored_answer.n)], true);
-    $("lat-note").textContent = `Over the most recent ${num(s.latency_window)} answers. The median is the time within which half of the answers arrived; the 95th percentile, the time within which 95 of 100 arrived.`;
+    $("lat-note").textContent = `Since the last restart of the server, over the most recent ${num(s.latency_window)} answers at most. The median is the time within which half of the answers arrived; the 95th percentile, the time within which 95 of 100 arrived.`;
     $("speed").textContent = s.model_reading_tokens_per_s
       ? `The model reads about ${num(s.model_reading_tokens_per_s)} tokens per second on this server (a token is about three quarters of a word).`
       : "";
 
     const checks = $("checks");
     checks.replaceChildren();
-    row(checks, ["Calculations recomputed by the calculator", num(s.calculations)], true);
-    row(checks, ["\u2026 of which the model's own result was wrong and corrected", num(s.calculations_corrected)], true);
-    row(checks, ["Answers blocked because a figure could not be traced to its source", num(s.blocked_by_checks)], true);
-    for (const [reason, n] of Object.entries(s.declined_by_reason)) {
+    row(checks, ["Calculations recomputed by the calculator", num(A.calculations)], true);
+    row(checks, ["\u2026 of which the model's own result was wrong and corrected", num(A.calculations_corrected)], true);
+    row(checks, ["Answers blocked because a number could not be traced to its source", num(A.blocked_by_checks)], true);
+    const reasons = Object.entries(A.declined_by_reason);
+    if (!reasons.length) row(checks, ["Declined questions", "none yet"], true);
+    for (const [reason, n] of reasons) {
       row(checks, [`Declined: ${(REASONS[reason] || reason).replace(/^Blocked: /, "")}`, num(n)], true);
     }
-    row(checks, ["Turned away: too many questions from one visitor", num(s.rate_limited)], true);
-    row(checks, ["Turned away: server busy", num(s.busy)], true);
+    row(checks, ["Turned away: too many questions from one visitor", num(A.rate_limited)], true);
+    row(checks, ["Turned away: server busy", num(A.busy)], true);
 
     $("live").className = "live";
     $("live").textContent = `Live \u00b7 updated ${new Date().toLocaleTimeString()}`;
   }
+
+  // "Your session": read from the conversation the Assistant page keeps in this tab.
+  function renderSession() {
+    let items = [];
+    try { items = (JSON.parse(sessionStorage.getItem("finsight.chat.v1")) || {}).items || []; } catch (e) {}
+    const answers = items.filter((i) => i.t === "a").map((i) => i.data);
+    const asked = items.filter((i) => i.t === "b" && i.cls === "q").length;
+    $("s-questions").textContent = num(asked);
+    $("s-answered").textContent = num(answers.filter((d) => !d.refused).length);
+    $("s-declined").textContent = num(answers.filter((d) => d.refused).length);
+    const waits = answers.filter((d) => !d.cached && !d.refused).map((d) => d.latency_ms).sort((x, y) => x - y);
+    $("s-wait").textContent = waits.length ? secs(waits[Math.ceil(waits.length / 2) - 1]) : "\u2013";
+  }
+  renderSession();
 
   async function refresh() {
     try {
