@@ -4,6 +4,63 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · The live site searched an index from before the statement fix
+
+**Symptom.** Through the public MCP endpoint, "What was Tesla's total revenue in fiscal 2025?"
+was declined (`model_refused`). The same question on the laptop answered $94,827 million
+[Source 2]. The live top passage ended with the income-statement heading ("Consolidated
+Statements of Operations … 2025 | 2024 | 2023 Revenues"); the revenue rows were in the next
+passage, which was not retrieved.
+**Cause.** The Dockerfile still pinned `INDEX_REVISION=e30d634`, the library index of
+2026-12-20. The library rebuilt on 2026-12-22 with statement-aware splitting (277 Tesla
+passages instead of 271) was used for every measurement since, but was never published to the
+index dataset or pinned. The server's Tesla passages matched the pre-split backup
+(`data/library/index-before-split`) exactly. So the search results of the 2026-12-23 entries
+(statement splitting, search profile v2, XBRL cross-check) were measured on the laptop's index,
+not on the one the site served.
+**Fix.** Publish the current index (`scripts/publish_index.py`), pin the new revision in the
+Dockerfile; on start-up the server replaces its library passages in Qdrant (passages added by
+visitors are kept).
+**Lesson.** The release check asked one question about Apple, which the old index also
+answered. The index revision the evaluation used should be recorded with each run and
+compared with the deployed one (to do).
+
+## 2026-12-23 · Operating and net margin questions searched for the wrong rows
+
+**Symptom.** On the live site, "Apple operating margin" was declined as `bad_calculation`. The
+retrieved income-statement passage stopped before operating income, and the other passages were
+depreciation notes.
+**Cause.** The keyword glossary mapped "operating margin" to "operating income depreciation and
+amortization" (the EBITDA expansion), so the search looked for D&A instead of the margin's
+denominator.
+**Fix.** "Operating margin" now expands to "operating income total net sales revenue", "net
+margin" and "profit margin" to "net income total net sales revenue"; EBITDA keeps the D&A
+expansion. The `bad_calculation` message now says the calculation could not be read and
+recomputed.
+**Result (51 FinanceBench number questions, `rag-xbrl` → `rag-margin-search`).** Correct 25 → 25
+(no question changed outcome, McNemar p = 1.0); answers shown 28 → 27, shown wrong 5 → 4,
+shown correct 23 → 23.
+
+## 2026-12-23 · A full server disk stopped a release
+
+**Symptom.** The release of the public MCP endpoint (commit 73fa843) did not reach the server.
+The CD job waited 15 minutes for the server to report the new commit, then failed. The site
+kept serving the previous release (4b94467) throughout, so visitors saw no outage.
+**Cause.** The server's 28 GB disk was 100% full (247 MB free). Every release pulls a new
+application image of about 1.5–2 GB compressed, several GB unpacked. `release.sh` removed only images older than
+seven days, and 15 releases in two days had left 20 images (18.9 GB) on disk. Unpacking the
+new image failed with `no space left on device`. Because the pull failed, the release
+stopped before switching containers, so the running version was untouched.
+**Fix.** Removing unused images (`docker image prune -af`) freed 5.9 GB of image layers
+and took the disk to 49% used (15 GB free). The failed deploy job was re-run.
+The staging change makes `release.sh` remove every image that no container uses after each
+release, and free space before pulling when the disk is over 80% full. Rollback still works: every earlier
+version stays on GHCR and is pulled again when needed.
+**Lessons.** (1) The safety design held: a failed pull leaves the live container running.
+(2) The CD job moved `:live` back to the previous commit, so later server checks found
+nothing new; re-running the job retries the release. (3) A disk-usage check belongs in
+monitoring; the server's login banner already showed 99.1% before anyone looked.
+
 ## 2026-12-23 · Public MCP endpoint
 
 **Why.** The MCP server ran only over stdio: a user had to clone the repository, build the

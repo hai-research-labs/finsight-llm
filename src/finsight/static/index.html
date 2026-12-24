@@ -474,6 +474,9 @@
       }
       return "The passages found in the report do not state this.";
     }
+    if (data.reason === "bad_calculation") {
+      return "An answer was written, but its calculation could not be read and recomputed, so it is not shown.";
+    }
     if (NOT_VERIFIED.has(data.reason)) {
       return "An answer was written, but a figure in it could not be found in the report passages, so it is not shown.";
     }
