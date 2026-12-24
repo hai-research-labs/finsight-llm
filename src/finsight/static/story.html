@@ -297,10 +297,9 @@
 
   <h2 id="next">Next</h2>
   <dl>
-    <dt>A search test that checks for the answer itself</dt><dd>Score whether the passages found contain the answer figure and its year, then compare passage sizes, overlaps and the number of passages on that score.</dd>
-    <dt>Cross-checking answers against the filed figures</dt><dd>When the model reports a standard item, compare it with the XBRL value for that year, to catch a figure taken from the wrong year's column.</dd>
-    <dt>A public MCP endpoint</dt><dd>So assistants can connect without installing anything, under the same limits as the web page.</dd>
-    <dt>Canadian companies</dt><dd>Annual reports filed by Canadian companies in the US (form 40-F).</dd>
+    <dt>A staging environment</dt><dd>Every merge first runs on a staging copy of the site; only a version tag moves it to the public site.</dd>
+    <dt>Scoring descriptive answers</dt><dd>Questions about risks or strategy have no single correct number; they will be scored for faithfulness to the passages by a locally run judge model.</dd>
+    <dt>Descriptive answers, comparisons and an analyst agent</dt><dd>Fine-tuning the model to answer questions about text with citations, comparing companies and years, and an agent that plans multi-step analyses with these tools.</dd>
   </dl>
 </main>
 

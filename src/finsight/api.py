@@ -34,6 +34,8 @@ from finsight.service import (
 )
 
 if TYPE_CHECKING:
+    from mcp.server.mcpserver import MCPServer
+
     from finsight.rag.live import CompanyLoader
     from finsight.rag.store import QdrantIndex
     from finsight.series import SeriesLookup
@@ -153,6 +155,8 @@ def create_app(
 
         setup_otel(settings.otel_endpoint, version=__version__)
 
+    mcp_server: MCPServer | None = None  # set below when /mcp is served
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Load the model and the index once, at startup.
@@ -168,7 +172,11 @@ def create_app(
         app.state.loader = build_loader(settings, app.state.service.retriever)
         app.state.service.series = build_series(settings, app.state.service.retriever)
         app.state.service.xbrl_check = settings.xbrl_check
-        yield
+        if mcp_server is None:
+            yield
+        else:
+            async with mcp_server.session_manager.run():
+                yield
 
     app = FastAPI(
         title="finsight-llm",
@@ -279,7 +287,7 @@ def create_app(
             raise HTTPException(status_code=503, detail="Busy. Please try again shortly.")
 
     async def run(
-        req: AskRequest, request: Request, on_step: StepCallback | None = None
+        req: AskRequest, service: AnswerService, on_step: StepCallback | None = None
     ) -> AskResponse:
         """Answer off the event loop (generation blocks for seconds). Caller has
         passed admit(); run() leaves the gate itself when the work is done, so a
@@ -290,7 +298,6 @@ def create_app(
                 plural = "s" if ahead != 1 else ""
                 on_step("queue", f"{ahead} question{plural} ahead of yours, about {eta_s} s")
 
-        service: AnswerService = request.app.state.service
         result: AskResponse | None = None
         try:
             if service.is_stored(req):
@@ -335,9 +342,9 @@ def create_app(
         return result
 
     def start(
-        key: str, req: AskRequest, request: Request, on_step: StepCallback | None
+        key: str, req: AskRequest, service: AnswerService, on_step: StepCallback | None
     ) -> asyncio.Task[AskResponse]:
-        task = asyncio.ensure_future(run(req, request, on_step))
+        task = asyncio.ensure_future(run(req, service, on_step))
         inflight[key] = task
 
         def done(t: asyncio.Task[AskResponse]) -> None:
@@ -348,6 +355,32 @@ def create_app(
 
         task.add_done_callback(done)
         return task
+
+    if settings.mcp_http:
+        from finsight import mcp_http
+
+        def mcp_allow(client: str) -> bool:
+            if limiter.allow(client):
+                return True
+            metrics.record_failure("rate_limited")
+            return False
+
+        async def mcp_ask(req: AskRequest, client: str) -> AskResponse:
+            """ask_10k through the same in-flight sharing and queue as /ask."""
+            key = req.model_dump_json()
+            task = inflight.get(key)
+            if task is None:
+                if not gate.try_enter():
+                    metrics.record_failure("busy")
+                    raise mcp_http.ToolRefused("Busy. Please try again shortly.")
+                task = start(key, req, app.state.service, None)
+            try:
+                return await asyncio.shield(task)
+            except HTTPException as e:
+                raise mcp_http.ToolRefused(str(e.detail)) from e
+
+        mcp_server, mcp_route = mcp_http.build(lambda: app.state.service, mcp_ask, mcp_allow)
+        app.router.routes.append(mcp_route)
 
     def loader_of(request: Request) -> CompanyLoader:
         loader: CompanyLoader | None = getattr(request.app.state, "loader", None)
@@ -400,7 +433,7 @@ def create_app(
             rate_limit(request)
         else:
             admit(request)
-            task = start(key, req, request, None)
+            task = start(key, req, request.app.state.service, None)
         return await asyncio.shield(task)
 
     @app.post("/ask/stream")
@@ -423,7 +456,7 @@ def create_app(
             steps.put_nowait({"step": "generate", "text": "Writing the answer"})
         else:
             admit(request)
-            task = start(key, req, request, on_step)
+            task = start(key, req, request.app.state.service, on_step)
 
         async def lines() -> AsyncIterator[str]:
             get: asyncio.Future[dict[str, str]] | None = None

@@ -393,6 +393,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "fastembed" },
     { name = "httpx" },
+    { name = "mcp" },
     { name = "numpy" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
@@ -418,9 +419,6 @@ dev = [
 llamacpp = [
     { name = "llama-cpp-python" },
 ]
-mcp = [
-    { name = "mcp" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -428,6 +426,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", specifier = ">=0.10.0" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "mcp", specifier = ">=2.4" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46" },
     { name = "opentelemetry-sdk", specifier = ">=1.46" },
@@ -451,7 +450,6 @@ dev = [
     { name = "ruff", specifier = ">=0.8" },
 ]
 llamacpp = [{ name = "llama-cpp-python", specifier = ">=0.3.2" }]
-mcp = [{ name = "mcp", specifier = ">=2.4" }]
 
 [[package]]
 name = "flatbuffers"
