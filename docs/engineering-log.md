@@ -4,6 +4,31 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · Visitor data kept separate, and a meter for each request
+
+**Why.** Follow-ups, watchlists and saved work will store data that belongs to one visitor (R6 in
+[product.md](product.md)), and the running cost of each kind of request has to be measured, not guessed. Both are
+cheaper to build in before the features that need them.
+**Design.**
+- *Identity* (`identity.py`). Every stored row has a tenant id and a user id. Without accounts, each browser is
+  its own tenant, with a random id the server creates and signs, in a cookie scripts cannot read. An unsigned or altered
+  id is ignored. MCP clients keep no cookies: their id is derived from the address with a secret key, and the
+  address is not stored. Clients behind one address therefore share an id until there is sign-in.
+- *Storage* (`storage.py`). One module opens the SQLite database, and its methods for a visitor's rows take the
+  tenant and filter by it. Schema changes only add, so the previous release still runs after a rollback,
+  and the file is copied before each change.
+- *Meter* (`meter.py`). One row per request received, including declined, failed and turned-away ones. Identical
+  questions asked together share one model run: each gets a row, and only the one that started the run carries its
+  model time and tokens, so the sum of the rows is the true cost. A run that fails or times out records how long it
+  held the model. Adding a company and an MCP search have rows too. No question text is stored.
+- `GET /me` returns a browser's own use; `DELETE /me` removes the browser's id from its rows,
+  whose cost stays in the totals. `python -m finsight.usage_report` prints averages
+  per action for the operator.
+- Traces carry the ids too. Phoenix keeps new installations' traces for 30 days.
+**Tests.** `test_identity.py`, `test_storage.py`, `test_meter.py`: a second browser, a forged cookie and an MCP client
+cannot see or delete the first browser's rows; two simultaneous identical questions give two rows and one cost.
+**Not covered.** `DELETE /me` does not reach traces already sent to Phoenix, which expire by age.
+
 ## 2026-12-24 · Fiscal years that end in the first days of January were one year off
 
 **Symptom.** "Johnson & Johnson's total revenue from 2018 to 2024" on the live site showed FY2020 as

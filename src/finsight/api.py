@@ -11,8 +11,8 @@ import json
 import logging
 import shutil
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from importlib.resources import files
 from typing import TYPE_CHECKING
@@ -20,10 +20,12 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
-from finsight import __version__
+from finsight import __version__, identity
 from finsight.config import Settings, get_settings
+from finsight.identity import Identity, Tenant, load_secret
 from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
+from finsight.meter import Entry, Meter
 from finsight.metrics import Metrics
 from finsight.schemas import AddCompanyRequest, AskRequest, AskResponse
 from finsight.service import (
@@ -33,6 +35,7 @@ from finsight.service import (
     StepCallback,
     library_contents,
 )
+from finsight.storage import Store
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
@@ -154,6 +157,14 @@ def disk_used_pct(path: str = "/") -> int:
     return round(100 * usage.used / usage.total) if usage.total else 0
 
 
+class RunFailed(HTTPException):
+    """A run that ended without an answer, and how long it held the model."""
+
+    def __init__(self, status_code: int, detail: str, model_ms: int) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.model_ms = model_ms
+
+
 def create_app(
     settings: Settings | None = None,
     llm: LLM | None = None,
@@ -199,6 +210,11 @@ def create_app(
     load_limiter = RateLimiter(settings.company_loads_per_hour, window_s=3600)
     gate = GenerationGate(settings.max_concurrent_generations, settings.max_queued_requests)
     metrics = Metrics(state_file=settings.metrics_file)
+    db_file = settings.database_file
+    store = Store(db_file)
+    store.delete_older_than(settings.usage_retention_days)
+    meter = Meter(store, release=settings.git_sha)
+    ids = Identity(load_secret(db_file.with_name("identity.key") if db_file else None))
     static = files("finsight").joinpath("static")
     pages = {
         name: static.joinpath(name).read_text(encoding="utf-8")
@@ -280,6 +296,55 @@ def create_app(
     # wait for the running answer instead of queueing a second one.
     inflight: dict[str, asyncio.Task[AskResponse]] = {}
 
+    def visitor(request: Request, response: Response) -> Tenant:
+        """The visitor's tenant from the signed cookie, or a new one, set on `response`."""
+        tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
+        if tenant is None:
+            tenant = ids.new()
+            response.set_cookie(
+                identity.COOKIE,
+                ids.to_cookie(tenant),
+                max_age=identity.COOKIE_MAX_AGE_S,
+                httponly=True,
+                secure=request.url.scheme == "https",
+                samesite="lax",
+            )
+        return tenant
+
+    def meter_run(entry: Entry, task: asyncio.Task[AskResponse], shared: bool) -> None:
+        """Write the entry when the run ends, also if the visitor has left by then."""
+
+        def done(t: asyncio.Task[AskResponse]) -> None:
+            if t.cancelled() or (error := t.exception()) is not None:
+                ms = 0 if t.cancelled() or shared else getattr(error, "model_ms", 0)
+                entry.ended("failed", "shared" if shared else "new", model_ms=ms)
+            else:
+                entry.answered(t.result(), shared)
+
+        task.add_done_callback(done)
+
+    def join_or_start(
+        req: AskRequest, request: Request, tenant: Tenant, on_step: StepCallback | None = None
+    ) -> tuple[asyncio.Task[AskResponse], bool]:
+        """The run answering this question, and whether another request had started
+        it. Raises 429 or 503 when the request is turned away. Metered either way."""
+        identity.current.set(tenant)  # copied into the run, for its trace
+        entry = meter.start(tenant, "web")
+        key = req.model_dump_json()
+        task = inflight.get(key)
+        shared = task is not None
+        try:
+            if task is not None:
+                rate_limit(request)
+            else:
+                admit(request)
+                task = start(key, req, request.app.state.service, on_step)
+        except HTTPException as e:
+            entry.ended("rate_limited" if e.status_code == 429 else "busy")
+            raise
+        meter_run(entry, task, shared)
+        return task, shared
+
     def rate_limit(request: Request) -> None:
         client = request.client.host if request.client else "unknown"
         if not limiter.allow(client):
@@ -310,6 +375,13 @@ def create_app(
                 on_step("queue", f"{ahead} question{plural} ahead of yours, about {eta_s} s")
 
         result: AskResponse | None = None
+        started: float | None = None  # when this run got the model
+
+        def failed(status: int, detail: str) -> RunFailed:
+            metrics.record_failure("failed")
+            held = 0.0 if started is None else time.perf_counter() - started
+            return RunFailed(status, detail, model_ms=int(held * 1000))
+
         try:
             if service.is_stored(req):
                 # Asked before: no model work, so it does not wait in line.
@@ -326,15 +398,11 @@ def create_app(
                 fresh = result is not None and not result.cached
                 gate.release(time.perf_counter() - started if fresh else None)
         except TimeoutError as e:
-            metrics.record_failure("failed")
-            raise HTTPException(status_code=504, detail="The model took too long.") from e
+            raise failed(504, "The model took too long.") from e
         except Exception as e:
             # e.g. the model server is down: tell the user, keep the details in the log.
             log.exception("ask failed")
-            metrics.record_failure("failed")
-            raise HTTPException(
-                status_code=503, detail="The model is unavailable. Please try again shortly."
-            ) from e
+            raise failed(503, "The model is unavailable. Please try again shortly.") from e
         finally:
             gate.leave()
         assert result is not None
@@ -374,23 +442,47 @@ def create_app(
             if limiter.allow(client):
                 return True
             metrics.record_failure("rate_limited")
+            meter.start(ids.for_address(client), "mcp").ended("rate_limited")
             return False
+
+        @contextmanager
+        def mcp_search(client: str) -> Iterator[None]:
+            """Rate limit and meter one passage search, which runs no model."""
+            entry = meter.start(ids.for_address(client), "mcp", "search")
+            if not limiter.allow(client):
+                metrics.record_failure("rate_limited")
+                entry.ended("rate_limited")
+                raise mcp_http.ToolRefused(mcp_http.RATE_LIMITED)
+            try:
+                yield
+            except Exception:
+                entry.ended("failed", "new")
+                raise
+            entry.ended("answered", "new")
 
         async def mcp_ask(req: AskRequest, client: str) -> AskResponse:
             """ask_10k through the same in-flight sharing and queue as /ask."""
+            tenant = ids.for_address(client)
+            identity.current.set(tenant)
+            entry = meter.start(tenant, "mcp")
             key = req.model_dump_json()
             task = inflight.get(key)
+            shared = task is not None
             if task is None:
                 if not gate.try_enter():
                     metrics.record_failure("busy")
+                    entry.ended("busy")
                     raise mcp_http.ToolRefused("Busy. Please try again shortly.")
                 task = start(key, req, app.state.service, None)
+            meter_run(entry, task, shared)
             try:
                 return await asyncio.shield(task)
             except HTTPException as e:
                 raise mcp_http.ToolRefused(str(e.detail)) from e
 
-        mcp_server, mcp_route = mcp_http.build(lambda: app.state.service, mcp_ask, mcp_allow)
+        mcp_server, mcp_route = mcp_http.build(
+            lambda: app.state.service, mcp_ask, mcp_allow, mcp_search
+        )
         app.router.routes.append(mcp_route)
 
     def loader_of(request: Request) -> CompanyLoader:
@@ -405,7 +497,9 @@ def create_app(
         return {"enabled": getattr(request.app.state, "loader", None) is not None}
 
     @app.post("/companies", status_code=202)
-    def add_company(body: AddCompanyRequest, request: Request) -> dict[str, object]:
+    def add_company(
+        body: AddCompanyRequest, request: Request, response: Response
+    ) -> dict[str, object]:
         """Start loading the latest 10-K of `ticker` (or the one for `fiscal_year`)
         from SEC EDGAR; poll GET /companies/{ticker}?fiscal_year= until state is
         "ready" or "failed"."""
@@ -413,19 +507,25 @@ def create_app(
 
         loader = loader_of(request)
         ticker, year = body.ticker.upper(), body.fiscal_year
+        entry = meter.start(visitor(request, response), "web", "add_company")
         if not loader.would_start(ticker, year):
+            entry.ended("answered", "stored")
             return asdict(loader.status(ticker, year))  # type: ignore[arg-type]
         client = request.client.host if request.client else "unknown"
         if not load_limiter.allow(client):
+            entry.ended("rate_limited")
             raise HTTPException(
                 status_code=429,
                 detail="You can add a few companies per hour. Please try again later.",
                 headers={"Retry-After": str(load_limiter.retry_after(client))},
             )
         try:
-            return asdict(loader.request(ticker, year))
+            status = loader.request(ticker, year)
         except LoaderBusy as e:
+            entry.ended("busy")
             raise HTTPException(status_code=409, detail=str(e)) from e
+        entry.ended("started", "new")  # the download continues in the background
+        return asdict(status)
 
     @app.get("/companies/{ticker}")
     def company_status(
@@ -437,14 +537,8 @@ def create_app(
         return asdict(status)
 
     @app.post("/ask", response_model=AskResponse)
-    async def ask(req: AskRequest, request: Request) -> AskResponse:
-        key = req.model_dump_json()
-        task = inflight.get(key)
-        if task is not None:
-            rate_limit(request)
-        else:
-            admit(request)
-            task = start(key, req, request.app.state.service, None)
+    async def ask(req: AskRequest, request: Request, response: Response) -> AskResponse:
+        task, _ = join_or_start(req, request, visitor(request, response))
         return await asyncio.shield(task)
 
     @app.post("/ask/stream")
@@ -460,14 +554,10 @@ def create_app(
         def on_step(key: str, text: str) -> None:  # runs in the worker thread
             loop.call_soon_threadsafe(steps.put_nowait, {"step": key, "text": text})
 
-        key = req.model_dump_json()
-        task = inflight.get(key)
-        if task is not None:
-            rate_limit(request)
+        with_cookie = Response()
+        task, shared = join_or_start(req, request, visitor(request, with_cookie), on_step)
+        if shared:
             steps.put_nowait({"step": "generate", "text": "Writing the answer"})
-        else:
-            admit(request)
-            task = start(key, req, request.app.state.service, on_step)
 
         async def lines() -> AsyncIterator[str]:
             get: asyncio.Future[dict[str, str]] | None = None
@@ -491,6 +581,23 @@ def create_app(
                 if get is not None and not get.done():
                     get.cancel()
 
-        return StreamingResponse(lines(), media_type="application/x-ndjson")
+        stream = StreamingResponse(lines(), media_type="application/x-ndjson")
+        if "set-cookie" in with_cookie.headers:
+            stream.headers["set-cookie"] = with_cookie.headers["set-cookie"]
+        return stream
+
+    @app.get("/me")
+    def my_usage(request: Request) -> dict[str, int]:
+        """What this browser's anonymous id has used. Zeros for a browser without one."""
+        tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
+        return store.usage(tenant or ids.new())
+
+    @app.delete("/me")
+    def delete_my_data(request: Request, response: Response) -> dict[str, int]:
+        """Remove this browser's id from everything the database holds, and the id itself.
+        The rows' cost stays in the totals, linked to nobody."""
+        tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
+        response.delete_cookie(identity.COOKIE, httponly=True, samesite="lax")
+        return {"deleted": store.delete_tenant(tenant) if tenant else 0}
 
     return app
