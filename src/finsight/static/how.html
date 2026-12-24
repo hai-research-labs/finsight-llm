@@ -479,7 +479,7 @@
     <p><b>Why Gemma 4 E2B, not Qwen3 4B, although Qwen3 4B scored higher before training.</b></p>
     <ol>
       <li><b>A weakness that training can fix.</b> Qwen3 4B already calculated well (calculation 78%, multi-step 59%), so a fine-tune would have had little to add. Gemma 4 E2B read single values almost as well (lookup 85% versus 87%) but solved only 16% of multi-step questions. Fine-tuning raised its multi-step score from 48 to 61 of 83.</li>
-      <li><b>Speed on a processor.</b> Gemma 4 E2B has about half the effective parameters of Qwen3 4B. Reading the prompt (prefill) is about 90% of the answer time on the server, and its cost grows roughly with model size.</li>
+      <li><b>Speed on a processor.</b> Gemma 4 E2B has about half the effective parameters of Qwen3 4B. Reading the prompt (prefill) is about 70% of the answer time on the server, and its cost grows roughly with model size.</li>
       <li><b>The answer format.</b> The calculator check needs the show-your-work format. Qwen3 4B largely ignored it (416 &rarr; 414 correct); Gemma 4 E2B followed it (317 &rarr; 365).</li>
       <li><b>The result.</b> Fine-tuned Gemma 4 E2B: 429 correct of 530; untrained Qwen3 4B with its better prompt (plain): 416 (<i>p</i> = 0.25, a tie), with 13 versus 19 invented answers, at the speed of the smaller model.</li>
     </ol>

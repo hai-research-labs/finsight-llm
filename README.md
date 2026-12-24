@@ -46,10 +46,10 @@ All test companies are absent from the training data.
 |---|---|
 | 530 number questions on 40 companies, right passages given: correct | **429** (81%); same model untrained 308; Gemma 4 E4B 432 |
 | 93 questions whose passages lack the answer: a number invented | **13**; same model untrained 70; Gemma 4 E4B 39 |
-| Multi-step calculations (83 of the 530): correct | **61**; untrained model, plain prompt 13 |
+| Multi-step calculations (83 of the 530): correct | **61**; untrained model 13 with a plain prompt, 48 with the show-your-work prompt and calculator |
 | Search, 1,420 questions on 42 companies: all numbers of the answer in the 4 passages found | **63.4%** (first search design 54.9%) |
 | FinanceBench, 51 number questions, end to end with search: correct | **25** (first search design 18; right page given 33) |
-| Same: answers shown after every check that are correct | **23 of 27** (85%; 70% without the SEC cross-check) |
+| Same: answers shown after every check that are correct | **23 of 27** (85%). The SEC cross-check raised this share from 70% to 82%; a later search fix for margin questions gave the rest |
 | FinanceBench, 61 descriptive questions: answers shown / faithful to the passages (local judge) | **14** / 0.71; agreement with the reference answer 0.14 |
 | Time per answer on the 2-vCPU server | about 21 s |
 
@@ -146,6 +146,7 @@ uv run --project training python training/export_gemma4.py                   # m
 | `scripts/` | data, index, evaluation and release scripts |
 | `training/` | fine-tuning and export |
 | `deploy/hai-lab/` | Compose file, Caddy configuration and release script of the server |
+| `docs/product.md` | the customer, the problem with its evidence, and the requirement each feature serves |
 | `docs/engineering-log.md` | every problem found, its cause, the fix and the measurement |
 
 ## Limits

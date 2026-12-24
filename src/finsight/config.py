@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     # the system prompt and 256 new tokens. Llama 3.2 supports far more.
     n_ctx: int = 8192
     n_threads: int | None = None
-    # llama.cpp prompt reading, which is ~90% of CPU answer time (scripts/bench_latency.py,
+    # llama.cpp prompt reading, most of the CPU answer time (scripts/bench_latency.py,
     # 2 vCPUs): batch 2048 + flash attention cut time-to-first-token 30 s -> 22 s.
     n_batch: int = 2048
     flash_attn: bool = True
