@@ -17,10 +17,11 @@ model's answer with the recomputed value.
 from __future__ import annotations
 
 import ast
+import math
 import operator
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 _INPUT_RE = re.compile(
     r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*"
@@ -34,6 +35,7 @@ _NUMBER_RE = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
 # calculator does the arithmetic, and only single figures can be checked.
 _ARITHMETIC_RE = re.compile(r"\d\s*[-+*/]\s*[\($]?\s*\d")
 _THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}\b)")
+_PERCENT_RE = re.compile(r"%|\bper\s?cent\b", re.IGNORECASE)  # "13.3%", "13.3 percent"
 _CITATION_RE = re.compile(r"\[Source[^\]]*\]")
 # Numbers a formula may use without a source: averages, percentages, unit
 # conversions, days in a year. Any other literal must appear in the sources.
@@ -83,8 +85,12 @@ class Calculation:
     @property
     def is_percent(self) -> bool:
         return bool(re.search(r"\*\s*100\b", self.formula)) or (
-            self.model_answer is not None and "%" in self.model_answer
+            self.model_answer is not None and _in_percent(self.model_answer)
         )
+
+
+def _in_percent(text: str) -> bool:
+    return _PERCENT_RE.search(text) is not None
 
 
 def parse_number(text: str) -> float:
@@ -180,6 +186,30 @@ def evaluate(formula: str, variables: Mapping[str, float]) -> float:
     return walk(tree)
 
 
+def _as_percent(calc: Calculation) -> Calculation:
+    """'A / B' answered as a percentage -> 'A / B * 100'.
+
+    The model sometimes leaves out the factor, and 0.133 was then shown as "0.13%". The
+    answer must be written as a percentage ("%" or "percent"), no input may be a percentage
+    already, and the formula must be a pure ratio: doubling every input leaves its value
+    unchanged."""
+    if (
+        not _in_percent(calc.model_answer or "")
+        or 100.0 in formula_literals(calc.formula)
+        or any(_in_percent(o.text) for o in calc.operands)
+    ):
+        return calc
+    values = {o.name: o.value for o in calc.operands}
+    value = evaluate(calc.formula, values)
+    doubled = evaluate(calc.formula, {name: 2 * v for name, v in values.items()})
+    if not math.isclose(value, doubled, rel_tol=1e-9):
+        return calc
+    top = ast.parse(calc.formula, mode="eval").body
+    simple = isinstance(top, ast.BinOp) and isinstance(top.op, ast.Mult | ast.Div)
+    formula = calc.formula if simple else f"({calc.formula})"
+    return replace(calc, formula=f"{formula} * 100")
+
+
 def _digits(text: str) -> str:
     return re.sub(r"[^\d.]", "", text).rstrip(".")
 
@@ -212,7 +242,7 @@ def _decimals(text: str | None, default: int) -> int:
         if m:
             return len(m.group(1))
         if re.search(r"\d", text):
-            return 0 if "%" not in text else 1
+            return 1 if _in_percent(text) else 0
     return default
 
 
@@ -236,6 +266,7 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
     calc = parse(answer)
     if calc is None:
         return None
+    calc = _as_percent(calc)
     value = evaluate(calc.formula, {o.name: o.value for o in calc.operands})
     shown = format_result(calc, value)
     model_number = _NUMBER_RE.search(calc.model_answer or "")
@@ -244,7 +275,12 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
 
 
 def rewrite(answer: str, checked: Checked) -> str:
-    """Replace the model's Answer line value with the recomputed one, keeping citations."""
+    """Replace the model's Answer line value with the recomputed one, keeping citations.
+    The Formula line is replaced only when the factor 100 was added to it."""
+    written = parse(answer)
+    if written is not None and written.formula != checked.calculation.formula:
+        formula = f"Formula: {checked.calculation.formula}"
+        answer = _FORMULA_RE.sub(lambda _: formula, answer, count=1)
     cites = sorted({i for o in checked.calculation.operands for i in o.sources})
     tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
     line = f"Answer: {_with_units(checked)} {tag}"
@@ -257,7 +293,7 @@ def _with_units(checked: Checked) -> str:
     """The recomputed value in the model's own wording: '$6,773 million' stays
     '$<value> million', so units and currency are not lost."""
     model = _CITATION_RE.sub("", checked.calculation.model_answer or "").strip()
-    number = re.search(r"-?\d[\d,]*(?:\.\d+)?%?", model)
+    number = re.search(r"-?\d[\d,]*(?:\.\d+)?(?:%|\s*per\s?cent\b)?", model, re.IGNORECASE)
     if number is None:
         return checked.answer
     return model[: number.start()] + checked.answer + model[number.end() :]

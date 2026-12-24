@@ -151,3 +151,53 @@ def test_rewrite_keeps_the_models_units() -> None:
     result = check(answer, ["Gross profit 6,773,478"])
     assert result is not None
     assert rewrite(answer, result).endswith("Answer: $6,773.48 million [Source 1]")
+
+
+MARGIN_SOURCE = "Net Revenue | 86,392\nOperating Profit | 11,512"
+
+
+def _margin(formula: str, answer: str, a: str = "$11,512 million") -> str:
+    return (
+        f"Inputs:\nA = Operating income, 2022: {a} [Source 1]\n"
+        "B = Total revenue, 2022: $86,392 million [Source 1]\n"
+        f"Formula: {formula}\nAnswer: {answer} [Source 1]"
+    )
+
+
+@pytest.mark.parametrize("answer", ["0.13%", "13.33%", "0.13 percent", "13.33 per cent"])
+def test_a_ratio_answered_in_percent_is_multiplied_by_100(answer: str) -> None:
+    # Live answer to "pepsico operating margin 2022": the factor was missing.
+    text = _margin("A / B", answer)
+    checked = check(text, [MARGIN_SOURCE])
+    assert checked is not None
+    assert checked.answer == "13.33%"
+    assert checked.model_was_right is answer.startswith("13.33")
+    shown = rewrite(text, checked)
+    assert "Formula: A / B * 100\n" in shown
+    assert "Answer: 13.33% [" in shown
+    assert shown.endswith("Answer: 13.33% [Source 1]")
+
+
+def test_growth_without_the_factor_100() -> None:
+    checked = check(_margin("(A - B) / B + 0 * A / B", "-0.87%"), [MARGIN_SOURCE])
+    assert checked is not None
+    assert checked.calculation.formula.endswith(") * 100")
+    assert checked.value == pytest.approx(100 * (11512 - 86392) / 86392)
+
+
+@pytest.mark.parametrize(
+    ("formula", "answer", "a", "expected"),
+    [
+        ("A / B * 100", "13.33%", "$11,512 million", "13.33%"),  # already there
+        ("100 * A / B", "13.33%", "$11,512 million", "13.33%"),
+        ("A / B", "0.13", "$11,512 million", "0.13"),  # a ratio, not a percentage
+        ("A - B", "1.0%", "$11,512 million", "-74,880.0%"),  # not a ratio
+        ("A / B", "0.13%", "11,512%", "0.13%"),  # an input is a percentage already
+    ],
+)
+def test_other_formulas_keep_their_scale(formula: str, answer: str, a: str, expected: str) -> None:
+    text = _margin(formula, answer, a)
+    checked = check(text, [MARGIN_SOURCE])
+    assert checked is not None
+    assert checked.answer == expected
+    assert f"Formula: {formula}\n" in rewrite(text, checked)
