@@ -13,13 +13,12 @@ Statements of Operations … 2025 | 2024 | 2023 Revenues"); the revenue rows wer
 passage, which was not retrieved.
 **Cause.** The Dockerfile still pinned `INDEX_REVISION=e30d634`, the library index of
 2026-12-20. The library rebuilt on 2026-12-22 with statement-aware splitting (277 Tesla
-passages instead of 271) was used for every measurement since, but was never published to the
-index dataset or pinned. The server's Tesla passages matched the pre-split backup
+passages instead of 271) was used for every measurement since. It had been published to the
+index dataset (revision 82b2c6a) but never pinned in the Dockerfile. The server's Tesla passages matched the pre-split backup
 (`data/library/index-before-split`) exactly. So the search results of the 2026-12-23 entries
 (statement splitting, search profile v2, XBRL cross-check) were measured on the laptop's index,
 not on the one the site served.
-**Fix.** Publish the current index (`scripts/publish_index.py`), pin the new revision in the
-Dockerfile; on start-up the server replaces its library passages in Qdrant (passages added by
+**Fix.** `INDEX_REVISION=82b2c6a` (20,565 passages, 73 filings) is pinned in the Dockerfile; on start-up the server replaces its library passages in Qdrant (passages added by
 visitors are kept).
 **Lesson.** The release check asked one question about Apple, which the old index also
 answered. The index revision the evaluation used should be recorded with each run and
