@@ -35,6 +35,11 @@ data = [
 llamacpp = [
     "llama-cpp-python>=0.3.2",
 ]
+# Judging descriptive answers (scripts/eval_judge.py). Not installed by default:
+# Ragas pulls in LangChain. Use: uv run --group judge python scripts/eval_judge.py
+judge = [
+    "ragas>=0.4.4",
+]
 dev = [
     "mypy>=1.13",
     "pre-commit>=4.0",
@@ -78,7 +83,10 @@ mypy_path = "src"
 files = ["src", "tests", "scripts", "eda"]
 
 [[tool.mypy.overrides]]
-module = ["datasets", "datasets.*", "llama_cpp", "llama_cpp.*", "rank_bm25", "fastembed", "fastembed.*"]
+module = [
+    "datasets", "datasets.*", "llama_cpp", "llama_cpp.*", "rank_bm25", "fastembed", "fastembed.*",
+    "ragas", "ragas.*", "openai",  # judge group, not installed by default
+]
 ignore_missing_imports = true
 
 # ---------- pytest ----------
