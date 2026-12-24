@@ -174,3 +174,11 @@ def test_service_keeps_the_answer_when_the_sec_is_unreachable() -> None:
         AskRequest(question=QUESTION)
     )
     assert not result.refused
+
+
+def test_item_ignores_period_words_the_model_writes() -> None:
+    # The model writes "fiscal year 2025" in lookups, not only "FY2025".
+    found = figure("Total revenue, fiscal year 2025", "$94,827 million")
+    assert found is not None and found.item == "total revenue" and found.year == 2025
+    assert figure("Revenue in fiscal 2024", "$1,000 million") is not None
+    assert figure("Revenue growth, fiscal year 2025", "$1,000 million") is None

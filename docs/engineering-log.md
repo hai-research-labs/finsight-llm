@@ -4,6 +4,20 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · The SEC cross-check skipped the model's usual lookup wording
+
+**Symptom.** A live answer "Total revenue, fiscal year 2025: $94,827 million" showed the trace step
+"SEC cross-check: Not checked: no standard line item with a year and unit".
+**Cause.** The check removed the year from the label and matched the rest against its list of
+standard items. It handled "FY2025" but left "fiscal year" behind, so "total revenue, fiscal year"
+matched no item. The model writes plain lookups in that form, so most of them were never checked;
+only calculation inputs ("A = Net income, FY2026: ...") were.
+**Fix.** Trailing period words ("fiscal year", "fiscal", "for the year") are removed before matching.
+Test: `test_item_ignores_period_words_the_model_writes`.
+**Result (51 FinanceBench number questions, `rag-margin-search` → `rag-xbrl-label`).** Unchanged:
+25 correct, 27 shown, 23 shown correct, 4 shown wrong (McNemar p = 1.0). No answer
+changed outcome, so the change adds coverage for live questions without declining any answer here.
+
 ## 2026-12-23 · Staging: every merge is tested on a copy of the site before release
 
 **Why.** Each merge to main went straight to the public site. Today's releases showed what that
@@ -24,6 +38,14 @@ noticing.
 - `release.sh` removes images no container uses after every release (see the disk entry).
 **Bootstrap.** The new `compose.yml`, `Caddyfile` and `release.sh` were copied to the server once
 by hand, and a DNS record `staging.finsight` was added, before the first staging release.
+**First staging release failed (two bootstrap gaps).** The staging job waited 900 s and failed
+with `TLSV1_ALERT_INTERNAL_ERROR`. (1) Caddy had the new Caddyfile on disk but had not reloaded
+it, so it held no certificate for `staging.finsight` and refused the TLS handshake; a reload
+fixed it (the site then answered 502). (2) The server still ran the previous `release.sh`, which
+knows only `:live`, so it never started `finsight-staging`, although CI had moved `:staging`
+correctly. The new script was fetched from main and run by hand. Lesson: a bootstrap needs a
+check, not only a copy: `grep -c staging release.sh` and a staging line in Caddy's log. The live
+site was not affected; its job is skipped on merges.
 
 ## 2026-12-23 · The live site searched an index from before the statement fix
 
