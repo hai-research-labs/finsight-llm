@@ -5,3 +5,12 @@ finsight.yogasuhas.com {
 		flush_interval -1
 	}
 }
+
+# Staging: each merge to main is released here before a version tag makes it live.
+staging.finsight.yogasuhas.com {
+	encode gzip
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy finsight-staging:7860 {
+		flush_interval -1
+	}
+}

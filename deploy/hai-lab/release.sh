@@ -6,8 +6,13 @@
 # script notices the change, switches the app to that commit's image, waits
 # for the container's health check, and rolls back by itself on failure.
 #
-#   release.sh            release :live if it changed
-#   release.sh rollback   go back to the image that was live before
+# Two channels, each a tag on GHCR and an app container on this server:
+#   :staging -> finsight-staging (staging.finsight.yogasuhas.com), moved by CI on every merge
+#   :live    -> finsight         (finsight.yogasuhas.com), moved by CI on a version tag v*
+# Both share the model server and Qdrant (staging uses its own Qdrant collection).
+#
+#   release.sh            release staging, then live, if their tag changed
+#   release.sh rollback   put the live site back on the image that was live before
 set -euo pipefail
 DIR=/home/ubuntu/hai-lab
 IMAGE=ghcr.io/hai-research-labs/finsight-llm
@@ -15,25 +20,26 @@ RAW=https://raw.githubusercontent.com/hai-research-labs/finsight-llm
 cd "$DIR"
 exec 9> "$DIR/.release.lock"
 flock -n 9 || exit 0 # a release is already running
+touch .env
 
-image_in() { sed -n 's/^FINSIGHT_IMAGE=//p' "$1" 2> /dev/null || true; }
+var_in() { sed -n "s/^$1=//p" "$2" 2> /dev/null || true; }   # $1 = variable, $2 = file
+set_var() {                                                    # $1 = variable, $2 = value
+  grep -v "^$1=" .env > .env.tmp || true
+  echo "$1=$2" >> .env.tmp
+  cat .env.tmp > .env
+  rm .env.tmp
+}
 
-wait_healthy() { # up to ~7 minutes: model load + the image's health check
+wait_healthy() { # $1 = service; up to ~7 minutes: model load + the image's health check
   local id status=missing
-  id=$(docker compose ps -q finsight)
+  id=$(docker compose ps -q "$1")
   for _ in $(seq 1 42); do
     status=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2> /dev/null || echo missing)
     if [ "$status" = healthy ]; then return 0; fi
     sleep 10
   done
-  echo "finsight not healthy (last status: $status)"
+  echo "$1 not healthy (last status: $status)"
   return 1
-}
-
-switch_to() { # $1 = image reference
-  echo "FINSIGHT_IMAGE=$1" > .env
-  docker compose up -d --remove-orphans
-  docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 }
 
 fetch() { # $1 = commit, $2 = file in deploy/hai-lab; overwrite in place (bind mounts keep the inode)
@@ -42,37 +48,74 @@ fetch() { # $1 = commit, $2 = file in deploy/hai-lab; overwrite in place (bind m
   rm "$2.new"
 }
 
+commit_of() { # $1 = tag; the commit the image was built from
+  docker pull -q "$IMAGE:$1" > /dev/null 2>&1 || return 0
+  docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE:$1" |
+    sed -n 's/^FINSIGHT_GIT_SHA=//p'
+}
+
 if [ "${1:-}" = rollback ]; then
-  prev=$(image_in .env.prev)
+  prev=$(var_in FINSIGHT_IMAGE .env.prev)
   if [ -z "$prev" ]; then echo "no previous release"; exit 1; fi
-  switch_to "$prev"
-  wait_healthy
+  set_var FINSIGHT_IMAGE "$prev"
+  docker compose up -d finsight
+  wait_healthy finsight
   exit 0
 fi
 
-docker pull -q "$IMAGE:live" > /dev/null
-sha=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE:live" |
-  sed -n 's/^FINSIGHT_GIT_SHA=//p')
+# Staging: only the staging container changes. The Compose file and the Caddy
+# configuration are server infrastructure; they change with live releases.
+# Free space before pulling, in case a manual step left images behind.
+if [ "$(df --output=pcent / | tail -1 | tr -dc 0-9)" -gt 80 ]; then
+  docker image prune -af > /dev/null
+fi
+
+sha=$(commit_of staging)
 want="$IMAGE:$sha"
-if [ -z "$sha" ] || [ "$want" = "$(image_in .env)" ] || [ "$sha" = "$(cat .failed 2> /dev/null)" ]; then
+if [ -n "$sha" ] && [ "$want" != "$(var_in FINSIGHT_STAGING_IMAGE .env)" ] &&
+  [ "$sha" != "$(cat .failed-staging 2> /dev/null)" ]; then
+  echo "$(date -Is) staging $want (was $(var_in FINSIGHT_STAGING_IMAGE .env))"
+  before=$(var_in FINSIGHT_STAGING_IMAGE .env)
+  docker tag "$IMAGE:staging" "$want"
+  set_var FINSIGHT_STAGING_IMAGE "$want"
+  docker compose up -d finsight-staging
+  if wait_healthy finsight-staging; then
+    echo "$(date -Is) staged $want"
+  else
+    echo "$sha" > .failed-staging
+    set_var FINSIGHT_STAGING_IMAGE "${before:-$(var_in FINSIGHT_IMAGE .env)}"
+    docker compose up -d finsight-staging
+  fi
+fi
+
+sha=$(commit_of live)
+want="$IMAGE:$sha"
+if [ -z "$sha" ] || [ "$want" = "$(var_in FINSIGHT_IMAGE .env)" ] || [ "$sha" = "$(cat .failed 2> /dev/null)" ]; then
   exit 0 # nothing new (or this commit already failed here)
 fi
 
-echo "$(date -Is) releasing $want (was $(image_in .env))"
+echo "$(date -Is) releasing $want (was $(var_in FINSIGHT_IMAGE .env))"
 fetch "$sha" compose.yml
 fetch "$sha" Caddyfile
-cp .env .env.prev 2> /dev/null || true
+cp .env .env.prev
 docker tag "$IMAGE:live" "$want"
-switch_to "$want"
-if ! wait_healthy; then
+set_var FINSIGHT_IMAGE "$want"
+docker compose up -d --remove-orphans
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+if ! wait_healthy finsight; then
   echo "$sha" > .failed
-  echo "rolling back to $(image_in .env.prev)"
-  switch_to "$(image_in .env.prev)"
-  wait_healthy || true
+  echo "rolling back to $(var_in FINSIGHT_IMAGE .env.prev)"
+  set_var FINSIGHT_IMAGE "$(var_in FINSIGHT_IMAGE .env.prev)"
+  docker compose up -d finsight
+  wait_healthy finsight || true
   exit 1
 fi
 echo "$(date -Is) released $want"
-docker image prune -af --filter "until=168h" > /dev/null # keep the 30 GB disk free
+# Keep the 30 GB disk free: each release leaves a ~5 GB image behind, and a full
+# disk made a release fail (2026-12-23). Remove every image no container uses;
+# older versions stay on GHCR, so a rollback pulls them again.
+docker image prune -af > /dev/null
+docker builder prune -af > /dev/null 2>&1 || true
 # Update this script last, by replacing the file (the running copy keeps its inode).
 curl -fsSL "$RAW/$sha/deploy/hai-lab/release.sh" -o release.sh.new && chmod +x release.sh.new &&
   mv release.sh.new release.sh
