@@ -4,6 +4,25 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · Fiscal years that end in the first days of January were one year off
+
+**Symptom.** "Johnson & Johnson's total revenue from 2018 to 2024" on the live site showed FY2020 as
+"not reported", FY2021 as $82,584 million (the fiscal 2020 value) and FY2023 as $94,943 million (the
+fiscal 2022 value). The true fiscal 2023, which ended on December 31, 2023, did not appear.
+**Cause.** A fiscal year was named after the calendar year it ends in. Johnson & Johnson closes on the
+Sunday nearest December 31, so its fiscal 2020, 2021 and 2022 ended on January 3, 2021, January 2, 2022 and
+January 1, 2023. Each moved to the next year, and two different years were both "2023". The rule was
+written out separately in four places: the year table (`series.py`), the SEC cross-check (`xbrl_check.py`), the
+filing search (`rag/edgar.py`) and the training and test facts (`data/sft_v2.py`). Because of the third, the report
+held in the library as "JNJ FY2022" is the fiscal 2021 report.
+**Fix.** One function, `finsight.fiscal.fiscal_year_of`, used in all four places: a period that ends on
+January 1 to 7 belongs to the year before. Years that end in late January (Walmart, NVIDIA) keep their label.
+Tests: `test_fiscal.py`; its four tests of these places fail without the change.
+**Not yet done.** The library index has to be rebuilt, so that it holds Johnson & Johnson's fiscal 2022 report,
+and FinanceBench re-run on it.
+**Known limit.** Some retailers name a year that ends in January or early February after the year it started in.
+The app labels it by the year it ends in, for every company.
+
 ## 2026-12-24 · Five small fixes from testing the live site and the MCP tools
 
 1. **Share price questions.** "google stock price" was declined as "not found in the report",

@@ -13,8 +13,7 @@ filed in, which the answer links to.
 
 For each fiscal year the value from the earliest 10-K that reports it is used:
 the figure as originally published in that year's report, not a later
-restatement. Fiscal years are labelled by the calendar year the period ends in,
-as in the rest of the app (Walmart's fiscal 2026 ends in January 2026).
+restatement. Fiscal years are labelled as in the rest of the app (finsight.fiscal).
 """
 
 from __future__ import annotations
@@ -30,6 +29,7 @@ from datetime import date
 from typing import Any, Protocol
 
 from finsight.data.sft_v2 import METRICS, Metric
+from finsight.fiscal import fiscal_year_of
 from finsight.rag.retriever import detect_tickers
 from finsight.schemas import SeriesInfo, SeriesPoint
 
@@ -120,7 +120,7 @@ def annual_values(facts: dict[str, Any], metric: Metric, start: int, end: int) -
         # the first tag with a value for this year wins.
         for tag in metric.tags:
             for r in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
-                if r.get("form") != "10-K" or int(str(r.get("end", "0"))[:4]) != year:
+                if r.get("form") != "10-K" or not r.get("end") or fiscal_year_of(r["end"]) != year:
                     continue
                 if metric.kind == "duration" and (
                     not r.get("start") or not 350 <= _days(r["start"], r["end"]) <= 380
