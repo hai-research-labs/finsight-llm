@@ -25,12 +25,14 @@ weakness of the earlier ECTSum evaluation.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import string
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 # A bare year like "2022" or "FY2022", but not "$2022", "2,022", "2022.5" or "2022%".
@@ -165,3 +167,21 @@ def first_hit_rank(
         if any(evidence_overlap(chunk, ev) >= threshold for ev in evidence):
             return rank
     return None
+
+
+def index_fingerprint(library_dir: Path) -> dict[str, object]:
+    """Which search index a run used: chunk count and a hash of the passages.
+
+    Two runs with the same hash searched the same passages, so a difference in their
+    results comes from the model or the checks, not from a rebuilt index. The hash matches
+    the published index (scripts/publish_index.py uploads the same chunks.jsonl)."""
+    chunks = library_dir / "chunks.jsonl"
+    if not chunks.exists():
+        return {"library_dir": str(library_dir), "chunks": None, "sha256": None}
+    digest = hashlib.sha256()
+    count = 0
+    with chunks.open("rb") as f:
+        for line in f:
+            digest.update(line)
+            count += 1
+    return {"library_dir": str(library_dir), "chunks": count, "sha256": digest.hexdigest()[:16]}

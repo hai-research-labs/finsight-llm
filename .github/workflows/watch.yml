@@ -1,0 +1,37 @@
+name: Watch
+
+# Checks the live and staging sites every 6 hours. A failed run makes GitHub email the
+# repository owner, so this is the alert for a site that is down or a server disk that is
+# filling up (a full disk once stopped a release). release.sh already prunes old images
+# above 80%; above 85% something else is using the disk and needs a look.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        url: ["https://finsight.yogasuhas.com", "https://staging.finsight.yogasuhas.com"]
+    steps:
+      - name: Health and disk
+        env:
+          URL: ${{ matrix.url }}
+          LIMIT: "85"
+        run: |
+          body=$(curl -fsS --max-time 20 --retry 3 --retry-delay 10 "$URL/health")
+          echo "$body"
+          disk=$(echo "$body" | jq -r '.disk_used_pct // empty')
+          if [ -z "$disk" ]; then
+            echo "::warning::$URL/health reports no disk usage (release older than this check)"
+          elif [ "$disk" -gt "$LIMIT" ]; then
+            echo "::error::Server disk is ${disk}% full (limit ${LIMIT}%). SSH in and run: docker system df"
+            exit 1
+          fi

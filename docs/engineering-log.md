@@ -4,6 +4,30 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · Five small fixes from testing the live site and the MCP tools
+
+1. **Share price questions.** "google stock price" was declined as "not found in the report",
+   which reads like a search failure. A 10-K states results, not the trading price, so such
+   questions are now answered at once with that explanation (reason `share_price`), before
+   any search or model call. Stock option exercise prices and "average selling price", which
+   reports do state, still go through. Test: `test_share_price_question_explained`.
+2. **Company names.** The MCP tool `list_library` returned EDGAR's all-caps names
+   ("AMERICAN WATER WORKS COMPANY, INC."); the chat page already showed them in normal case.
+   The API and MCP now return "American Water Works Company, Inc."; abbreviations without a
+   vowel (CVS) or with a digit or "&" (3M, PG&E) are kept. Test: `test_display_name_...`.
+3. **Unit asked for.** FinanceBench questions often say "in USD billions" while 10-Ks state
+   millions. The cited value is kept, because the checks compare it with the passage, and
+   the asked-for unit is added after all checks: "$94,827 million ($94.83 billion)".
+   `finsight/units.py`, tests in `test_units.py`.
+4. **Index recorded with each run.** The live site once searched an older index than the one
+   evaluated, and nothing in the run results showed it. `evaluate.py --mode rag` now writes
+   `index: {chunks, sha256}` (a hash of the passages) into `summary.json`, so two runs can be
+   checked to have searched the same passages.
+5. **Disk alert.** `/health` now reports `disk_used_pct` (the server's root disk, seen through
+   Docker's overlay storage). A scheduled workflow (`watch.yml`, every 6 hours) fails above
+   85%, or when a site is down, and GitHub emails the failure. release.sh already prunes old
+   images above 80%, so a run above 85% means something else is filling the disk.
+
 ## 2026-12-23 · The SEC cross-check skipped the model's usual lookup wording
 
 **Symptom.** A live answer "Total revenue, fiscal year 2025: $94,827 million" showed the trace step

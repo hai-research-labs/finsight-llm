@@ -27,6 +27,7 @@ def client() -> Iterator[TestClient]:
 def test_health(client: TestClient) -> None:
     r = client.get("/health")
     assert r.status_code == 200
+    assert 0 <= r.json()["disk_used_pct"] <= 100
     assert r.json()["model"] == "fake"
     assert r.json()["commit"] == "dev"
 

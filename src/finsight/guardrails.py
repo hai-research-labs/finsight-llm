@@ -3,12 +3,13 @@
 Input (before the model, so bad requests cost no GPU/CPU time):
     1. prompt injection patterns
     2. investment-advice requests  -> fixed policy reply
-    3. off-topic questions          -> lexical finance-topic score
+    3. share-price questions        -> explain that 10-Ks do not report the price
+    4. off-topic questions          -> lexical finance-topic score
 
 Output (after the model, so wrong answers are not shown as facts):
-    4. numeric grounding: every number in the answer appears in the sources, or is
+    5. numeric grounding: every number in the answer appears in the sources, or is
        computed from numbers that do (ratios, margins, growth, sums, averages)
-    5. citations: an answer must cite a source that exists
+    6. citations: an answer must cite a source that exists
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from finsight.prompts import REFUSAL
 class Reason(StrEnum):
     PROMPT_INJECTION = "prompt_injection"
     INVESTMENT_ADVICE = "investment_advice"
+    SHARE_PRICE = "share_price"
     OFF_TOPIC = "off_topic"
     NO_SOURCES = "no_sources"
     MODEL_REFUSED = "model_refused"
@@ -44,6 +46,11 @@ MESSAGES: dict[Reason, str] = {
     Reason.INVESTMENT_ADVICE: (
         "I summarise what companies report in their SEC filings. "
         "I don't give investment advice or buy/sell recommendations."
+    ),
+    Reason.SHARE_PRICE: (
+        "Annual reports (10-K) do not give a company's share price or market value over "
+        "time, so I can't answer this from them. I can answer questions about what the "
+        "report states, such as revenue, net income or earnings per share."
     ),
     Reason.OFF_TOPIC: (
         "I only answer questions about companies' SEC filings, such as revenue, "
@@ -92,6 +99,18 @@ _ADVICE = re.compile(
     r"|\b(is|are) \w+( stock| shares)? a (good|bad) (buy|investment)\b"
     r"|\bprice target\b|\bwill (the )?(stock|shares?) (go|rise|fall|drop)\b"
     r"|\bwhat (stock|shares) should\b|\bbest stocks?\b",
+    re.IGNORECASE,
+)
+
+# Share price questions: a 10-K states results, not the trading price. "Price" alone is
+# not enough ("average selling price"), so a stock or share word must be next to it, and
+# prices of stock options or awards, which a 10-K does report, are not matched.
+_SHARE_PRICE = re.compile(
+    r"\b(stock|share)s? price"
+    r"|(?<!exercise )(?<!strike )\bprice (of|per) (the |its |a )?([\w.]+(?:'s)? )?(stock|shares?)\b"
+    r"(?! (options?|awards?|units?|based|compensation))"
+    r"|\b(stock|shares?) (is |are )?(trading|traded) at\b"
+    r"|\bmarket cap(italization)?\b",
     re.IGNORECASE,
 )
 
@@ -226,6 +245,8 @@ def check_input(question: str, context: str | None = None, check_topic: bool = T
         return Verdict(False, Reason.PROMPT_INJECTION)
     if _ADVICE.search(question):
         return Verdict(False, Reason.INVESTMENT_ADVICE)
+    if _SHARE_PRICE.search(question):
+        return Verdict(False, Reason.SHARE_PRICE)
     if check_topic and not is_on_topic(question, context):
         return Verdict(False, Reason.OFF_TOPIC)
     return PASS

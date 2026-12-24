@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -144,6 +145,15 @@ def build_series(settings: Settings, retriever: Retriever) -> SeriesLookup | Non
     return SeriesLookup(lambda: EdgarClient(user_agent), companies, years=years)
 
 
+def disk_used_pct(path: str = "/") -> int:
+    """Used share of the disk holding the container's files, in percent.
+
+    With Docker's overlay storage this is the server's root disk, which filled up once
+    and stopped a release; .github/workflows/watch.yml alerts when it passes 85%."""
+    usage = shutil.disk_usage(path)
+    return round(100 * usage.used / usage.total) if usage.total else 0
+
+
 def create_app(
     settings: Settings | None = None,
     llm: LLM | None = None,
@@ -249,13 +259,14 @@ def create_app(
         return Response(pages["site.css"], media_type="text/css")
 
     @app.get("/health")
-    def health(request: Request) -> dict[str, str]:
+    def health(request: Request) -> dict[str, object]:
         service: AnswerService = request.app.state.service
         return {
             "status": "ok",
             "model": service.llm.name,
             "version": __version__,
             "commit": settings.git_sha,
+            "disk_used_pct": disk_used_pct(),
         }
 
     @app.get("/library")

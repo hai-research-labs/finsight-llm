@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import pytest
 
@@ -117,3 +118,14 @@ def test_mcnemar() -> None:
     assert mcnemar_p(0, 0) == 1.0
     assert mcnemar_p(7, 4) == pytest.approx(0.549, abs=1e-3)  # base vs v3 on FinanceBench
     assert mcnemar_p(20, 5) < 0.01
+
+
+def test_index_fingerprint_changes_with_the_passages(tmp_path: Path) -> None:
+    from finsight.evaluation import index_fingerprint
+
+    assert index_fingerprint(tmp_path)["sha256"] is None
+    (tmp_path / "chunks.jsonl").write_text('{"text": "a"}\n{"text": "b"}\n')
+    first = index_fingerprint(tmp_path)
+    assert first["chunks"] == 2
+    (tmp_path / "chunks.jsonl").write_text('{"text": "a"}\n{"text": "c"}\n')
+    assert index_fingerprint(tmp_path)["sha256"] != first["sha256"]
