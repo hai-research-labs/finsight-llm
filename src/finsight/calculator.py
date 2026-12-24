@@ -17,10 +17,11 @@ model's answer with the recomputed value.
 from __future__ import annotations
 
 import ast
+import math
 import operator
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 _INPUT_RE = re.compile(
     r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*"
@@ -180,6 +181,29 @@ def evaluate(formula: str, variables: Mapping[str, float]) -> float:
     return walk(tree)
 
 
+def _as_percent(calc: Calculation) -> Calculation:
+    """'A / B' answered as a percentage -> 'A / B * 100'.
+
+    The model sometimes leaves out the factor, and 0.133 was then shown as "0.13%". The
+    answer must be written with a % sign, no input may be a percentage already, and the
+    formula must be a pure ratio: doubling every input leaves its value unchanged."""
+    if (
+        "%" not in (calc.model_answer or "")
+        or 100.0 in formula_literals(calc.formula)
+        or any("%" in o.text for o in calc.operands)
+    ):
+        return calc
+    values = {o.name: o.value for o in calc.operands}
+    value = evaluate(calc.formula, values)
+    doubled = evaluate(calc.formula, {name: 2 * v for name, v in values.items()})
+    if not math.isclose(value, doubled, rel_tol=1e-9):
+        return calc
+    top = ast.parse(calc.formula, mode="eval").body
+    simple = isinstance(top, ast.BinOp) and isinstance(top.op, ast.Mult | ast.Div)
+    formula = calc.formula if simple else f"({calc.formula})"
+    return replace(calc, formula=f"{formula} * 100")
+
+
 def _digits(text: str) -> str:
     return re.sub(r"[^\d.]", "", text).rstrip(".")
 
@@ -236,6 +260,7 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
     calc = parse(answer)
     if calc is None:
         return None
+    calc = _as_percent(calc)
     value = evaluate(calc.formula, {o.name: o.value for o in calc.operands})
     shown = format_result(calc, value)
     model_number = _NUMBER_RE.search(calc.model_answer or "")
@@ -244,7 +269,12 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
 
 
 def rewrite(answer: str, checked: Checked) -> str:
-    """Replace the model's Answer line value with the recomputed one, keeping citations."""
+    """Replace the model's Answer line value with the recomputed one, keeping citations.
+    The Formula line is replaced only when the factor 100 was added to it."""
+    written = parse(answer)
+    if written is not None and written.formula != checked.calculation.formula:
+        formula = f"Formula: {checked.calculation.formula}"
+        answer = _FORMULA_RE.sub(lambda _: formula, answer, count=1)
     cites = sorted({i for o in checked.calculation.operands for i in o.sources})
     tag = "[" + ", ".join(f"Source {n}" for n in cites) + "]"
     line = f"Answer: {_with_units(checked)} {tag}"

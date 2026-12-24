@@ -4,6 +4,17 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · A margin shown as 0.13% instead of 13.33%
+
+**Symptom.** "pepsico operating margin 2022" on the live site: "Formula: A / B, Answer: 0.13%". The formal question gave
+the right value, 13.33%. Found by the loose-wording test set.
+**Cause.** The model sometimes leaves out "* 100". The calculator recomputed the formula as written, 0.133, and kept the
+model's % sign. Every check passed: both inputs were correct and cited, and the arithmetic matched the formula.
+**Fix** (`calculator.py`). When the answer is written with a % sign, no input is a percentage, and the formula is a pure
+ratio, the calculator multiplies by 100 and shows that factor in the formula. A formula is a pure ratio if doubling every
+input leaves its value unchanged.
+**Tests.** `test_calculator.py`: both ways the model wrote the answer, growth, and five formulas that must not change.
+
 ## 2026-12-24 · Does the answer depend on how the question is typed?
 
 **Why.** An analyst types "costco net income 2021", not a full sentence (R4 in [product.md](product.md)). Wording had been
