@@ -27,6 +27,7 @@ from datetime import date
 from typing import Any, Literal
 
 from finsight.calculator import CalculationError, Operand, parse, parse_number
+from finsight.fiscal import fiscal_year_of
 
 # Label words -> us-gaap tags. First match wins, so specific phrases come first.
 # Every tag of the item is searched: companies change tags over the years.
@@ -201,7 +202,7 @@ def _days(start: str, end: str) -> int:
 
 def reported(facts: dict[str, Any], item: str, year: int) -> tuple[float, ...]:
     """Every value the company filed in a 10-K for this item and fiscal year
-    (labelled by the calendar year the period ends in, as in the rest of the app)."""
+    (labelled as in the rest of the app, finsight.fiscal)."""
     entry = next((e for e in _ITEMS if e[1] == item), None)
     if entry is None:
         return ()
@@ -210,7 +211,7 @@ def reported(facts: dict[str, Any], item: str, year: int) -> tuple[float, ...]:
     values: set[float] = set()
     for tag in tags:
         for r in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
-            if r.get("form") != "10-K" or int(str(r.get("end", "0"))[:4]) != year:
+            if r.get("form") != "10-K" or not r.get("end") or fiscal_year_of(r["end"]) != year:
                 continue
             if kind == "duration" and (
                 not r.get("start") or not 350 <= _days(r["start"], r["end"]) <= 380
