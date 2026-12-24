@@ -48,9 +48,13 @@ _KEEP: frozenset[str] = frozenset(_KEEP_WORDS.split())
 
 _WORD = re.compile(r"[A-Za-z]{4,}")
 _MARGIN = re.compile(r"\bmargins?\b", re.IGNORECASE)
+# A qualifier up to three words before "margin" names the margin: "operating
+# margin", but also "operating income % margin", "EBITDA % margin", "COGS % margin".
+# FinanceBench writes "<item> % margin" for any item as a share of revenue.
 _QUALIFIED = re.compile(
-    r"\b(gross|operating|net|profit|ebitda|pre-?tax|contribution|interest|segment)\s+"
-    r"(profit\s+)?margins?\b",
+    r"\b(gross|operating|net|profit|ebitda|ebit|pre-?tax|contribution|interest|segment"
+    r"|cogs|cost|fcf|free\s+cash\s+flow)\b(?:\W+\w+){0,3}?\W+margins?\b"
+    r"|%\s*margins?\b",  # "<item> % margin" names its item: "D&A (...) % margin"
     re.IGNORECASE,
 )
 

@@ -7,6 +7,8 @@ Works on runs from scripts/evaluate.py (FinanceBench; only the plain-number
 questions count) and scripts/eval_heldout.py. Prints correct / refused / wrong
 for each run, how many questions only one of them gets right, and the exact
 McNemar p-value: below 0.05, the difference in accuracy is unlikely to be luck.
+Also prints, per run, the answers a visitor would see (those that pass every check)
+and how many of them are right.
 """
 
 from __future__ import annotations
@@ -39,6 +41,16 @@ def main() -> None:
         refused = sum(bool(run[i]["refused"]) for i in ids)
         wrong = len(ids) - correct - refused
         print(f"{name:28} correct {correct:4}  refused {refused:4}  wrong {wrong:4}")
+    # Evaluation keeps answers that a check failed (to score them); a visitor sees
+    # only those that pass every check (no reason). Runs without reasons skip this.
+    if all("reason" in run[i] for run in (a, b) for i in ids):
+        for name, run in ((args.run_a, a), (args.run_b, b)):
+            shown = [i for i in ids if run[i]["reason"] is None]
+            good = sum(bool(run[i]["number_match"]) for i in shown)
+            print(
+                f"{name:28} shown {len(shown):4}  shown correct {good:4}  shown wrong "
+                f"{len(shown) - good:4}"
+            )
     only_a = sum(bool(a[i]["number_match"]) and not b[i]["number_match"] for i in ids)
     only_b = sum(bool(b[i]["number_match"]) and not a[i]["number_match"] for i in ids)
     print(f"questions: {len(ids)}   only {args.run_a}: {only_a}   only {args.run_b}: {only_b}")

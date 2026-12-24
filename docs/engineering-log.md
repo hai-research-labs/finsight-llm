@@ -4,6 +4,53 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · XBRL cross-check, and a clarifying question that fired by mistake
+
+**Symptom 1.** On FinanceBench with search v2, 7 of the 51 number questions never reached the
+model: they received "'Margin' can mean gross, operating or net margin. Please choose one."
+although they named the margin ("unadjusted operating income % margin", "EBITDA % margin",
+"COGS % margin", "D&A (from cash flow statement) % margin").
+**Cause.** `normalize.clarify_margin` treated "margin" as unqualified unless a qualifier stood
+*immediately* before it; FinanceBench writes "<item> % margin". The same bug affected the site.
+**Fix.** A qualifier up to three words before "margin", or "% margin", names the margin.
+**Result** (run `rag-margin` vs `rag-search-v2`): correct 24 -> 25 of 51; shown answers 30 -> 33,
+of which wrong 8 -> 10. The unblocked questions are multi-year margin calculations, the model's
+hardest kind.
+
+**Symptom 2.** Of the 8 wrong answers a visitor would see (every check passed), 5 used a real
+number from the wrong year or the wrong line item: Amazon's FY2017 accounts payable written for
+FY2016 as well; Walmart's FY2017 cost of sales used for FY2018; Corning's "cost of goods sold"
+of $1,158 million (a different row); Coca-Cola's net income of $24,105 million (not net income);
+American Water Works' dividends as two different "totals". The existing checks cannot see this:
+each number *is* printed in the passage it cites.
+
+**Fix: XBRL cross-check** (`finsight/xbrl_check.py`; `Settings.xbrl_check`, on by default). Each
+figure an answer names with a standard line item, a fiscal year and a unit ("Accounts payable,
+FY2016: $34,616 million") is looked up in the company's SEC company facts (XBRL), which tag every
+reported value with its line item and period. It must match a value the company filed for that
+item and year in any 10-K (original or restated), within 0.5% or the rounding of the figure as
+written; otherwise the answer is declined (`xbrl_mismatch`) with the reported value in the
+message. Items outside the 15 standard ones, figures without a year or unit, and an unreachable
+SEC leave the answer to the earlier checks: the cross-check can only decline, never pass an answer.
+Evaluation: `scripts/evaluate.py --xbrl-check`; `scripts/compare_runs.py` now also prints the
+answers a visitor would see.
+
+**Result** (run `rag-xbrl` vs `rag-margin`, 51 number questions):
+
+| | Shown | Shown correct | Shown wrong | Precision of shown answers |
+|---|---|---|---|---|
+| Without the cross-check | 33 | 23 | 10 | 70% |
+| With the cross-check | 28 | 23 | **5** | **82%** |
+
+All 6 answers it declined (5 number questions, 1 judgment question) were wrong; no correct answer
+was declined. Cost: one SEC request per company, cached for a day (about +0.2 s per answer on
+the laptop run).
+
+**Remaining wrong shown answers.** Two are the right number in a unit other than the one asked
+($4,625 million for "in USD billions"; $381,603 thousand for millions), two are ratio formulas
+the model got wrong (payout vs retention ratio, a ratio given as a percentage) on figures that
+are correct, one is a multi-year margin. Next: convert to the unit the question asks for.
+
 ## 2026-12-23 · Search-quality harness: answer-bearing recall and ablations
 
 **Why.** With the right page given, the fine-tuned model answers 33 of 51 FinanceBench number

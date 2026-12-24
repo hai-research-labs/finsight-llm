@@ -167,6 +167,7 @@ def create_app(
         log.info("model ready: %s", model.name)
         app.state.loader = build_loader(settings, app.state.service.retriever)
         app.state.service.series = build_series(settings, app.state.service.retriever)
+        app.state.service.xbrl_check = settings.xbrl_check
         yield
 
     app = FastAPI(

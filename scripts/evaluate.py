@@ -23,7 +23,7 @@ import time
 from dataclasses import replace
 from typing import Any
 
-from finsight.api import build_retriever
+from finsight.api import build_retriever, build_series
 from finsight.calculator import final_answer
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
@@ -50,6 +50,11 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--all-doc-types", action="store_true", help="include 10-Q, 8-K, ...")
     parser.add_argument("--mode", choices=["oracle", "rag"], default="oracle")
+    parser.add_argument(
+        "--xbrl-check",
+        action="store_true",
+        help="cross-check answers against SEC XBRL data (needs FINSIGHT_SEC_EDGAR_USER_AGENT)",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -64,6 +69,12 @@ def main() -> None:
         enforce_output_checks=False,
         answer_format=settings.answer_format,
     )
+    if args.xbrl_check:
+        service.series = build_series(settings, retriever)
+        if service.series is None:
+            raise SystemExit("--xbrl-check needs FINSIGHT_SEC_EDGAR_USER_AGENT with an email.")
+        service.xbrl_check = True
+        service.series_answers = False  # measure the cross-check alone
     run_name = args.run_name or f"{args.mode}-{settings.backend}-{time.strftime('%Y%m%d-%H%M')}"
     out_dir = DATA_DIR / "eval" / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
