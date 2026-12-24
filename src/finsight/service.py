@@ -7,6 +7,7 @@ is exactly what is served.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import uuid
@@ -37,6 +38,7 @@ from finsight.schemas import (
     TracePassage,
 )
 from finsight.tracing import Tracer
+from finsight.units import in_asked_unit
 
 if TYPE_CHECKING:
     from finsight.series import SeriesLookup
@@ -319,6 +321,8 @@ class AnswerService:
         message = out.message
         if out.ok and self.xbrl_check and self.series is not None and not req.context:
             message, out = self._cross_check(req.question, text, out, tracer)
+        if out.ok:
+            text = in_asked_unit(req.question, text)
         if not out.ok and self.enforce_output_checks:
             result = respond(message, passages, out, calculation)
         else:
@@ -423,6 +427,24 @@ def _citations(answer: str, passages: Sequence[Passage]) -> list[Citation]:
     return out
 
 
+_STATE_SUFFIX = re.compile(r"\s*/[A-Za-z]+/?$")  # EDGAR's "/DE/", "/NEW/"
+
+
+def display_name(name: str) -> str:
+    """EDGAR's all-caps company names in normal case ("3M CO" -> "3M Co").
+
+    Names already in mixed case are kept. Words without a vowel (CVS, JPM) and words with a
+    digit or "&" stay as they are, since they are usually abbreviations."""
+    if name != name.upper():
+        return name
+    words = []
+    for word in _STATE_SUFFIX.sub("", name).split(" "):
+        letters = re.sub(r"[^A-Za-z]", "", word)
+        keep = not letters or not re.search(r"[AEIOUY]", letters) or re.search(r"[0-9&]", word)
+        words.append(word if keep else word.capitalize())
+    return " ".join(words)
+
+
 def library_contents(retriever: Retriever) -> list[dict[str, object]]:
     """Companies and fiscal years the retriever can answer about ([] without a library)."""
     index = getattr(retriever, "index", None)
@@ -431,7 +453,7 @@ def library_contents(retriever: Retriever) -> list[dict[str, object]]:
     catalog = getattr(index, "catalog", None)
     if catalog is not None:  # stores that track companies without holding every chunk
         return [
-            {"ticker": t, "company": name, "fiscal_years": sorted(years)}
+            {"ticker": t, "company": display_name(name), "fiscal_years": sorted(years)}
             for t, (name, years) in sorted(catalog().items())
         ]
     # One entry per ticker, even when an added year spells the name differently
@@ -442,5 +464,6 @@ def library_contents(retriever: Retriever) -> list[dict[str, object]]:
         names.setdefault(c.ticker, c.company)
         years.setdefault(c.ticker, set()).add(c.fiscal_year)
     return [
-        {"ticker": t, "company": names[t], "fiscal_years": sorted(years[t])} for t in sorted(years)
+        {"ticker": t, "company": display_name(names[t]), "fiscal_years": sorted(years[t])}
+        for t in sorted(years)
     ]

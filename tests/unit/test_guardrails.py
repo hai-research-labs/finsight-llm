@@ -178,3 +178,30 @@ def test_attribute_citation_only_for_uncited_figures_found_in_one_source() -> No
     assert attribute_citation(prose, sources) == prose  # nothing to verify against
     mixed = "Net sales were 391,035 and 164,000 people work there."
     assert attribute_citation(mixed, sources) == mixed  # no single source holds both
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "google stock price",
+        "What is Apple's share price?",
+        "What was the price of Tesla stock in 2025?",
+        "What is Microsoft's market cap?",
+    ],
+)
+def test_share_price_question_explained(q: str) -> None:
+    verdict = check_input(q)
+    assert verdict.reason is Reason.SHARE_PRICE
+    assert "do not give" in verdict.message
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "What was Nike's average selling price growth in fiscal 2023?",
+        "How many shares were repurchased by Apple in fiscal 2026?",
+        "What was the exercise price of stock options granted by Tesla in 2025?",
+    ],
+)
+def test_price_words_in_report_questions_allowed(q: str) -> None:
+    assert check_input(q).ok

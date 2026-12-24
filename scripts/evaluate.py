@@ -27,7 +27,14 @@ from finsight.api import build_retriever, build_series
 from finsight.calculator import final_answer
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
-from finsight.evaluation import Scored, answer_kind, by_group, number_match, token_f1
+from finsight.evaluation import (
+    Scored,
+    answer_kind,
+    by_group,
+    index_fingerprint,
+    number_match,
+    token_f1,
+)
 from finsight.llm import DecodingParams, build_llm
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.schemas import AskRequest
@@ -145,6 +152,7 @@ def main() -> None:
         if latencies
         else None,
         "decoding": DecodingParams.from_settings(settings).__dict__,
+        "index": index_fingerprint(settings.library_dir) if args.mode == "rag" else None,
         # The gate: number_match on "number" answers (see finsight.evaluation).
         "by_answer_kind": by_group([replace(s, group=answer_kind(gold[s.id])) for s in scored]),
         "by_question_type": by_group(scored),

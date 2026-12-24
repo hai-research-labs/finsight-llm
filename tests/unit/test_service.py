@@ -211,3 +211,15 @@ def test_ambiguous_margin_asks_which_one_without_calling_the_model() -> None:
     assert result.interpreted == "What is apples margin % in 2023?"
     assert result.suggestions[0] == "What is apples gross margin % in 2023?"
     assert llm.calls == []
+
+
+def test_display_name_puts_edgar_names_in_normal_case() -> None:
+    from finsight.service import display_name
+
+    assert (
+        display_name("AMERICAN WATER WORKS COMPANY, INC.") == "American Water Works Company, Inc."
+    )
+    assert display_name("CVS HEALTH CORP") == "CVS Health Corp"
+    assert display_name("3M CO") == "3M Co"
+    assert display_name("MICROSOFT CORP /WA/") == "Microsoft Corp"
+    assert display_name("Walmart Inc.") == "Walmart Inc."
