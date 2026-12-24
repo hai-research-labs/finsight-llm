@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from finsight.fiscal import fiscal_year_of
+
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 EXTRA_URL = "https://data.sec.gov/submissions/{name}"
@@ -78,7 +80,7 @@ class EdgarClient:
         return self._tickers[key]
 
     def find_10k(self, ticker: str, fiscal_year: int | None = None) -> FilingRef:
-        """Latest 10-K, or the one whose period of report falls in `fiscal_year`.
+        """Latest 10-K, or the one for `fiscal_year` (finsight.fiscal).
         Older filings live in extra pages listed under filings.files."""
         cik, company = self.lookup(ticker)
         submissions = self._get(SUBMISSIONS_URL.format(cik=cik)).json()
@@ -96,7 +98,7 @@ class EdgarClient:
             ):
                 if form != "10-K" or not period:
                     continue
-                year = int(period[:4])
+                year = fiscal_year_of(period)
                 if fiscal_year is None or year == fiscal_year:
                     return FilingRef(ticker.upper(), company, cik, acc, doc, period, year)
             if not pages and extra and fiscal_year is not None:

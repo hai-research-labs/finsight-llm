@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
+from finsight.fiscal import fiscal_year_of
 from finsight.prompts import REFUSAL, SYSTEM_PROMPT, Message, build_user_prompt
 
 
@@ -132,8 +133,8 @@ def _days(start: str, end: str) -> int:
 
 
 def select_facts(companyfacts: dict[str, Any], accession: str) -> Facts:
-    """Annual values reported in one 10-K (current and prior years), keyed by the
-    calendar year the period ends in, which is how the library labels filings."""
+    """Annual values reported in one 10-K (current and prior years), keyed by
+    fiscal year as the library labels filings (finsight.fiscal)."""
     us_gaap: dict[str, Any] = companyfacts.get("facts", {}).get("us-gaap", {})
     out: Facts = {}
     for key, metric in METRICS.items():
@@ -147,7 +148,7 @@ def select_facts(companyfacts: dict[str, Any], accession: str) -> Facts:
                     not r.get("start") or not 350 <= _days(r["start"], r["end"]) <= 380
                 ):
                     continue
-                found.setdefault(int(r["end"][:4]), float(r["val"]))
+                found.setdefault(fiscal_year_of(r["end"]), float(r["val"]))
             if found:
                 out.update({(key, year): v for year, v in found.items()})
                 break
