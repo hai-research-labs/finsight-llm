@@ -328,7 +328,7 @@
   <p>Eight open models were compared on a test set built for this project: 623 questions about 40 companies, with answers taken from the companies' machine-readable filings (XBRL) and companies kept out of all training data. Six of the models can be fine-tuned within 8 GB. Gemma 4 E2B, released by Google, was the fastest of them and read single figures well (85% correct), but solved only 13 of 83 multi-step calculations. That is one specific missing skill, which makes it a good candidate for fine-tuning.</p>
 
   <h3>3. Teaching the missing skill</h3>
-  <p>The model was taught to &ldquo;show its work&rdquo;: list the figures it uses with their source, give the formula, and leave the arithmetic to the calculator. Asking for this format in the instructions alone helped with calculations but made the model invent figures more often. Fine-tuning on 1,375 worked examples from 51 other companies (about two hours on the laptop) gave both: correct calculations and far fewer invented figures.</p>
+  <p>The model was taught to &ldquo;show its work&rdquo;: list the figures it uses with their source, give the formula, and leave the arithmetic to the calculator. Asking for this format in the instructions alone helped with calculations but made the model invent figures more often. Fine-tuning on 1,365 worked examples from 51 other companies (about two hours on the laptop) gave both: correct calculations and far fewer invented figures.</p>
   <p class="muted">The test below gives the model the passage that holds the answer, so it measures reading and reasoning, not the search. 530 questions have a numeric answer; in 93 the passage does not contain the answer, and the right response is to decline.</p>
 
   <div class="twocol">
@@ -376,6 +376,17 @@
   </div>
   <p class="muted">Longer passages find more answers but the model must read them all; 450 words would add about 10 seconds to each answer on the server and was not adopted. Questions about text (risks, strategy) still use both kinds of search.</p>
   <p>End to end, with the model: 24 of 51 numeric FinanceBench questions correct with the current search against 18 with the first design. Six questions changed from wrong or declined to correct and none the other way (McNemar p = 0.031). Declined answers fell from 17 to 8; wrong answers rose from 16 to 19, which the next safeguard, a check of each figure against the company's XBRL data, is meant to catch.</p>
+
+  <h3>Checking each number against what the company filed</h3>
+  <p>The answer checks prove that every number is printed in the passage it cites, but not that it is the right number: a value from the previous year's column or from a neighbouring row passes. Companies also file every reported value in XBRL, tagged with its line item and period. Before an answer is shown, each standard line item it uses (revenue, net income, payables, cost of goods sold and 11 more) is compared with the value the company reported to the SEC for that fiscal year; a mismatch declines the answer and names the reported value.</p>
+  <div class="card tbl scroll">
+    <table class="abl">
+      <tr><th>FinanceBench, 51 numeric questions</th><th class="num">Answers shown</th><th class="num">Correct</th><th class="num">Wrong</th></tr>
+      <tr><td>Without the XBRL check</td><td class="num">33</td><td class="num">23</td><td class="num">10</td></tr>
+      <tr class="ours"><td>With the XBRL check (served)</td><td class="num">28</td><td class="num">23</td><td class="num">5</td></tr>
+    </table>
+  </div>
+  <p class="muted">Every answer the check declined was wrong; no correct answer was declined. The share of shown answers that are correct rose from 70% to 82%.</p>
 
   <h2 id="operations">Running it and measuring it</h2>
   <dl>

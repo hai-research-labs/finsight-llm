@@ -214,11 +214,12 @@ class SeriesLookup:
         held = self.years().get(ticker, set()) if self.years else set()
         return any(y - 1 <= year <= y for y in held)
 
-    def fetch(self, query: SeriesQuery) -> SeriesInfo:
+    def facts(self, ticker: str) -> tuple[int, dict[str, Any]]:
+        """The company's CIK and SEC company facts, cached for a day."""
         with self._lock:
             if self._client is None:
                 self._client = self.edgar()
-            cik, _ = self._client.lookup(query.ticker)
+            cik, _ = self._client.lookup(ticker)
             hit = self._cache.get(cik)
             if hit is None or time.monotonic() - hit[0] > self.cache_s:
                 hit = (time.monotonic(), self._client.company_facts(cik))
@@ -226,7 +227,16 @@ class SeriesLookup:
                 while len(self._cache) > self.cache_size:
                     self._cache.popitem(last=False)
             self._cache.move_to_end(cik)
-            facts = hit[1]
+            return cik, hit[1]
+
+    def company(self, question: str) -> tuple[str, str] | None:
+        """(ticker, name) when the question names exactly one company the app knows."""
+        known = self.companies()
+        tickers = detect_tickers(question, known)
+        return (tickers[0], known[tickers[0]]) if len(tickers) == 1 else None
+
+    def fetch(self, query: SeriesQuery) -> SeriesInfo:
+        cik, facts = self.facts(query.ticker)
         return SeriesInfo(
             ticker=query.ticker,
             company=query.company,

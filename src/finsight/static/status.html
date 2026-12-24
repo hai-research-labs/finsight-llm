@@ -93,7 +93,8 @@
       <tr><td>Reading: 530 questions on 40 companies not used in training, with the passage that holds the answer given</td><td class="num">429 correct (81%)</td></tr>
       <tr><td>Declining: 93 questions whose passage does not hold the answer; a figure was invented in</td><td class="num">13 (14%)</td></tr>
       <tr><td>Search: FinanceBench, 112 questions; passage with the evidence among the four found</td><td class="num">49%</td></tr>
-      <tr><td>End to end: FinanceBench, 51 numeric questions, search included</td><td class="num">24 correct (47%)</td></tr>
+      <tr><td>End to end: FinanceBench, 51 numeric questions, search included</td><td class="num">25 correct (49%)</td></tr>
+      <tr><td>Same: answers shown after every check, and how many of them are correct</td><td class="num">23 of 28 (82%)</td></tr>
       <tr><td>Same, with the right page given instead of searched</td><td class="num">33 correct (65%)</td></tr>
     </table>
   </div>
@@ -128,6 +129,7 @@
     ungrounded_inputs: "Blocked: a calculation used a figure not in its source",
     bad_calculation: "Blocked: a calculation could not be checked",
     ambiguous: "Asked which margin was meant",
+    xbrl_mismatch: "Blocked: a figure differed from the company's SEC data",
   };
   const $ = (id) => document.getElementById(id);
   const num = (n) => n.toLocaleString("en-US");

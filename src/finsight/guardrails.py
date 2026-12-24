@@ -33,6 +33,7 @@ class Reason(StrEnum):
     UNGROUNDED_INPUTS = "ungrounded_inputs"
     BAD_CALCULATION = "bad_calculation"
     AMBIGUOUS = "ambiguous"
+    XBRL_MISMATCH = "xbrl_mismatch"
 
 
 MESSAGES: dict[Reason, str] = {
@@ -57,6 +58,7 @@ MESSAGES: dict[Reason, str] = {
     Reason.MISSING_CITATION: REFUSAL,
     Reason.UNGROUNDED_INPUTS: REFUSAL,
     Reason.BAD_CALCULATION: REFUSAL,
+    Reason.XBRL_MISMATCH: REFUSAL,  # the service writes a specific message instead
 }
 
 

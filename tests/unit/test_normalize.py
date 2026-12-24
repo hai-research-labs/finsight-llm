@@ -58,7 +58,15 @@ def test_unqualified_margin_offers_three_questions() -> None:
 
 @pytest.mark.parametrize(
     "question",
-    ["What was Apple's gross margin?", "Operating margins of Ford", "What was revenue?"],
+    [
+        "What was Apple's gross margin?",
+        "Operating margins of Ford",
+        "What was revenue?",
+        "What is the FY2019 - FY2021 3 year average unadjusted operating income % margin?",
+        "What is the FY2022 unadjusted EBITDA % margin for PepsiCo?",
+        "What is Coca Cola's FY2021 COGS % margin?",
+        "What is the net profit margin of Best Buy?",
+    ],
 )
 def test_qualified_margin_needs_no_clarification(question: str) -> None:
     assert clarify_margin(question) == []

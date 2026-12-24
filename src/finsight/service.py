@@ -85,6 +85,12 @@ class AnswerService:
     cache_size: int = 0
     # Multi-year questions answered from SEC XBRL data (None = off; they are declined).
     series: SeriesLookup | None = None
+    # Check each standard figure of an answer against the company's SEC XBRL
+    # data before it is shown (finsight.xbrl_check). Needs `series` for SEC access.
+    xbrl_check: bool = False
+    # Answer range questions from `series` (off in evaluation runs that use
+    # `series` only for the cross-check, so the two effects are measured apart).
+    series_answers: bool = True
     _cache: OrderedDict[tuple[str, str, str], AskResponse] = field(
         default_factory=OrderedDict, init=False, repr=False
     )
@@ -198,7 +204,11 @@ class AnswerService:
                     }
                 )
 
-        query = self.series.match(req.question) if self.series and not req.context else None
+        query = (
+            self.series.match(req.question)
+            if self.series and self.series_answers and not req.context
+            else None
+        )
         if query is not None and self.series is not None:
             step("search", "Looking up the company's SEC filings")
             info = None
@@ -306,8 +316,11 @@ class AnswerService:
                 t.detail = "Every number found in the passage it cites"
             else:
                 t.detail = "Passed"
+        message = out.message
+        if out.ok and self.xbrl_check and self.series is not None and not req.context:
+            message, out = self._cross_check(req.question, text, out, tracer)
         if not out.ok and self.enforce_output_checks:
-            result = respond(out.message, passages, out, calculation)
+            result = respond(message, passages, out, calculation)
         else:
             # With checks off (evaluation), keep the raw answer but still report the reason.
             result = respond(text, passages, out, calculation)
@@ -318,6 +331,42 @@ class AnswerService:
                 while len(self._cache) > self.cache_size:
                     self._cache.popitem(last=False)
         return result
+
+    def _cross_check(
+        self, question: str, text: str, verdict: Verdict, tracer: Tracer
+    ) -> tuple[str, Verdict]:
+        """XBRL cross-check of a passed answer: (message if declined, verdict)."""
+        from finsight.xbrl_check import cross_check, explain
+
+        assert self.series is not None
+        with tracer.step("SEC cross-check", kind="TOOL") as t:
+            company = self.series.company(question)
+            if company is None:
+                t.detail = "Not checked: the question does not name one listed company"
+                return verdict.message, verdict
+            try:
+                _, facts = self.series.facts(company[0])
+            except Exception as e:  # SEC unreachable: the earlier checks stand
+                log.warning("SEC cross-check for %s failed: %s", company[0], e)
+                t.detail = "Not checked: the SEC data could not be fetched"
+                return verdict.message, verdict
+            result = cross_check(text, facts)
+            t.ok = result.ok
+            if not result.ok:
+                t.detail = (
+                    f"Failed: {len(result.mismatches)} figure(s) differ from what "
+                    f"{company[0]} reported to the SEC"
+                )
+                name = company[1].title() if company[1].isupper() else company[1]
+                return explain(result, name), Verdict(False, Reason.XBRL_MISMATCH)
+            t.detail = (
+                f"{len(result.checked)} figure(s) match {company[0]}'s SEC data"
+                if result.checked
+                else "Not checked: no standard line item with a year and unit"
+            ) + (
+                f"; {result.unchecked} not checkable" if result.checked and result.unchecked else ""
+            )
+        return verdict.message, verdict
 
 
 def _reason_words(verdict: Verdict) -> str:
