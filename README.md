@@ -1,4 +1,163 @@
 # finsight-llm
 
-Grounded question answering over SEC 10-K filings, using a QLoRA fine-tuned
-Llama 3.2 3B Instruct, retrieval (RAG), and input/output guardrails.
+Answers to questions about US companies' SEC 10-K annual reports, with every number cited to
+the filing and every calculation recomputed. A small language model, fine-tuned for this task,
+reads passages found in the filings; deterministic checks decide whether its answer is shown.
+It runs on a 2-core CPU server without a GPU.
+
+- **Live:** <https://finsight.yogasuhas.com> (chat page; Architecture, Development and
+  Performance pages describe the system and its measurements)
+- **For AI assistants:** a public MCP server at `https://finsight.yogasuhas.com/mcp`
+  ([Integrations](https://finsight.yogasuhas.com/integrations))
+
+## What it does
+
+1. **Finds the passages.** The question's company and fiscal year are detected (tickers,
+   names, misspellings) and the company's 10-K is searched: keyword (BM25) search for
+   questions about reported numbers, keyword and meaning-based (bge-small) search combined
+   for questions about text, in a Qdrant vector database.
+2. **Writes the answer.** Gemma 4 E2B, fine-tuned with LoRA, answers from four passages in a
+   "show your work" format: each figure with its source passage, then a formula.
+3. **Checks it before it is shown.**
+   - Every figure must appear in the passage it cites.
+   - A calculator recomputes the formula.
+   - Each standard line item (revenue, net income, payables, ...) is compared with the
+     value the company reported to the SEC in XBRL for that fiscal year.
+   - An answer that fails a check is declined with the reason. Requests for investment
+     advice and attempts to change the instructions are refused.
+4. **Answers ranges from filed data.** A question about several years of a standard item is
+   answered from the SEC's XBRL company facts, without the model, each year linked to its 10-K.
+
+| Component | Choice |
+|---|---|
+| Model | Gemma 4 E2B, LoRA fine-tune (r=16), GGUF Q4_K_M, served by the llama.cpp server |
+| Search | BM25 + bge-small-en-v1.5 (fastembed, ONNX), reciprocal-rank fusion, Qdrant 1.21 |
+| App | Python 3.12, FastAPI, uv |
+| Interfaces | Chat page, JSON API (`/ask`, `/ask/stream`), MCP (stdio and Streamable HTTP) |
+| Hosting | One AWS EC2 m7i-flex.large (2 vCPU, 8 GB), Docker Compose, Caddy (HTTPS) |
+| Delivery | GitHub Actions builds and tests one image (GHCR). A merge goes to staging; a version tag goes to the live site. The server pulls each release, checks its health and rolls back by itself. |
+| Observability | OpenTelemetry traces of every answer (Arize Phoenix, private), live counts on the Performance page |
+
+## Results
+
+All test companies are absent from the training data.
+
+| Test | Result |
+|---|---|
+| 530 number questions on 40 companies, right passages given: correct | **429** (81%); same model untrained 308; Gemma 4 E4B 432 |
+| 93 questions whose passages lack the answer: a number invented | **13**; same model untrained 70; Gemma 4 E4B 39 |
+| Multi-step calculations (83 of the 530): correct | **61**; untrained model, plain prompt 13 |
+| Search, 1,420 questions on 42 companies: all numbers of the answer in the 4 passages found | **63.4%** (first search design 54.9%) |
+| FinanceBench, 51 number questions, end to end with search: correct | **25** (first search design 18; right page given 33) |
+| Same: answers shown after every check that are correct | **23 of 27** (85%; 70% without the SEC cross-check) |
+| FinanceBench, 61 descriptive questions: answers shown / faithful to the passages (local judge) | **14** / 0.71; agreement with the reference answer 0.14 |
+| Time per answer on the 2-vCPU server | about 21 s |
+
+- The fine-tune's gain over the same model untrained is significant (McNemar's exact
+  test, p = 2×10⁻¹⁹).
+- The difference from Gemma 4 E4B, a model twice its size, is not (p = 0.85).
+- The fine-tune took 2 h 13 min on one 8 GB laptop GPU (RTX 2080).
+- How each result was reached, including the approaches that failed, is in
+  [docs/engineering-log.md](docs/engineering-log.md).
+
+## Run it
+
+### With Docker (the released image, model and index included)
+
+```bash
+cd deploy/hai-lab
+export FINSIGHT_IMAGE=ghcr.io/hai-research-labs/finsight-llm:live
+docker compose -f compose.yml -f compose.ci.yml up -d llama qdrant finsight
+# first start downloads the 3 GB model; then open http://localhost:7860
+```
+
+Optional settings go in `deploy/hai-lab/finsight.env`:
+- `FINSIGHT_SEC_EDGAR_USER_AGENT="Your Name you@example.com"` turns on the XBRL answers,
+  the XBRL check and adding companies by ticker. The SEC requires a contact address.
+- `FINSIGHT_OTEL_ENDPOINT` sends traces.
+
+### From source
+
+Requirements: [uv](https://docs.astral.sh/uv/), Docker (for the model server), Python 3.12.
+
+```bash
+uv sync
+# the fine-tuned model, served by llama.cpp as in production
+docker run -d -p 8080:8080 ghcr.io/ggml-org/llama.cpp:server-b13597 \
+  --hf-repo yogasuhas/finsight-gemma4-e2b-sw-GGUF --hf-file finsight-e2b-sw-r16-Q4_K_M.gguf \
+  --alias finsight-e2b-sw-r16-Q4_K_M --host 0.0.0.0 --port 8080 --ctx-size 8192 \
+  --batch-size 2048 --ubatch-size 2048 --flash-attn on
+export SEC_EDGAR_USER_AGENT="Your Name you@example.com" FINSIGHT_SEC_EDGAR_USER_AGENT="$SEC_EDGAR_USER_AGENT"
+uv run python scripts/download_data.py                  # FinanceBench and training data
+uv run python scripts/build_library.py --financebench   # download 10-Ks, build the index
+export FINSIGHT_BACKEND=llamaserver FINSIGHT_LLAMA_SERVER_MODEL=finsight-e2b-sw-r16-Q4_K_M \
+       FINSIGHT_PROMPT_FORMAT=gemma4 FINSIGHT_ANSWER_FORMAT=show_work
+uv run uvicorn finsight.api:create_app --factory --port 7860
+```
+
+Checks run before every commit and in CI: `uv run ruff check`, `uv run ruff format --check`,
+`uv run mypy src scripts tests`, `uv run pytest`.
+
+### Use it from an AI assistant
+
+```bash
+claude mcp add --transport http finsight https://finsight.yogasuhas.com/mcp
+```
+
+The tools are `ask_10k`, `search_filings` and `list_library`. Other clients and a local (stdio)
+setup are on the [Integrations](https://finsight.yogasuhas.com/integrations) page.
+
+## Reproduce the measurements
+
+```bash
+uv run python scripts/build_heldout.py                       # held-out test set (40 companies)
+uv run python scripts/eval_heldout.py --run-name heldout-sft # with the model settings above
+uv run python scripts/eval_search.py --download              # search test data (42 companies)
+uv run python scripts/eval_search.py --run-name search       # search ablations, no model
+uv run python scripts/evaluate.py --mode rag --xbrl-check --run-name rag   # FinanceBench end to end
+uv run python scripts/compare_runs.py <run-a> <run-b>        # paired comparison, McNemar's test
+uv run --group judge python scripts/eval_judge.py <run>      # descriptive answers, local judge (Ragas)
+```
+
+The judge runs on a local Ollama server (default `qwen2.5:7b`); nothing is sent to a paid service.
+
+## Train the model
+
+Training is a separate uv project (`training/`, CUDA, unsloth), so GPU packages never enter the
+serving environment.
+
+```bash
+uv run python scripts/build_sft_v2.py                 # training corpus: 10-Ks and XBRL of 51 companies
+uv run python scripts/build_sft_sw.py                 # 1,375 show-your-work examples, each checked by the calculator
+uv run --project training python training/train_gemma4.py --check-template   # train/serve prompt parity
+uv run --project training python training/train_gemma4.py                    # LoRA r=16, 2 epochs
+uv run --project training python training/export_gemma4.py                   # merge, then GGUF Q4_K_M
+```
+
+- Rows longer than the sequence limit are dropped, so 1,365 examples are trained on.
+- Validation uses six companies held out whole.
+- No held-out test company or FinanceBench company is used.
+
+## Repository
+
+| Path | Contents |
+|---|---|
+| `src/finsight/` | the service: search (`rag/`), answer pipeline (`service.py`), checks (`guardrails.py`, `calculator.py`, `xbrl_check.py`), API and pages (`api.py`, `static/`), MCP (`mcp_server.py`, `mcp_http.py`) |
+| `scripts/` | data, index, evaluation and release scripts |
+| `training/` | fine-tuning and export |
+| `deploy/hai-lab/` | Compose file, Caddy configuration and release script of the server |
+| `docs/engineering-log.md` | every problem found, its cause, the fix and the measurement |
+
+## Limits
+
+- Only US companies' annual reports (10-K) are covered. Quarterly (10-Q) and current (8-K)
+  reports are not.
+- Questions about text, such as risks or strategy, are often declined (47 of 61 in the
+  FinanceBench test): the fine-tune was trained on questions about numbers.
+- About 21 s per answer and one answer at a time on the 2-vCPU server; further questions wait
+  in a short queue.
+- It reports what filings state. It gives no investment advice.
+
+## Licence
+
+The code is under the MIT licence. The model weights follow the licence of Gemma 4 (see its model card). SEC filings are public records.
