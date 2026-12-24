@@ -47,6 +47,34 @@ correctly. The new script was fetched from main and run by hand. Lesson: a boots
 check, not only a copy: `grep -c staging release.sh` and a staging line in Caddy's log. The live
 site was not affected; its job is skipped on merges.
 
+## 2026-12-23 · Scoring descriptive answers with a local judge model (Ragas)
+
+**Why.** FinanceBench's 61 text and judgment questions have no single number to compare, so
+`number_match` says nothing about them. They need a judge: a second language model that reads the
+question, the passages and the answer.
+**Method.** Ragas 0.4.4 with two metrics. *Faithfulness*: the judge splits the answer into claims
+and checks each against the passages the model was given (share of supported claims, 0-1).
+*Answer accuracy*: agreement with FinanceBench's reference answer (0-1). Judge: Qwen2.5 7B on
+Ollama, a different model from the one answering, so it does not grade its own output;
+temperature 0, up to 4,096 output tokens (the default cut one long claim list short). Declined
+questions are not judged and count as 0 for accuracy over all questions. Ragas telemetry off
+(`RAGAS_DO_NOT_TRACK`). Script `scripts/eval_judge.py`, optional dependency group `judge`.
+**Result (run `rag-xbrl-label`, fine-tuned Gemma 4 E2B with search v2).**
+
+| Questions | n | Shown | Faithfulness (shown) | Accuracy (shown) | Accuracy (all) |
+|---|---|---|---|---|---|
+| All descriptive | 61 | 14 | 0.71 | 0.14 | 0.03 |
+| Judgment | 38 | 8 | 0.65 | 0.06 | 0.01 |
+| Text | 23 | 6 | 0.79 | 0.25 | 0.07 |
+
+**Reading.** The model declines 77% of these questions, and what it does say is mostly supported
+by the passages (11 of 14 answers at 0.5 or above), but it rarely gives the answer the reference
+expects. This is expected: the fine-tune taught number lookups and calculations only. It is the
+baseline for the planned fine-tune on cited text answers (Phase A).
+**Caveats.** A 7B judge is itself fallible, and 14 judged answers is a small sample; the scores
+are a baseline to compare later runs on the same questions with the same judge, not absolute
+quality.
+
 ## 2026-12-23 · The live site searched an index from before the statement fix
 
 **Symptom.** Through the public MCP endpoint, "What was Tesla's total revenue in fiscal 2025?"
