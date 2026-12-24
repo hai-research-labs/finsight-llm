@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextvars
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -35,6 +36,9 @@ PATH = "/mcp"
 # The calling client's address, set per HTTP request (uvicorn's --proxy-headers
 # makes it the visitor's, not the proxy's) and read by the tools for rate limits.
 _client: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_client", default="unknown")
+
+
+RATE_LIMITED = "Too many requests from this address. Please wait a minute."
 
 
 class ToolRefused(ToolError):
@@ -61,11 +65,13 @@ def build(
     service: Callable[[], AnswerService],
     ask: Callable[[AskRequest, str], Awaitable[AskResponse]],
     allow: Callable[[str], bool],
+    searching: Callable[[str], AbstractContextManager[None]],
 ) -> tuple[MCPServer, Route]:
     """The MCP server and the /mcp route for the web app.
 
     ask(request, client) answers through the app's queue and raises ToolRefused
-    when the line is full; allow(client) applies the app's rate limit."""
+    when the line is full; allow(client) applies the app's rate
+    limit to a question. searching(client) wraps a search: limit first, then metering."""
     server = MCPServer(
         name="finsight",
         version=__version__,
@@ -77,12 +83,6 @@ def build(
             "about 20 seconds. search_filings returns the raw passages for your own reading."
         ),
     )
-
-    def admit() -> str:
-        client = _client.get()
-        if not allow(client):
-            raise ToolRefused("Too many requests from this address. Please wait a minute.")
-        return client
 
     @server.tool()
     async def ask_10k(
@@ -98,7 +98,9 @@ def build(
         The answer cites [Source n] passages listed in `citations`. If the filings
         do not support an answer, `refused` is true and `reason` says why.
         """
-        client = admit()
+        client = _client.get()
+        if not allow(client):
+            raise ToolRefused(RATE_LIMITED)
         return await ask(AskRequest(question=question, filters=_filters(ticker, year)), client)
 
     @server.tool()
@@ -113,11 +115,11 @@ def build(
             year: optional fiscal year filter.
             k: number of passages, 1-10.
         """
-        admit()
-        search = getattr(service().retriever, "search", None)
-        if search is None:
-            return []
-        hits = search(query, _filters(ticker, year), k=max(1, min(k, MAX_SEARCH_K)))
+        with searching(_client.get()):
+            search = getattr(service().retriever, "search", None)
+            if search is None:
+                return []
+            hits = search(query, _filters(ticker, year), k=max(1, min(k, MAX_SEARCH_K)))
         return [
             {"source": h.chunk.label, "similarity": round(h.dense, 3), "text": h.chunk.text}
             for h in hits

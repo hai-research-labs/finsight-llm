@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from finsight import identity
 from finsight.schemas import Trace, TracePassage, TraceStep
 
 log = logging.getLogger(__name__)
@@ -81,6 +82,10 @@ class Tracer:
             self._root = _tracer.start_span("answer", start_time=self._now_ns())
             self._root.set_attribute("openinference.span.kind", "CHAIN")
             self._root.set_attribute("input.value", question)
+            tenant = identity.current.get()
+            if tenant is not None:  # so one visitor's traces can be found and deleted
+                self._root.set_attribute("user.id", tenant.user_id)
+                self._root.set_attribute("finsight.tenant_id", tenant.tenant_id)
             self._ctx = set_span_in_context(self._root)
 
     def _now_ns(self) -> int:

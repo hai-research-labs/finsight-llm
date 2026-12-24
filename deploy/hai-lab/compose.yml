@@ -65,6 +65,10 @@ services:
       # Docker. Its port is bound to the server's loopback only and Caddy does
       # not route to it, so it is reachable only through an SSH tunnel.
       PHOENIX_ENABLE_AUTH: "false"
+      # Traces hold the question text, so they are deleted after 30 days. Phoenix reads
+      # this only when it creates its database; for an existing one, change the Default
+      # retention policy in its settings page.
+      PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "30"
     volumes:
       - phoenix_data:/phoenix
 
@@ -87,7 +91,8 @@ services:
       FINSIGHT_LLAMA_SERVER_URL: http://llama:8080
       FINSIGHT_QDRANT_URL: http://qdrant:6333
     volumes:
-      # All-time question counts for the Performance page survive releases.
+      # Question counts for the Performance page, the request meter and the key that
+      # signs visitor ids survive releases.
       - finsight_state:/app/state
 
   finsight-staging:

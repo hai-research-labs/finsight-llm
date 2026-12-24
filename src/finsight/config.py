@@ -121,6 +121,12 @@ class Settings(BaseSettings):
     # All-time question counts for the Performance page ("All visitors"), kept on
     # a volume so they survive releases. Empty: counted since start only.
     metrics_file: Path | None = None
+    # Database of what belongs to visitors (finsight.storage): today, the meter of
+    # each request. The secret that signs visitor ids is kept beside it. Empty: in
+    # memory, so both are lost on restart.
+    database_file: Path | None = None
+    # Meter rows older than this are deleted at start-up.
+    usage_retention_days: int = 400
 
 
 @lru_cache
