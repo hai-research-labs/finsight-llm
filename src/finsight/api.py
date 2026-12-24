@@ -20,10 +20,12 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
-from finsight import __version__
+from finsight import __version__, identity
 from finsight.config import Settings, get_settings
+from finsight.identity import Identity, Tenant, load_secret
 from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
+from finsight.meter import Entry, Meter
 from finsight.metrics import Metrics
 from finsight.schemas import AddCompanyRequest, AskRequest, AskResponse
 from finsight.service import (
@@ -33,6 +35,7 @@ from finsight.service import (
     StepCallback,
     library_contents,
 )
+from finsight.storage import Action, Store
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
@@ -199,6 +202,11 @@ def create_app(
     load_limiter = RateLimiter(settings.company_loads_per_hour, window_s=3600)
     gate = GenerationGate(settings.max_concurrent_generations, settings.max_queued_requests)
     metrics = Metrics(state_file=settings.metrics_file)
+    db_file = settings.database_file
+    store = Store(db_file)
+    store.delete_older_than(settings.usage_retention_days)
+    meter = Meter(store, release=settings.git_sha)
+    ids = Identity(load_secret(db_file.with_name("identity.key") if db_file else None))
     static = files("finsight").joinpath("static")
     pages = {
         name: static.joinpath(name).read_text(encoding="utf-8")
@@ -279,6 +287,54 @@ def create_app(
     # leaves the page and comes back, or two visitors asking the same thing,
     # wait for the running answer instead of queueing a second one.
     inflight: dict[str, asyncio.Task[AskResponse]] = {}
+
+    def visitor(request: Request, response: Response) -> Tenant:
+        """The visitor's tenant from the signed cookie, or a new one, set on `response`."""
+        tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
+        if tenant is None:
+            tenant = ids.new()
+            response.set_cookie(
+                identity.COOKIE,
+                ids.to_cookie(tenant),
+                max_age=identity.COOKIE_MAX_AGE_S,
+                httponly=True,
+                secure=request.url.scheme == "https",
+                samesite="lax",
+            )
+        return tenant
+
+    def meter_run(entry: Entry, task: asyncio.Task[AskResponse], shared: bool) -> None:
+        """Write the entry when the run ends, also if the visitor has left by then."""
+
+        def done(t: asyncio.Task[AskResponse]) -> None:
+            if t.cancelled() or t.exception() is not None:
+                entry.ended("failed", "shared" if shared else "new")
+            else:
+                entry.answered(t.result(), shared)
+
+        task.add_done_callback(done)
+
+    def join_or_start(
+        req: AskRequest, request: Request, tenant: Tenant, on_step: StepCallback | None = None
+    ) -> tuple[asyncio.Task[AskResponse], bool]:
+        """The run answering this question, and whether another request had started
+        it. Raises 429 or 503 when the request is turned away. Metered either way."""
+        identity.current.set(tenant)  # copied into the run, for its trace
+        entry = meter.start(tenant, "web")
+        key = req.model_dump_json()
+        task = inflight.get(key)
+        shared = task is not None
+        try:
+            if task is not None:
+                rate_limit(request)
+            else:
+                admit(request)
+                task = start(key, req, request.app.state.service, on_step)
+        except HTTPException as e:
+            entry.ended("rate_limited" if e.status_code == 429 else "busy")
+            raise
+        meter_run(entry, task, shared)
+        return task, shared
 
     def rate_limit(request: Request) -> None:
         client = request.client.host if request.client else "unknown"
@@ -370,21 +426,31 @@ def create_app(
     if settings.mcp_http:
         from finsight import mcp_http
 
-        def mcp_allow(client: str) -> bool:
-            if limiter.allow(client):
-                return True
-            metrics.record_failure("rate_limited")
-            return False
+        def mcp_allow(client: str, action: Action) -> bool:
+            entry = meter.start(ids.for_address(client), "mcp", action)
+            if not limiter.allow(client):
+                metrics.record_failure("rate_limited")
+                entry.ended("rate_limited")
+                return False
+            if action == "search":  # no model run follows; questions are metered in mcp_ask
+                entry.ended("answered", "new")
+            return True
 
         async def mcp_ask(req: AskRequest, client: str) -> AskResponse:
             """ask_10k through the same in-flight sharing and queue as /ask."""
+            tenant = ids.for_address(client)
+            identity.current.set(tenant)
+            entry = meter.start(tenant, "mcp")
             key = req.model_dump_json()
             task = inflight.get(key)
+            shared = task is not None
             if task is None:
                 if not gate.try_enter():
                     metrics.record_failure("busy")
+                    entry.ended("busy")
                     raise mcp_http.ToolRefused("Busy. Please try again shortly.")
                 task = start(key, req, app.state.service, None)
+            meter_run(entry, task, shared)
             try:
                 return await asyncio.shield(task)
             except HTTPException as e:
@@ -437,14 +503,8 @@ def create_app(
         return asdict(status)
 
     @app.post("/ask", response_model=AskResponse)
-    async def ask(req: AskRequest, request: Request) -> AskResponse:
-        key = req.model_dump_json()
-        task = inflight.get(key)
-        if task is not None:
-            rate_limit(request)
-        else:
-            admit(request)
-            task = start(key, req, request.app.state.service, None)
+    async def ask(req: AskRequest, request: Request, response: Response) -> AskResponse:
+        task, _ = join_or_start(req, request, visitor(request, response))
         return await asyncio.shield(task)
 
     @app.post("/ask/stream")
@@ -460,14 +520,10 @@ def create_app(
         def on_step(key: str, text: str) -> None:  # runs in the worker thread
             loop.call_soon_threadsafe(steps.put_nowait, {"step": key, "text": text})
 
-        key = req.model_dump_json()
-        task = inflight.get(key)
-        if task is not None:
-            rate_limit(request)
+        with_cookie = Response()
+        task, shared = join_or_start(req, request, visitor(request, with_cookie), on_step)
+        if shared:
             steps.put_nowait({"step": "generate", "text": "Writing the answer"})
-        else:
-            admit(request)
-            task = start(key, req, request.app.state.service, on_step)
 
         async def lines() -> AsyncIterator[str]:
             get: asyncio.Future[dict[str, str]] | None = None
@@ -491,6 +547,22 @@ def create_app(
                 if get is not None and not get.done():
                     get.cancel()
 
-        return StreamingResponse(lines(), media_type="application/x-ndjson")
+        stream = StreamingResponse(lines(), media_type="application/x-ndjson")
+        if "set-cookie" in with_cookie.headers:
+            stream.headers["set-cookie"] = with_cookie.headers["set-cookie"]
+        return stream
+
+    @app.get("/me")
+    def my_usage(request: Request) -> dict[str, int]:
+        """What this browser's anonymous id has used. Zeros for a browser without one."""
+        tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
+        return store.usage(tenant or ids.new())
+
+    @app.delete("/me")
+    def delete_my_data(request: Request, response: Response) -> dict[str, int]:
+        """Delete what the database holds for this browser's id, and the id itself."""
+        tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
+        response.delete_cookie(identity.COOKIE, httponly=True, samesite="lax")
+        return {"deleted": store.delete_tenant(tenant) if tenant else 0}
 
     return app

@@ -29,6 +29,7 @@ from finsight import __version__
 from finsight.mcp_server import MAX_SEARCH_K, _filters
 from finsight.schemas import AskRequest, AskResponse
 from finsight.service import AnswerService, library_contents
+from finsight.storage import Action
 
 PATH = "/mcp"
 
@@ -60,12 +61,12 @@ class _WithClient:
 def build(
     service: Callable[[], AnswerService],
     ask: Callable[[AskRequest, str], Awaitable[AskResponse]],
-    allow: Callable[[str], bool],
+    allow: Callable[[str, Action], bool],
 ) -> tuple[MCPServer, Route]:
     """The MCP server and the /mcp route for the web app.
 
     ask(request, client) answers through the app's queue and raises ToolRefused
-    when the line is full; allow(client) applies the app's rate limit."""
+    when the line is full; allow(client, action) applies the app's rate limit."""
     server = MCPServer(
         name="finsight",
         version=__version__,
@@ -78,9 +79,9 @@ def build(
         ),
     )
 
-    def admit() -> str:
+    def admit(action: Action) -> str:
         client = _client.get()
-        if not allow(client):
+        if not allow(client, action):
             raise ToolRefused("Too many requests from this address. Please wait a minute.")
         return client
 
@@ -98,7 +99,7 @@ def build(
         The answer cites [Source n] passages listed in `citations`. If the filings
         do not support an answer, `refused` is true and `reason` says why.
         """
-        client = admit()
+        client = admit("question")
         return await ask(AskRequest(question=question, filters=_filters(ticker, year)), client)
 
     @server.tool()
@@ -113,7 +114,7 @@ def build(
             year: optional fiscal year filter.
             k: number of passages, 1-10.
         """
-        admit()
+        admit("search")
         search = getattr(service().retriever, "search", None)
         if search is None:
             return []
