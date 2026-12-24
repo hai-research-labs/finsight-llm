@@ -66,6 +66,7 @@ def build(
     ask: Callable[[AskRequest, str], Awaitable[AskResponse]],
     allow: Callable[[str], bool],
     searching: Callable[[str], AbstractContextManager[None]],
+    name: str = "finwren",
 ) -> tuple[MCPServer, Route]:
     """The MCP server and the /mcp route for the web app.
 
@@ -73,7 +74,7 @@ def build(
     when the line is full; allow(client) applies the app's rate
     limit to a question. searching(client) wraps a search: limit first, then metering."""
     server = MCPServer(
-        name="finsight",
+        name=name,
         version=__version__,
         instructions=(
             "Tools over SEC 10-K annual reports of US companies. Call list_library first "

@@ -18,6 +18,12 @@ from finsight.paths import DATA_DIR, MODELS_DIR
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="FINSIGHT_", env_file=".env", extra="ignore")
 
+    # ---- product (finsight.brand) ---------------------------------------------
+    # The name and addresses shown on the pages, in the API and by the MCP server.
+    product_name: str = "finWren"
+    site_url: str = "https://finsight.yogasuhas.com"
+    repo_url: str = "https://github.com/hai-research-labs/finwren"
+
     # ---- model backend -------------------------------------------------------
     # "ollama" for local development (uses your GPU through Ollama),
     # "llamaserver" in production (llama.cpp's own server in a second container),

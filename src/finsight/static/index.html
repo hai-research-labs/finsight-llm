@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Ask questions about a US company's annual report (10-K). finsight-llm answers with the figure and the passage it came from, or says the report does not contain it.">
-<title>finsight-llm · ask a US company's annual report</title>
+<meta name="description" content="Ask questions about a US company's annual report (10-K). {{product}} answers with the figure and the passage it came from, or says the report does not contain it.">
+<title>{{product}} · ask a US company's annual report</title>
 <link rel="stylesheet" href="/site.css">
 <style>
   body { min-height:100vh; display:flex; flex-direction:column; }
@@ -140,7 +140,7 @@
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="logo" href="/">finsight<span>-llm</span></a>
+    <a class="logo" href="/">{{logo}}</a>
     <nav>
       <a href="/" aria-current="page">Assistant</a>
       <a href="/architecture">Architecture</a>
@@ -153,13 +153,13 @@
 
 <main class="wrap">
   <section class="intro">
-    <h1>finsight-llm</h1>
+    <h1>{{product}}</h1>
     <p class="tagline">Enterprise-grade answers from SEC filings, verified and cited.</p>
     <p>Ask about any US public company's annual report (Form 10-K, filed with the SEC).</p>
-    <ul class="features" aria-label="What finsight-llm offers">
+    <ul class="features" aria-label="What {{product}} offers">
       <li><b>Source quoted</b>Each answer shows the passage of the 10-K it was read from.</li>
       <li><b>Calculations shown</b>A ratio or growth rate lists the reported values and the formula used.</li>
-      <li><b>No guessing</b>When the report does not contain the answer, finsight-llm says so.</li>
+      <li><b>No guessing</b>When the report does not contain the answer, {{product}} says so.</li>
       <li><b>Any US company</b>Add a company by its stock ticker; multi-year data comes directly from SEC filings.</li>
       <li><b>For AI assistants</b>Other AI tools can use the same service through the <a href="/integrations">Model Context Protocol (MCP)</a>.</li>
     </ul>
@@ -218,8 +218,8 @@
 
 <footer>
   <div class="wrap">
-    <p><b>Limitations.</b> Only annual reports (10-K) of US listed companies are used, so quarterly results, news and share prices are not covered. One report covers at most three fiscal years. finsight-llm is built for figures; descriptive questions, such as risk factors, are often declined. The search sometimes misses the right passage, and then the question is declined. In tables that show several years, a figure from the neighbouring year can occasionally be picked; it does appear in the report, so this cannot be detected automatically, which is why every answer shows its source. The 20 most recently added companies are kept; older additions are removed. Nothing here is investment advice.</p>
-    <p>finsight-llm, an independent project by Yoga Suhas &middot; <a href="https://github.com/hai-research-labs/finsight-llm">Source code</a></p>
+    <p><b>Limitations.</b> Only annual reports (10-K) of US listed companies are used, so quarterly results, news and share prices are not covered. One report covers at most three fiscal years. {{product}} is built for figures; descriptive questions, such as risk factors, are often declined. The search sometimes misses the right passage, and then the question is declined. In tables that show several years, a figure from the neighbouring year can occasionally be picked; it does appear in the report, so this cannot be detected automatically, which is why every answer shows its source. The 20 most recently added companies are kept; older additions are removed. Nothing here is investment advice.</p>
+    <p>{{product}}, an independent project by Yoga Suhas &middot; <a href="{{repo_url}}">Source code</a></p>
   </div>
 </footer>
 <script>

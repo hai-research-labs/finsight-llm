@@ -32,6 +32,10 @@ ASK = {
 }
 
 
+# The model times below are checked against half of the time the fake model waits:
+# timers on Windows advance in steps of about 16 ms, so a wait can end early.
+
+
 class Slow(FakeLLM):
     """Waits until released, so that a second request can join the run."""
 
@@ -147,7 +151,7 @@ def test_simultaneous_identical_questions_are_two_rows_and_one_cost(db: Path) ->
     assert len({r["tenant_id"] for r in got}) == 2
     assert len({r["run_id"] for r in got}) == 1
     cost = {r["source"]: r["small_model_ms"] for r in got}
-    assert cost["new"] >= 20 and cost["shared"] == 0
+    assert cost["new"] >= 10 and cost["shared"] == 0
 
 
 def test_declined_failed_and_turned_away_requests_are_metered(db: Path) -> None:
@@ -166,7 +170,7 @@ def test_a_failed_run_records_how_long_it_held_the_model(db: Path) -> None:
     with TestClient(app(db, SlowDown())) as c:
         assert c.post("/ask", json=ASK).status_code == 503
     [row] = rows(db)
-    assert row["outcome"] == "failed" and row["small_model_ms"] >= 50
+    assert row["outcome"] == "failed" and row["small_model_ms"] >= 25
 
 
 def test_a_timed_out_run_records_how_long_it_held_the_model(db: Path) -> None:
@@ -175,7 +179,7 @@ def test_a_timed_out_run_records_how_long_it_held_the_model(db: Path) -> None:
         assert c.post("/ask", json=ASK).status_code == 504
         llm.release.set()
     [row] = rows(db)
-    assert row["outcome"] == "failed" and row["small_model_ms"] >= 100
+    assert row["outcome"] == "failed" and row["small_model_ms"] >= 50
 
 
 def test_adding_a_company_is_metered(db: Path) -> None:

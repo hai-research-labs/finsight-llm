@@ -21,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
 from finsight import __version__, identity
+from finsight.brand import product_id, render
 from finsight.config import Settings, get_settings
 from finsight.identity import Identity, Tenant, load_secret
 from finsight.limits import GenerationGate, RateLimiter
@@ -200,7 +201,7 @@ def create_app(
                 yield
 
     app = FastAPI(
-        title="finsight-llm",
+        title=settings.product_name,
         version=__version__,
         lifespan=lifespan,
         docs_url="/docs",
@@ -217,7 +218,7 @@ def create_app(
     ids = Identity(load_secret(db_file.with_name("identity.key") if db_file else None))
     static = files("finsight").joinpath("static")
     pages = {
-        name: static.joinpath(name).read_text(encoding="utf-8")
+        name: render(static.joinpath(name).read_text(encoding="utf-8"), settings)
         for name in (
             "index.html",
             "how.html",
@@ -481,7 +482,7 @@ def create_app(
                 raise mcp_http.ToolRefused(str(e.detail)) from e
 
         mcp_server, mcp_route = mcp_http.build(
-            lambda: app.state.service, mcp_ask, mcp_allow, mcp_search
+            lambda: app.state.service, mcp_ask, mcp_allow, mcp_search, name=product_id(settings)
         )
         app.router.routes.append(mcp_route)
 

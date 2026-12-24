@@ -18,6 +18,7 @@ from mcp.server.mcpserver import MCPServer
 
 from finsight import __version__
 from finsight.api import build_retriever
+from finsight.brand import product_id
 from finsight.config import get_settings
 from finsight.llm import DecodingParams, build_llm
 from finsight.schemas import AskRequest, AskResponse, Filters
@@ -28,7 +29,7 @@ log = logging.getLogger(__name__)
 MAX_SEARCH_K = 10
 
 server = MCPServer(
-    name="finsight",
+    name=product_id(get_settings()),
     version=__version__,
     instructions=(
         "Tools over a library of SEC 10-K filings. Call list_library first to see which "
