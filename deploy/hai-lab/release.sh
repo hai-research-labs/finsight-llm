@@ -12,7 +12,9 @@
 # Both share the model server and Qdrant (staging uses its own Qdrant collection).
 #
 #   release.sh            release staging, then live, if their tag changed
-#   release.sh rollback   put the live site back on the image that was live before
+#   release.sh rollback   put the live site back on the image that was live before,
+#                         and skip that commit until another one is tagged
+#                         (to allow it again: rm /home/ubuntu/hai-lab/.failed)
 set -euo pipefail
 DIR=/home/ubuntu/hai-lab
 IMAGE=ghcr.io/hai-research-labs/finsight-llm
@@ -104,6 +106,9 @@ disk_report() { # once an hour: what uses the disk, in MB, for /health and the W
 if [ "${1:-}" = rollback ]; then
   prev=$(var_in FINSIGHT_IMAGE .env.prev)
   if [ -z "$prev" ]; then echo "no previous release"; exit 1; fi
+  bad=$(var_in FINSIGHT_IMAGE .env)
+  # :live still points at the bad commit: without this mark the timer releases it again.
+  if [ "$bad" != "$prev" ]; then echo "${bad##*:}" > .failed; fi
   set_var FINSIGHT_IMAGE "$prev"
   if [ -f compose.yml.prev ] && [ -f Caddyfile.prev ]; then restore; fi
   docker compose up -d --remove-orphans
