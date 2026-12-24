@@ -4,6 +4,32 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · Does the answer depend on how the question is typed?
+
+**Why.** An analyst types "costco net income 2021", not a full sentence (R4 in [product.md](product.md)). Wording had been
+measured for the search alone; what a visitor finally gets had not.
+**Test.** `scripts/eval_wording.py` asks the running app the same fact in six wordings: formal, short, ticker with a short
+year ("COST net income FY21"), everyday words ("how much profit did costco make in 2021"), a misspelt item, and chatty.
+It covers up to 3 facts for each of the 29 library companies that are not in the training data. The correct value is the
+one the company reported to the SEC, and its unit must be right too. Each loose question is compared with the formal
+question about the same fact, so a difference comes from the wording.
+**First look.** Three facts on the live site (v0.5.2), 18 questions. This is too few for a rate, but it found two
+problems:
+
+| Wording | Right | Wrong | Declined |
+|---|---|---|---|
+| Formal | 3 | 0 | 0 |
+| Short | 2 | 1 | 0 |
+| Ticker | 3 | 0 | 0 |
+| Everyday words | 2 | 0 | 1 |
+| Misspelt | 1 | 1 | 1 |
+| Chatty | 2 | 0 | 1 |
+
+1. "pepsico operating margin 2022" was answered with 0.13% instead of 13.33%, and the checks let it through.
+2. Nike's 2023 capital expenditure was given for the formal question and declined for three loose ones.
+
+**Next.** The full set runs before and after each change that affects wording.
+
 ## 2026-12-24 · The live site reported version 0.1.0 after release v0.5.2
 
 **Symptom.** `/health`, the API description and the MCP server gave the version as 0.1.0.
