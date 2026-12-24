@@ -1,3 +1,6 @@
 """finsight-llm: grounded Q&A over SEC 10-K filings."""
 
-__version__ = "0.1.0"
+from importlib.metadata import version
+
+# Set in pyproject.toml only; a release tag must match it (deploy.yml).
+__version__ = version("finsight-llm")

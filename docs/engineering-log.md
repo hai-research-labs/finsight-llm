@@ -4,6 +4,16 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · The live site reported version 0.1.0 after release v0.5.2
+
+**Symptom.** `/health`, the API description and the MCP server gave the version as 0.1.0.
+**Cause.** The version was written in two files, and no release step changed or checked either.
+**Fix.** `pyproject.toml` is now the only place, and the package reads its version from there. The tag cannot be passed
+in at build time: the image is built and tested at the merge, and a release tag later moves that same image to the live
+site. Instead, `deploy.yml` stops a release whose tag differs from the version in `pyproject.toml`, before the live
+site changes. A release is therefore: `uv version 0.5.4`, merge, tag that merge commit `v0.5.4`.
+**Test.** `test_package.py::test_version_comes_from_pyproject`.
+
 ## 2026-12-24 · Visitor data kept separate, and a meter for each request
 
 **Why.** Follow-ups, watchlists and saved work will store data that belongs to one visitor (R6 in
