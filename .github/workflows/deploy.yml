@@ -1,23 +1,32 @@
 name: Deploy
 
-# Continuous delivery to the AWS EC2 server.
+# Continuous delivery to the AWS EC2 server, in two steps.
 #   main is green in CI -> build the image once -> smoke-test that exact image
-#   -> push it to GHCR tagged with the commit -> mark it :live (job aws)
-#   -> the server releases it -> wait until the site serves that commit and
-#   answers -> else roll back.
-# Manual run (Actions tab -> Deploy -> Run workflow) with a commit SHA
-# redeploys that commit: this is also how to roll back by hand.
+#   -> push it to GHCR tagged with the commit -> mark it :staging (job staging)
+#   -> the server releases it on staging.finsight.yogasuhas.com -> verify.
+#   A version tag v* on a commit of main -> mark that same image :live and
+#   :<version> (job live) -> the server releases it on finsight.yogasuhas.com
+#   -> verify -> else roll back.
+# Manual run (Actions tab -> Deploy -> Run workflow) with a commit SHA and a
+# target redeploys that commit there: this is also how to roll back by hand.
 
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       sha:
         description: "Full commit SHA to deploy (empty = latest main)"
         required: false
+      target:
+        description: "Where to deploy it"
+        type: choice
+        options: [live, staging]
+        default: live
 
 permissions:
   contents: read
@@ -31,11 +40,13 @@ concurrency:
 env:
   IMAGE: ghcr.io/hai-research-labs/finsight-llm
   APP_URL: https://finsight.yogasuhas.com
+  STAGING_URL: https://staging.finsight.yogasuhas.com
 
 jobs:
   image:
     # Only after CI passed on main (or when started by hand).
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # A tag push finds the image built when its commit was merged, and skips the build.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -115,14 +126,54 @@ jobs:
             exit 1
           fi
 
-  aws:
-    # EC2 server hai-lab-1 (us-east-2), pull-based: this job only moves the
-    # GHCR tag :live to the tested image. A timer on the server notices within
+  staging:
+    # Every merge: move the GHCR tag :staging to the tested image. The server's
+    # timer releases it on the staging site within 2 minutes (release.sh); this
+    # job checks that site and moves :staging back if it fails.
+    needs: image
+    if: github.event_name == 'workflow_run' || inputs.target == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+      url: ${{ env.STAGING_URL }}
+    env:
+      SHA: ${{ needs.image.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.image.outputs.sha }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Remember what is staged now (rollback target)
+        id: prev
+        run: echo "commit=$(curl -fsS --max-time 10 "$STAGING_URL/health" | jq -r .commit)" >> "$GITHUB_OUTPUT"
+
+      - name: Stage (move :staging to this image)
+        run: docker buildx imagetools create --tag "$IMAGE:staging" "$IMAGE:$SHA"
+
+      - name: Verify the staging site serves this commit and answers
+        run: python3 scripts/verify_release.py --url "$STAGING_URL" --commit "$SHA" --timeout 900
+
+      - name: Roll back (move :staging to the previous commit)
+        if: failure() && steps.prev.outputs.commit != '' && steps.prev.outputs.commit != 'null' && steps.prev.outputs.commit != env.SHA
+        run: docker buildx imagetools create --tag "$IMAGE:staging" "$IMAGE:${{ steps.prev.outputs.commit }}"
+
+  live:
+    # A version tag (or a manual run): EC2 server hai-lab-1 (us-east-2),
+    # pull-based: this job only moves the GHCR tag :live to the tested image. A timer on the server notices within
     # 2 minutes, releases it and rolls back by itself if the container is not
     # healthy (deploy/hai-lab/release.sh). No AWS credentials in GitHub, no
     # inbound access to the server. This job then checks the public URL and,
     # if it fails, moves :live back to the commit that was serving before.
     needs: image
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target != 'staging')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -146,8 +197,12 @@ jobs:
         id: prev
         run: echo "commit=$(curl -fsS --max-time 10 "$APP_URL/health" | jq -r .commit)" >> "$GITHUB_OUTPUT"
 
-      - name: Release (move :live to this image)
-        run: docker buildx imagetools create --tag "$IMAGE:live" "$IMAGE:$SHA"
+      - name: Release (move :live to this image; a version tag also names it)
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:live" "$IMAGE:$SHA"
+          if [ "${{ github.ref_type }}" = tag ]; then
+            docker buildx imagetools create --tag "$IMAGE:${{ github.ref_name }}" "$IMAGE:$SHA"
+          fi
 
       - name: Verify the server serves this commit and answers
         run: python3 scripts/verify_release.py --url "$APP_URL" --commit "$SHA" --timeout 900

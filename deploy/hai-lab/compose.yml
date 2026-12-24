@@ -1,5 +1,5 @@
 # Services on the hai-lab EC2 server (/home/ubuntu/hai-lab).
-# Only Caddy publishes ports; the app and the model server are reachable only
+# Only Caddy publishes ports; the apps and the model server are reachable only
 # inside this Compose network. FINSIGHT_IMAGE comes from .env, which
 # release.sh writes (pull-based delivery). CI starts the llama and finsight
 # services from this same file for its smoke test (compose.ci.yml adds a port).
@@ -90,8 +90,33 @@ services:
       # All-time question counts for the Performance page survive releases.
       - finsight_state:/app/state
 
+  finsight-staging:
+    # The same app on staging.finsight.yogasuhas.com: every merge to main runs
+    # here first; a version tag moves it to the public site. It shares the
+    # model server and Qdrant, with its own collection and its own counts, and
+    # does not send traces. Until the first staging release it runs the live image.
+    image: ${FINSIGHT_STAGING_IMAGE:-${FINSIGHT_IMAGE}}
+    restart: unless-stopped
+    depends_on:
+      llama:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    env_file:
+      - path: ./finsight.env
+        required: false
+    environment:
+      FINSIGHT_BACKEND: llamaserver
+      FINSIGHT_LLAMA_SERVER_URL: http://llama:8080
+      FINSIGHT_QDRANT_URL: http://qdrant:6333
+      FINSIGHT_QDRANT_COLLECTION: filings_staging
+      FINSIGHT_OTEL_ENDPOINT: ""
+    volumes:
+      - finsight_staging_state:/app/state
+
 volumes:
   finsight_state:
+  finsight_staging_state:
   caddy_data:
   caddy_config:
   llama_models:

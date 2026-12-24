@@ -4,6 +4,27 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · Staging: every merge is tested on a copy of the site before release
+
+**Why.** Each merge to main went straight to the public site. Today's releases showed what that
+costs: a full disk stopped one, and the live site served a stale index for a day without any check
+noticing.
+**Change.** Two channels on the same server.
+- *Staging.* After CI passes on main, the Deploy workflow builds the image once, smoke-tests
+  it, pushes it to GHCR tagged with the commit and moves the tag `:staging`. The server's release
+  timer starts that image as the `finsight-staging` container at
+  `https://staging.finsight.yogasuhas.com` (not indexed by search engines), and the workflow
+  verifies that it serves the commit and answers a question.
+- *Live.* A version tag `v*` on a commit of main moves `:live` (and `:<version>`) to the image
+  built for that commit; the server releases it at `https://finsight.yogasuhas.com`, the workflow
+  verifies it and moves `:live` back on failure.
+- Staging shares the llama.cpp model server, so it costs no extra memory for the model; it has its
+  own Qdrant collection (`filings_staging`) and state volume, so tests there do not touch live
+  data. A failed staging release is recorded and not retried until the next commit.
+- `release.sh` removes images no container uses after every release (see the disk entry).
+**Bootstrap.** The new `compose.yml`, `Caddyfile` and `release.sh` were copied to the server once
+by hand, and a DNS record `staging.finsight` was added, before the first staging release.
+
 ## 2026-12-23 · The live site searched an index from before the statement fix
 
 **Symptom.** Through the public MCP endpoint, "What was Tesla's total revenue in fiscal 2025?"
