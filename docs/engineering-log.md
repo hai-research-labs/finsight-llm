@@ -4,6 +4,15 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · The product is named finWren, and the name is one setting
+
+**Change.** finsight-llm is now finWren, and the repository is `hai-research-labs/finwren`. The pages, the API and the MCP server
+take the name, the site address and the repository address from three settings (`product_name`, `site_url`, `repo_url`; filled
+in by `brand.py`), so the next change of any of them is one line. The README and this log are plain text and are edited by hand.
+**What keeps the first name.** The Python package, the `FINSIGHT_` settings, the container image, and the published model and
+index. Visitors do not see them, and renaming them would touch the server and every stored release.
+**Tests.** `test_brand.py`: another name and address replace the old ones on all five pages, and no page contains the name itself.
+
 ## 2026-12-24 · Visitor data kept separate, and a meter for each request
 
 **Why.** Follow-ups, watchlists and saved work will store data that belongs to one visitor (R6 in

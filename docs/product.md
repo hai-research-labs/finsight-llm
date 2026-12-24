@@ -1,6 +1,6 @@
 # Product: who it is for, and why each feature exists
 
-This page ties the development of finsight-llm to a customer and a problem. Every feature serves a
+This page ties the development of finWren to a customer and a problem. Every feature serves a
 requirement below, and every pull request names the requirement it serves.
 
 ## Customer

@@ -23,13 +23,13 @@ INDEX_DIR = Path(__file__).resolve().parents[1] / "data" / "library" / "index"
 
 CARD = """---
 license: other
-pretty_name: finsight-llm 10-K retrieval index
+pretty_name: finWren 10-K retrieval index
 tags: [finance, sec, 10-k, retrieval]
 ---
 
 Chunks of SEC 10-K filings (public EDGAR documents) with BAAI/bge-small-en-v1.5
 embeddings, built by `scripts/build_library.py` in
-https://github.com/hai-research-labs/finsight-llm. Used by its Docker image.
+https://github.com/hai-research-labs/finwren. Used by its Docker image.
 
 Files: `chunks.jsonl` (text + filing metadata), `embeddings.npy`, `meta.json`.
 """

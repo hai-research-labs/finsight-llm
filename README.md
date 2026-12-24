@@ -1,4 +1,4 @@
-# finsight-llm
+# finWren
 
 Answers to questions about US companies' SEC 10-K annual reports, with every number cited to
 the filing and every calculation recomputed. A small language model, fine-tuned for this task,
@@ -101,7 +101,7 @@ Checks run before every commit and in CI: `uv run ruff check`, `uv run ruff form
 ### Use it from an AI assistant
 
 ```bash
-claude mcp add --transport http finsight https://finsight.yogasuhas.com/mcp
+claude mcp add --transport http finwren https://finsight.yogasuhas.com/mcp
 ```
 
 The tools are `ask_10k`, `search_filings` and `list_library`. Other clients and a local (stdio)
@@ -139,6 +139,9 @@ uv run --project training python training/export_gemma4.py                   # m
 - No held-out test company or FinanceBench company is used.
 
 ## Repository
+
+The project was called finsight-llm until December 2026. The Python package, the `FINSIGHT_` settings, the container
+image and the published model and index keep that name.
 
 | Path | Contents |
 |---|---|

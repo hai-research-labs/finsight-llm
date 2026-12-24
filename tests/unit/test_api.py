@@ -35,7 +35,7 @@ def test_health(client: TestClient) -> None:
 def test_index_serves_chat_page_with_security_headers(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200
-    assert "finsight-llm" in r.text
+    assert "finWren" in r.text
     assert r.headers["X-Frame-Options"] == "DENY"
     assert "default-src 'self'" in r.headers["Content-Security-Policy"]
 
