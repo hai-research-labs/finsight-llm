@@ -4,6 +4,16 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · The live site reported version 0.1.0 after release v0.5.2
+
+**Symptom.** `/health`, the API description and the MCP server gave the version as 0.1.0.
+**Cause.** The version was written in two files, and no release step changed or checked either.
+**Fix.** `pyproject.toml` is now the only place, and the package reads its version from there. The tag cannot be passed
+in at build time: the image is built and tested at the merge, and a release tag later moves that same image to the live
+site. Instead, `deploy.yml` stops a release whose tag differs from the version in `pyproject.toml`, before the live
+site changes. A release is therefore: `uv version 0.5.4`, merge, tag that merge commit `v0.5.4`.
+**Test.** `test_package.py::test_version_comes_from_pyproject`.
+
 ## 2026-12-24 · The site answers at finwren.yogasuhas.com too
 
 **Change.** Caddy serves each site under two addresses, `finwren` and the first one, `finsight`, so links and MCP clients that
@@ -1456,6 +1466,7 @@ questions, differences under ~10 points are noise. The robust differences:
 v3 gives ~25-35% fewer wrong numbers, and with the evidence in hand it still
 refuses 9 number questions, 7 of them multi-step metrics (DPO, turnover,
 3-year averages, cash conversion cycle) that v3.1 data adds.
+
 ## 2026-12-20 · SFT v3: root cause found, teacher distillation, near miss
 
 **Root cause (read, not guessed).** All 46 questions base got wrong in oracle
