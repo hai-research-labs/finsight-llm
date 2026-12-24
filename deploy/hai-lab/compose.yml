@@ -3,10 +3,18 @@
 # inside this Compose network. FINSIGHT_IMAGE comes from .env, which
 # release.sh writes (pull-based delivery). CI starts the llama and finsight
 # services from this same file for its smoke test (compose.ci.yml adds a port).
+# Docker keeps container logs without a size limit by default. At most 3 files of 10 MB each.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    logging: *logging
     ports: ["80:80", "443:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -19,6 +27,7 @@ services:
     # one llama.cpp build; the model is downloaded once into the volume.
     image: ghcr.io/ggml-org/llama.cpp:server-b13597
     restart: unless-stopped
+    logging: *logging
     environment:
       LLAMA_CACHE: /models
     volumes:
@@ -44,6 +53,7 @@ services:
     # kept in the volume, so they survive restarts and releases.
     image: qdrant/qdrant:v1.21.0
     restart: unless-stopped
+    logging: *logging
     environment:
       QDRANT__TELEMETRY_DISABLED: "true"
     volumes:
@@ -58,6 +68,7 @@ services:
     profiles: ["observability"]
     image: arizephoenix/phoenix:version-23.2.0
     restart: unless-stopped
+    logging: *logging
     ports: ["127.0.0.1:6006:6006"]
     environment:
       PHOENIX_WORKING_DIR: /phoenix
@@ -75,6 +86,7 @@ services:
   finsight:
     image: ${FINSIGHT_IMAGE}
     restart: unless-stopped
+    logging: *logging
     depends_on:
       llama:
         condition: service_healthy
@@ -102,6 +114,7 @@ services:
     # does not send traces. Until the first staging release it runs the live image.
     image: ${FINSIGHT_STAGING_IMAGE:-${FINSIGHT_IMAGE}}
     restart: unless-stopped
+    logging: *logging
     depends_on:
       llama:
         condition: service_healthy

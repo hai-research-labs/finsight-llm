@@ -15,7 +15,8 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from importlib.resources import files
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
@@ -157,6 +158,17 @@ def disk_used_pct(path: str = "/") -> int:
     return round(100 * usage.used / usage.total) if usage.total else 0
 
 
+def disk_report(path: Path | None) -> dict[str, Any] | None:
+    """What uses the disk, as last measured on the server; None if it was not."""
+    if path is None:
+        return None
+    try:
+        report = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
 def create_app(
     settings: Settings | None = None,
     llm: LLM | None = None,
@@ -275,6 +287,7 @@ def create_app(
             "version": __version__,
             "commit": settings.git_sha,
             "disk_used_pct": disk_used_pct(),
+            "disk_report": disk_report(settings.disk_report_file),
         }
 
     @app.get("/library")

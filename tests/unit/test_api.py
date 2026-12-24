@@ -32,6 +32,18 @@ def test_health(client: TestClient) -> None:
     assert r.json()["commit"] == "dev"
 
 
+def test_health_reports_what_uses_the_disk(tmp_path: Path) -> None:
+    report = tmp_path / "disk.json"
+    settings = Settings(backend="fake", disk_report_file=report)
+    app = create_app(settings, llm=FakeLLM(), retriever=NoRetriever())
+    with TestClient(app) as c:
+        assert c.get("/health").json()["disk_report"] is None  # not measured yet
+        report.write_text('{"measured_at": "2026-12-24T18:00:00Z", "mb": {"images": 9000}}')
+        assert c.get("/health").json()["disk_report"]["mb"] == {"images": 9000}
+        report.write_text('{"mb": {"ima')  # half-written
+        assert c.get("/health").json()["disk_report"] is None
+
+
 def test_index_serves_chat_page_with_security_headers(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200

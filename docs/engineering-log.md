@@ -4,6 +4,19 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · The disk alert says what grew, and container logs have a limit
+
+**Why.** The Watch workflow reports a disk above 85%, but not the cause, which had to be looked up on the server. One cause
+had no limit at all: Docker keeps container logs without a maximum size by default.
+**Change.** (1) `compose.yml` limits each service to three log files of 10 MB, and `release.sh` limits the
+server's own log (journald) to 500 MB. (2) Once an hour `release.sh` measures images,
+container logs, each volume and `/var/log`, and `/health` returns the result as `disk_report`. (3) The alert names the four
+largest. Traces have a 30-day limit (entry "Visitor data kept separate"), and companies added by visitors
+were already limited to 20 filings, the oldest dropped first (`max_added_companies`).
+**When it takes effect.** `compose.yml` and `release.sh` reach the server with the next live release. That release restarts every
+service once, because Docker applies a log limit only to a new container.
+**Tests.** `test_api.py`: a report, no report and an unreadable one.
+
 ## 2026-12-24 · A margin shown as 0.13% instead of 13.33%
 
 **Symptom.** "pepsico operating margin 2022" on the live site: "Formula: A / B, Answer: 0.13%". The formal question gave

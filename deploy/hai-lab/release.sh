@@ -54,6 +54,34 @@ commit_of() { # $1 = tag; the commit the image was built from
     sed -n 's/^FINSIGHT_GIT_SHA=//p'
 }
 
+cap_system_log() { # the server's own log (journald): at most 500 MB
+  local conf=/etc/systemd/journald.conf.d/finsight.conf
+  if [ -f "$conf" ]; then return 0; fi
+  mkdir -p "$(dirname "$conf")"
+  printf '[Journal]\nSystemMaxUse=500M\n' > "$conf"
+  systemctl restart systemd-journald
+}
+
+disk_report() { # once an hour: what uses the disk, in MB, for /health and the Watch workflow
+  if [ -n "$(find .disk.json -mmin -60 2> /dev/null)" ]; then return 0; fi
+  local root=/var/lib/docker logs volumes all v
+  mb() { du -xscm "$@" 2> /dev/null | tail -1 | cut -f1; }
+  logs=$(mb "$root/containers")
+  volumes=$(mb "$root/volumes")
+  all=$(mb "$root" /var/lib/containerd)
+  {
+    printf '{"measured_at": "%s", "mb": {' "$(date -Is)"
+    printf '"images": %d, "container logs": %d, ' $((all - logs - volumes)) "$logs"
+    for v in "$root"/volumes/*/; do
+      printf '"volume %s": %d, ' "$(basename "$v")" "$(mb "$v")"
+    done
+    printf '"/var/log": %d}}\n' "$(mb /var/log)"
+  } > .disk.json
+  for v in finsight finsight-staging; do
+    docker compose exec -T "$v" sh -c 'cat > /app/state/disk.json' < .disk.json || true
+  done
+}
+
 if [ "${1:-}" = rollback ]; then
   prev=$(var_in FINSIGHT_IMAGE .env.prev)
   if [ -z "$prev" ]; then echo "no previous release"; exit 1; fi
@@ -62,6 +90,10 @@ if [ "${1:-}" = rollback ]; then
   wait_healthy finsight
   exit 0
 fi
+
+# Housekeeping never stops a release.
+cap_system_log || echo "system log limit not set"
+disk_report || echo "disk report failed"
 
 # Staging: only the staging container changes. The Compose file and the Caddy
 # configuration are server infrastructure; they change with live releases.
