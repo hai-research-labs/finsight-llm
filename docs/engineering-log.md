@@ -4,6 +4,42 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · Wrong totals in the multi-year SEC tables
+
+**Symptom.** The loose-wording test marked every General Mills margin wrong. The answers were right; the expected values were
+not. The live site had the same fault: "General Mills revenue 2020 to 2022" gave $2,134 million for 2022 (reported:
+$18,993 million), and Johnson & Johnson's research expense for 2025 was $109 million (reported: $14,665 million).
+**Cause.** Several SEC tags can name one line item, and the lookup took the first tag that had a value. General Mills files the
+sales of its joint ventures as `Revenues`. The lookup existed in three copies: the table, the cross-check and the reference values.
+**Fix** (`sec_items.py`, now used by all three). A value is passed over if another tag of the same item holds more than twice as much in
+the same report. For card companies and banks, revenue after interest expense counts as the total. Tags missing from the list were added.
+**Checked on the SEC data of 129 companies.** In the 34 library companies, three had wrong totals: General Mills and American
+Express (revenue) and Johnson & Johnson (research). Kraft Heinz revenue, Pfizer and Adobe research, and three companies'
+dividends were missing and now appear. For five companies, revenue in 2016, 2017 or 2020
+was a later restatement; it is now the value first reported, as the table says.
+**Effect on published results: none.** No reference value of the held-out companies changed, so the 530 number questions, the 93 questions
+without an answer and the 1,420 search questions keep their results. The cross-check, repeated on the saved answers of run
+`rag-margin`, again declines 5 of 10 wrong answers and no correct one (23 of 28 shown are right). It used to accept General Mills' joint
+venture sales as revenue and to reject American Express's correct revenue. Among the training companies only Caterpillar's cost of
+sales was wrong. No training answer used it; one training example, its inventory turnover, may have been a refusal because of it.
+**Tests.** `test_sec_items.py`: each case above, and that the three readers agree.
+
+## 2026-12-24 · Results after the library rebuild
+
+**FinanceBench** (run `rag-fiscal`, 51 number questions): 24 correct as scored, 27 shown, 22 of those correct; before the rebuild 25, 27 and 23.
+One score changed: Coca-Cola's 2017 return on assets. The reference is 0.01, and the scorer accepts the earlier "0.01%" but not the
+correct "1.42%", which the percent fix now gives.
+**Library.** Only Johnson & Johnson's fiscal 2022 changed: it held the report of the year before.
+
+## 2026-12-24 · A rollback by hand lasted two minutes
+
+**Symptom.** Found in review, before it happened on the server: after `release.sh rollback`, the next timer run (every two
+minutes) released the bad version again.
+**Cause.** The tag `:live` still pointed at the bad image, and the rollback recorded nothing, so the script saw a "new" release.
+**Fix.** The rollback writes the commit it leaves to `.failed`, the file that already stops a failed release from being tried
+again. The next tagged commit is released as usual.
+**Test.** `release.sh` run with stand-ins for docker and curl: release, rollback, rollback again, timer runs, next release.
+
 ## 2026-12-24 · The disk alert says what grew, and container logs have a limit
 
 **Why.** The Watch workflow reports a disk above 85%, but not the cause, which had to be looked up on the server. One cause

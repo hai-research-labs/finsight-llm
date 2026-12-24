@@ -97,6 +97,11 @@ def test_percentages() -> None:
     assert states("Sales fell by 5.2 percent", Fact("COST", 2021, "revenue_growth", -5.21))
     assert not states("Answer: 17.5 million", GROWTH)
     assert not states("Answer: 14.9%", GROWTH)
+    # Amazon's report prints its 12.38% growth as "12%".
+    amazon = Fact("AMZN", 2025, "revenue_growth", 12.378)
+    assert states("Year-over-year revenue growth, 2025: 12% [Source 1]", amazon)
+    assert not states("Answer: 12.0%", amazon)
+    assert not states("Answer: 13%", amazon)
 
 
 def test_outcomes() -> None:

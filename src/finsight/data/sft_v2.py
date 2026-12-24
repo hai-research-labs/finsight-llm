@@ -25,18 +25,18 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import Any, Literal
 
-from finsight.fiscal import fiscal_year_of
+from finsight import sec_items
 from finsight.prompts import REFUSAL, SYSTEM_PROMPT, Message, build_user_prompt
+from finsight.sec_items import Kind, Tags
 
 
 @dataclass(frozen=True)
 class Metric:
     label: str  # "operating income"
-    tags: tuple[str, ...]  # us-gaap tags, first one present wins
-    kind: Literal["duration", "instant"]  # income/cash-flow item vs balance-sheet item
+    tags: Tags  # us-gaap tags that can hold it (finsight.sec_items)
+    kind: Kind  # income/cash-flow item vs balance-sheet item
     statement: str  # where FinanceBench would point you
     keywords: tuple[str, ...]  # the chunk holding the number must mention one of these
     direct: bool = True  # False: only an operand of computed metrics, no lookup question
@@ -45,82 +45,82 @@ class Metric:
 METRICS: dict[str, Metric] = {
     "revenue": Metric(
         "total revenue",
-        ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"),
+        sec_items.REVENUE,
         "duration", "income statement", ("revenue", "net sales", "sales"),
     ),
     "gross_profit": Metric(
-        "gross profit", ("GrossProfit",), "duration", "income statement", ("gross",)
+        "gross profit", (("GrossProfit",),), "duration", "income statement", ("gross",)
     ),
     "operating_income": Metric(
-        "operating income", ("OperatingIncomeLoss",), "duration", "income statement",
+        "operating income", (("OperatingIncomeLoss",),), "duration", "income statement",
         ("operating income", "income from operations", "operating profit"),
     ),
     "net_income": Metric(
-        "net income", ("NetIncomeLoss",), "duration", "income statement", ("net income",)
+        "net income", (("NetIncomeLoss",),), "duration", "income statement", ("net income",)
     ),
     "rnd": Metric(
-        "research and development expense", ("ResearchAndDevelopmentExpense",), "duration",
+        "research and development expense", sec_items.RESEARCH, "duration",
         "income statement", ("research and development",),
     ),
     "operating_cash_flow": Metric(
-        "cash from operating activities", ("NetCashProvidedByUsedInOperatingActivities",),
+        "cash from operating activities", (("NetCashProvidedByUsedInOperatingActivities",),),
         "duration", "cash flow statement", ("operating activities",),
     ),
     "capex": Metric(
         "capital expenditure",
-        ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"),
+        sec_items.CAPEX,
         "duration", "cash flow statement", ("property", "capital expenditure", "equipment"),
     ),
     "dividends": Metric(
-        "dividends paid", ("PaymentsOfDividends", "PaymentsOfDividendsCommonStock"), "duration",
+        "dividends paid", sec_items.DIVIDENDS, "duration",
         "cash flow statement", ("dividend",),
     ),
     "total_assets": Metric(
-        "total assets", ("Assets",), "instant", "balance sheet", ("total assets",)
+        "total assets", (("Assets",),), "instant", "balance sheet", ("total assets",)
     ),
     "current_assets": Metric(
-        "total current assets", ("AssetsCurrent",), "instant", "balance sheet",
+        "total current assets", (("AssetsCurrent",),), "instant", "balance sheet",
         ("current assets",),
     ),
     "current_liabilities": Metric(
-        "total current liabilities", ("LiabilitiesCurrent",), "instant", "balance sheet",
+        "total current liabilities", (("LiabilitiesCurrent",),), "instant", "balance sheet",
         ("current liabilities",),
     ),
     "cash": Metric(
-        "cash and cash equivalents", ("CashAndCashEquivalentsAtCarryingValue",), "instant",
+        "cash and cash equivalents", (("CashAndCashEquivalentsAtCarryingValue",),), "instant",
         "balance sheet", ("cash and cash equivalents",),
     ),
     "inventory": Metric(
-        "inventory", ("InventoryNet",), "instant", "balance sheet", ("inventor",)
+        "inventory", (("InventoryNet",),), "instant", "balance sheet", ("inventor",)
     ),
     # Operands of the multi-step metrics below (v3.1), not asked directly.
     "ppe": Metric(
-        "net property, plant and equipment", ("PropertyPlantAndEquipmentNet",), "instant",
+        "net property, plant and equipment", (("PropertyPlantAndEquipmentNet",),), "instant",
         "balance sheet", ("property", "equipment"), direct=False,
     ),
     "cogs": Metric(
         "cost of goods sold",
-        ("CostOfGoodsAndServicesSold", "CostOfRevenue", "CostOfGoodsSold"),
+        sec_items.COST_OF_SALES,
         "duration", "income statement", ("cost of",), direct=False,
     ),
     "accounts_payable": Metric(
-        "accounts payable", ("AccountsPayableCurrent",), "instant", "balance sheet",
+        "accounts payable", (("AccountsPayableCurrent",),), "instant", "balance sheet",
         ("payable",), direct=False,
     ),
     "accounts_receivable": Metric(
-        "accounts receivable", ("AccountsReceivableNetCurrent",), "instant", "balance sheet",
+        "accounts receivable", (("AccountsReceivableNetCurrent",),), "instant", "balance sheet",
         ("receivable",), direct=False,
     ),
     "income_tax": Metric(
-        "income tax expense", ("IncomeTaxExpenseBenefit",), "duration", "income statement",
+        "income tax expense", (("IncomeTaxExpenseBenefit",),), "duration", "income statement",
         ("income tax", "taxes"), direct=False,
     ),
     "pretax_income": Metric(
         "income before income taxes",
-        (
+        ((
             "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
             "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
-        ),
+        ),),
         "duration", "income statement", ("before income taxes", "before taxes"), direct=False,
     ),
 }  # fmt: skip
@@ -128,30 +128,14 @@ METRICS: dict[str, Metric] = {
 Facts = dict[tuple[str, int], float]  # (metric key, fiscal year) -> USD
 
 
-def _days(start: str, end: str) -> int:
-    return (date.fromisoformat(end) - date.fromisoformat(start)).days
-
-
 def select_facts(companyfacts: dict[str, Any], accession: str) -> Facts:
     """Annual values reported in one 10-K (current and prior years), keyed by
     fiscal year as the library labels filings (finsight.fiscal)."""
-    us_gaap: dict[str, Any] = companyfacts.get("facts", {}).get("us-gaap", {})
     out: Facts = {}
     for key, metric in METRICS.items():
-        for tag in metric.tags:
-            rows = us_gaap.get(tag, {}).get("units", {}).get("USD", [])
-            found: dict[int, float] = {}
-            for r in rows:
-                if r.get("accn") != accession or r.get("form") != "10-K":
-                    continue
-                if metric.kind == "duration" and (
-                    not r.get("start") or not 350 <= _days(r["start"], r["end"]) <= 380
-                ):
-                    continue
-                found.setdefault(fiscal_year_of(r["end"]), float(r["val"]))
-            if found:
-                out.update({(key, year): v for year, v in found.items()})
-                break
+        for r in sec_items.annual(companyfacts, metric.tags, metric.kind):
+            if r.accession == accession:
+                out.setdefault((key, r.year), r.value)
     return out
 
 
