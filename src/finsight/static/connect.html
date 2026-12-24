@@ -54,14 +54,40 @@
   </div>
   <p class="muted" style="margin-top:10px">Inputs marked ? are optional. <code>ticker</code> limits the search to one company, for example <code>AAPL</code>; <code>year</code> is the fiscal year.</p>
 
-  <h2>Set up</h2>
-  <p><span class="tag">Public endpoint coming next</span></p>
-  <p>For now the server runs on your own computer, next to your assistant, and the assistant starts it when needed:</p>
-  <ol>
-    <li>Install <a href="https://docs.astral.sh/uv/">uv</a> and download the <a href="https://github.com/hai-research-labs/finsight-llm">source code</a>.</li>
-    <li>Build the report library and set up the model as described in the project README.</li>
-    <li>Add finsight-llm to your MCP client's configuration. Most clients use this form; replace the path with the folder of the source code:</li>
-  </ol>
+  <h2>Connect</h2>
+  <p>The server is public and needs no sign-in or installation. Its address:</p>
+  <pre>https://finsight.yogasuhas.com/mcp</pre>
+  <div class="card" style="padding:4px 6px">
+    <table>
+      <tr><th>Client</th><th>How to add it</th></tr>
+      <tr><td>Claude (web, desktop)</td><td>Settings &rarr; Connectors &rarr; Add custom connector; paste the address</td></tr>
+      <tr><td>Claude Code</td><td><code>claude mcp add --transport http finsight https://finsight.yogasuhas.com/mcp</code></td></tr>
+      <tr><td>Cursor</td><td><code>.cursor/mcp.json</code>: <code>{"mcpServers": {"finsight": {"url": "https://finsight.yogasuhas.com/mcp"}}}</code></td></tr>
+      <tr><td>VS Code (Copilot agent mode)</td><td><code>.vscode/mcp.json</code>: <code>{"servers": {"finsight": {"type": "http", "url": "https://finsight.yogasuhas.com/mcp"}}}</code></td></tr>
+      <tr><td>Other MCP clients</td><td>Add a remote server of type &ldquo;Streamable HTTP&rdquo; with the address above.</td></tr>
+    </table>
+  </div>
+  <p style="margin-top:10px">Then ask, for example, &ldquo;Using finsight, what was Apple's total net sales in fiscal 2026?&rdquo;.</p>
+  <p class="muted">The same limits as the chat page apply: each address can ask a few questions a minute, and questions are answered one at a time, about 20 seconds each, so an assistant may wait while others are answered.</p>
+
+  <h2>From your own code</h2>
+  <p>An agent or script can call the same tools with an MCP library. In Python, with the official <code>mcp</code> package (version 2):</p>
+  <pre>import asyncio
+
+from mcp import Client
+
+async def main() -> None:
+    async with Client("https://finsight.yogasuhas.com/mcp") as client:
+        result = await client.call_tool(
+            "ask_10k",
+            {"question": "What was Apple's total net sales in fiscal 2026?"},
+        )
+        print(result.structured_content)
+
+asyncio.run(main())</pre>
+
+  <h2>Running it yourself</h2>
+  <p>To run the tools on your own computer instead, with your own model and reports, follow the project README and add the server as a local (stdio) command:</p>
   <pre>{
   "mcpServers": {
     "finsight": {
@@ -71,38 +97,6 @@
     }
   }
 }</pre>
-  <div class="card" style="padding:4px 6px">
-    <table>
-      <tr><th>Client</th><th>Where the configuration goes</th></tr>
-      <tr><td>Claude Desktop</td><td>Settings &rarr; Developer &rarr; Edit Config</td></tr>
-      <tr><td>Cursor</td><td><code>.cursor/mcp.json</code> in the project, or <code>~/.cursor/mcp.json</code> for all projects</td></tr>
-      <tr><td>VS Code (Copilot agent mode)</td><td><code>.vscode/mcp.json</code>; the top-level key there is <code>servers</code> instead of <code>mcpServers</code></td></tr>
-      <tr><td>Other MCP clients</td><td>See the client's documentation for adding a local (stdio) server.</td></tr>
-    </table>
-  </div>
-  <p style="margin-top:10px">Then ask, for example, &ldquo;Using finsight, what was Apple's total net sales in fiscal 2026?&rdquo;.</p>
-
-  <h2>From your own code</h2>
-  <p>An agent or script can call the same tools with an MCP library. In Python, with the official <code>mcp</code> package (version 2):</p>
-  <pre>import asyncio
-
-from mcp import Client, StdioServerParameters
-
-server = StdioServerParameters(
-    command="uv",
-    args=["run", "--directory", "/path/to/finsight-llm",
-          "python", "-m", "finsight.mcp_server"],
-)
-
-async def main() -> None:
-    async with Client(server) as client:
-        result = await client.call_tool(
-            "ask_10k",
-            {"question": "What was Apple's total net sales in fiscal 2026?"},
-        )
-        print(result.content)
-
-asyncio.run(main())</pre>
   <p class="muted">Libraries for TypeScript, Java, C#, Go and other languages are listed on <a href="https://modelcontextprotocol.io">modelcontextprotocol.io</a>.</p>
 </main>
 

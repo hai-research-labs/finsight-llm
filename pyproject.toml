@@ -12,6 +12,8 @@ dependencies = [
     "fastapi>=0.115",
     "fastembed>=0.10.0",
     "httpx>=0.27",
+    # MCP: the stdio server (finsight.mcp_server) and the public /mcp endpoint.
+    "mcp>=2.4",
     "numpy>=2.5.5",
     "opentelemetry-exporter-otlp-proto-http>=1.46",
     "opentelemetry-sdk>=1.46",
@@ -40,13 +42,8 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.8",
 ]
-# MCP server (python -m finsight.mcp_server). Not in the web image.
-mcp = [
-    "mcp>=2.4",
-]
-
 [tool.uv]
-default-groups = ["data", "dev", "mcp"]
+default-groups = ["data", "dev"]
 
 [build-system]
 requires = ["hatchling"]

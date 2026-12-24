@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     # Check each standard figure of an answer against the company's SEC XBRL
     # data before showing it (finsight.xbrl_check; needs the SEC User-Agent).
     xbrl_check: bool = True
+    # Public MCP endpoint at /mcp (finsight.mcp_http), same limits as /ask.
+    mcp_http: bool = True
     # All-time question counts for the Performance page ("All visitors"), kept on
     # a volume so they survive releases. Empty: counted since start only.
     metrics_file: Path | None = None

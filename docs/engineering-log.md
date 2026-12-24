@@ -4,6 +4,24 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-23 · Public MCP endpoint
+
+**Why.** The MCP server ran only over stdio: a user had to clone the repository, build the
+index and run the model on their own machine to connect an assistant.
+**Change.** The web app now serves the same three tools (`ask_10k`, `search_filings`,
+`list_library`) at `https://finsight.yogasuhas.com/mcp` over Streamable HTTP
+(`finsight/mcp_http.py`; `Settings.mcp_http`). It runs inside the web app process, so a tool
+call goes through the same path as a question from the chat page: the same per-client rate
+limit (one budget shared by `/ask` and `ask_10k`; the client address is the visitor's, through
+uvicorn's proxy headers), the same single-generation queue (a full queue returns "Busy" as a
+tool error), the same in-flight sharing of identical questions and the same answer cache. MCP
+cannot be used to get more answers or to jump the line. Stateless JSON mode: each request is
+self-contained, so no MCP session state is kept on the server. DNS-rebinding host checks, which
+protect MCP servers on a user's own machine, are off: the server is public and reached only
+through Caddy. `mcp` moved from an optional group into the app's dependencies.
+**Test.** `tests/unit/test_mcp_http.py`: tool list, an answer identical in form to `/ask`, the
+shared rate limit, and the switch.
+
 ## 2026-12-23 · XBRL cross-check, and a clarifying question that fired by mistake
 
 **Symptom 1.** On FinanceBench with search v2, 7 of the 51 number questions never reached the
