@@ -48,6 +48,22 @@ fetch() { # $1 = commit, $2 = file in deploy/hai-lab; overwrite in place (bind m
   rm "$2.new"
 }
 
+keep() { cp compose.yml compose.yml.prev && cp Caddyfile Caddyfile.prev; } # before a live release
+restore() { cat compose.yml.prev > compose.yml && cat Caddyfile.prev > Caddyfile; }
+
+caddy_valid() { # the Caddyfile and compose.yml on disk, checked in a throwaway container
+  docker compose run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile
+}
+
+reload_caddy() { # Caddy needs a moment if its container was just recreated
+  for _ in $(seq 1 10); do
+    if docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile; then return 0; fi
+    sleep 3
+  done
+  echo "caddy did not reload"
+  return 1
+}
+
 commit_of() { # $1 = tag; the commit the image was built from
   docker pull -q "$IMAGE:$1" > /dev/null 2>&1 || return 0
   docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE:$1" |
@@ -95,18 +111,26 @@ if [ -z "$sha" ] || [ "$want" = "$(var_in FINSIGHT_IMAGE .env)" ] || [ "$sha" = 
 fi
 
 echo "$(date -Is) releasing $want (was $(var_in FINSIGHT_IMAGE .env))"
+keep
 fetch "$sha" compose.yml
 fetch "$sha" Caddyfile
+if ! caddy_valid; then # nothing has been switched yet
+  echo "$sha" > .failed
+  echo "invalid Caddyfile; the site stays as it is"
+  restore
+  exit 1
+fi
 cp .env .env.prev
 docker tag "$IMAGE:live" "$want"
 set_var FINSIGHT_IMAGE "$want"
 docker compose up -d --remove-orphans
-docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-if ! wait_healthy finsight; then
+if ! reload_caddy || ! wait_healthy finsight; then
   echo "$sha" > .failed
   echo "rolling back to $(var_in FINSIGHT_IMAGE .env.prev)"
   set_var FINSIGHT_IMAGE "$(var_in FINSIGHT_IMAGE .env.prev)"
-  docker compose up -d finsight
+  restore
+  docker compose up -d --remove-orphans
+  reload_caddy || true
   wait_healthy finsight || true
   exit 1
 fi

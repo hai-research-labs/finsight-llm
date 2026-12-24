@@ -39,8 +39,9 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/hai-research-labs/finsight-llm
-  APP_URL: https://finsight.yogasuhas.com
-  STAGING_URL: https://staging.finsight.yogasuhas.com
+  # The addresses to check after a release: repository variables, else these.
+  APP_URL: ${{ vars.SITE_URL || 'https://finsight.yogasuhas.com' }}
+  STAGING_URL: ${{ vars.STAGING_URL || 'https://staging.finsight.yogasuhas.com' }}
 
 jobs:
   image:

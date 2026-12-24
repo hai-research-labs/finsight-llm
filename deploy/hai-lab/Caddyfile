@@ -1,4 +1,5 @@
-finsight.yogasuhas.com {
+# The addresses are set in compose.yml (service caddy). Caddy gets a certificate for each.
+{$SITE_HOSTS} {
 	encode gzip
 	# flush_interval -1: send each progress line of /ask/stream at once, not buffered.
 	reverse_proxy finsight:7860 {
@@ -7,7 +8,7 @@ finsight.yogasuhas.com {
 }
 
 # Staging: each merge to main is released here before a version tag makes it live.
-staging.finsight.yogasuhas.com {
+{$STAGING_HOSTS} {
 	encode gzip
 	header X-Robots-Tag "noindex, nofollow"
 	reverse_proxy finsight-staging:7860 {
