@@ -42,10 +42,13 @@ wait_healthy() { # $1 = service; up to ~7 minutes: model load + the image's heal
   return 1
 }
 
-fetch() { # $1 = commit, $2 = file in deploy/hai-lab; overwrite in place (bind mounts keep the inode)
-  curl -fsSL "$RAW/$1/deploy/hai-lab/$2" -o "$2.new"
-  cat "$2.new" > "$2"
-  rm "$2.new"
+fetch_config() { # $1 = commit; both files are downloaded before either is replaced
+  curl -fsSL "$RAW/$1/deploy/hai-lab/compose.yml" -o compose.yml.new
+  curl -fsSL "$RAW/$1/deploy/hai-lab/Caddyfile" -o Caddyfile.new
+  keep
+  cat compose.yml.new > compose.yml # overwrite in place: bind mounts keep the inode
+  cat Caddyfile.new > Caddyfile
+  rm compose.yml.new Caddyfile.new
 }
 
 keep() { cp compose.yml compose.yml.prev && cp Caddyfile Caddyfile.prev; } # before a live release
@@ -70,14 +73,48 @@ commit_of() { # $1 = tag; the commit the image was built from
     sed -n 's/^FINSIGHT_GIT_SHA=//p'
 }
 
+cap_system_log() { # the server's own log (journald): at most 500 MB
+  local conf=/etc/systemd/journald.conf.d/finsight.conf
+  if [ -f "$conf" ]; then return 0; fi
+  mkdir -p "$(dirname "$conf")"
+  printf '[Journal]\nSystemMaxUse=500M\n' > "$conf"
+  systemctl restart systemd-journald
+}
+
+disk_report() { # once an hour: what uses the disk, in MB, for /health and the Watch workflow
+  if [ -n "$(find .disk.json -mmin -60 2> /dev/null)" ]; then return 0; fi
+  local root=/var/lib/docker logs volumes all v
+  mb() { du -xscm "$@" 2> /dev/null | tail -1 | cut -f1; }
+  logs=$(mb "$root/containers")
+  volumes=$(mb "$root/volumes")
+  all=$(mb "$root" /var/lib/containerd)
+  {
+    printf '{"measured_at": "%s", "mb": {' "$(date -Is)"
+    printf '"images": %d, "container logs": %d, ' $((all - logs - volumes)) "$logs"
+    for v in "$root"/volumes/*/; do
+      printf '"volume %s": %d, ' "$(basename "$v")" "$(mb "$v")"
+    done
+    printf '"/var/log": %d}}\n' "$(mb /var/log)"
+  } > .disk.json
+  for v in finsight finsight-staging; do
+    docker compose exec -T "$v" sh -c 'cat > /app/state/disk.json' < .disk.json || true
+  done
+}
+
 if [ "${1:-}" = rollback ]; then
   prev=$(var_in FINSIGHT_IMAGE .env.prev)
   if [ -z "$prev" ]; then echo "no previous release"; exit 1; fi
   set_var FINSIGHT_IMAGE "$prev"
-  docker compose up -d finsight
+  if [ -f compose.yml.prev ] && [ -f Caddyfile.prev ]; then restore; fi
+  docker compose up -d --remove-orphans
+  reload_caddy
   wait_healthy finsight
   exit 0
 fi
+
+# Housekeeping never stops a release.
+cap_system_log || echo "system log limit not set"
+disk_report || echo "disk report failed"
 
 # Staging: only the staging container changes. The Compose file and the Caddy
 # configuration are server infrastructure; they change with live releases.
@@ -111,9 +148,7 @@ if [ -z "$sha" ] || [ "$want" = "$(var_in FINSIGHT_IMAGE .env)" ] || [ "$sha" = 
 fi
 
 echo "$(date -Is) releasing $want (was $(var_in FINSIGHT_IMAGE .env))"
-keep
-fetch "$sha" compose.yml
-fetch "$sha" Caddyfile
+fetch_config "$sha"
 if ! caddy_valid; then # nothing has been switched yet
   echo "$sha" > .failed
   echo "invalid Caddyfile; the site stays as it is"

@@ -34,6 +34,8 @@ jobs:
           if [ -z "$disk" ]; then
             echo "::warning::$URL/health reports no disk usage (release older than this check)"
           elif [ "$disk" -gt "$LIMIT" ]; then
-            echo "::error::Server disk is ${disk}% full (limit ${LIMIT}%). SSH in and run: docker system df"
+            largest=$(echo "$body" | jq -r '[.disk_report.mb // {} | to_entries | sort_by(-.value)
+              | .[:4][] | "\(.key) \(.value) MB"] | join(", ")')
+            echo "::error::Server disk is ${disk}% full (limit ${LIMIT}%). Largest: ${largest:-not measured}"
             exit 1
           fi

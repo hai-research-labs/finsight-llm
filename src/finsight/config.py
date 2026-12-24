@@ -131,6 +131,8 @@ class Settings(BaseSettings):
     # each request. The secret that signs visitor ids is kept beside it. Empty: in
     # memory, so both are lost on restart.
     database_file: Path | None = None
+    # What uses the server's disk, written hourly by deploy/hai-lab/release.sh, for /health.
+    disk_report_file: Path | None = None
     # Meter rows older than this are deleted at start-up.
     usage_retention_days: int = 400
 
