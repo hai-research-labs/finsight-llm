@@ -96,6 +96,10 @@ _ITEMS: tuple[tuple[str, str, tuple[str, ...], Literal["duration", "instant"]], 
         "duration",
     ),
 )
+# Period words left after the year is removed ("..., fiscal year", "... in fiscal").
+_PERIOD_WORDS = re.compile(
+    r"[,\s]*\b(?:for |in )?(?:the )?(?:fiscal(?: year)?|year)\b[,\s]*$", re.IGNORECASE
+)
 # Labels that name a part or a derived figure, never the reported total.
 _NOT_TOTAL = re.compile(
     r"per share|margin|ratio|segment|adjusted|non-gaap|excluding|attributable to non"
@@ -139,7 +143,9 @@ class CrossCheck:
 
 
 def _item(label: str) -> tuple[str, tuple[str, ...], str] | None:
-    name = _YEAR.sub("", label).strip(" ,:-").lower()
+    # "Total revenue, fiscal year 2025" -> "total revenue": the model writes the
+    # year as "FY2025", "fiscal year 2025" or "fiscal 2025"; only the item counts.
+    name = _PERIOD_WORDS.sub("", _YEAR.sub("", label)).strip(" ,:-").lower()
     if not name or _NOT_TOTAL.search(name):
         return None
     for pattern, item, tags, kind in _ITEMS:
