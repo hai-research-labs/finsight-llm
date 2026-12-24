@@ -131,7 +131,8 @@ _AMOUNT = re.compile(
 
 def states(answer: str, fact: Fact) -> bool:
     """The answer gives the fact's value: within 1% for an amount, 0.15 points for a
-    percentage. The unit counts: "$195,929" for 195,929 million is not the value. The sign
+    percentage, or half a point when the answer rounds to a whole number ("12%"), as reports
+    do. The unit counts: "$195,929" for 195,929 million is not the value. The sign
     does not, because "fell by 5%" and "-5%" both state it."""
     line = _ANSWER_LINE.findall(answer)
     text = _SOURCE.sub("", line[-1] if line else answer)
@@ -139,7 +140,8 @@ def states(answer: str, fact: Fact) -> bool:
         number = float(m["num"].replace(",", ""))
         unit = (m["unit"] or "").lower()
         if unit in ("%", "percent"):
-            if fact.percent and abs(number - abs(fact.value)) <= 0.15:
+            tolerance = 0.15 if "." in m["num"] else 0.5
+            if fact.percent and abs(number - abs(fact.value)) <= tolerance:
                 return True
         elif not fact.percent and (unit or m["dollar"]):
             usd = number * SCALES.get(unit, 1.0)

@@ -23,77 +23,79 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
-from typing import Any, Literal
+from typing import Any
 
+from finsight import sec_items
 from finsight.calculator import CalculationError, Operand, parse, parse_number
-from finsight.fiscal import fiscal_year_of
+from finsight.sec_items import Kind, Tags
 
 # Label words -> us-gaap tags. First match wins, so specific phrases come first.
-# Every tag of the item is searched: companies change tags over the years.
-_ITEMS: tuple[tuple[str, str, tuple[str, ...], Literal["duration", "instant"]], ...] = (
+# finsight.sec_items decides which of an item's tags hold the company's total.
+_ITEMS: tuple[tuple[str, str, Tags, Kind], ...] = (
     (
         r"operating activities|operating cash flow|cash (?:flow )?from operati",
         "cash from operating activities",
-        ("NetCashProvidedByUsedInOperatingActivities",),
+        (("NetCashProvidedByUsedInOperatingActivities",),),
         "duration",
     ),
     (
         r"capital expenditure|\bcapex\b|purchases? of property|payments for property",
         "capital expenditure",
-        ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"),
+        sec_items.CAPEX,
         "duration",
     ),
     (
         r"depreciation|\bd&a\b",
         "depreciation and amortization",
         (
-            "DepreciationDepletionAndAmortization",
-            "DepreciationAndAmortization",
-            "DepreciationAmortizationAndAccretionNet",
+            (
+                "DepreciationDepletionAndAmortization",
+                "DepreciationAndAmortization",
+                "DepreciationAmortizationAndAccretionNet",
+            ),
         ),
         "duration",
     ),
     (
         r"dividends? paid|cash dividends|dividends",
         "dividends paid",
-        ("PaymentsOfDividends", "PaymentsOfDividendsCommonStock"),
+        sec_items.DIVIDENDS,
         "duration",
     ),
-    (r"gross profit", "gross profit", ("GrossProfit",), "duration"),
+    (r"gross profit", "gross profit", (("GrossProfit",),), "duration"),
     (
         r"operating income|operating profit|income from operations",
         "operating income",
-        ("OperatingIncomeLoss",),
+        (("OperatingIncomeLoss",),),
         "duration",
     ),
     (
         r"\bcogs\b|cost of (?:goods|sales|revenue|products)",
         "cost of goods sold",
-        ("CostOfGoodsAndServicesSold", "CostOfRevenue", "CostOfGoodsSold"),
+        sec_items.COST_OF_SALES,
         "duration",
     ),
-    (r"net income|net earnings", "net income", ("NetIncomeLoss",), "duration"),
-    (r"accounts payable", "accounts payable", ("AccountsPayableCurrent",), "instant"),
+    (r"net income|net earnings", "net income", (("NetIncomeLoss",),), "duration"),
+    (r"accounts payable", "accounts payable", (("AccountsPayableCurrent",),), "instant"),
     (
         r"accounts receivable|receivables, net",
         "accounts receivable",
-        ("AccountsReceivableNetCurrent",),
+        (("AccountsReceivableNetCurrent",),),
         "instant",
     ),
-    (r"inventor", "inventory", ("InventoryNet",), "instant"),
-    (r"total current assets", "total current assets", ("AssetsCurrent",), "instant"),
+    (r"inventor", "inventory", (("InventoryNet",),), "instant"),
+    (r"total current assets", "total current assets", (("AssetsCurrent",),), "instant"),
     (
         r"total current liabilities",
         "total current liabilities",
-        ("LiabilitiesCurrent",),
+        (("LiabilitiesCurrent",),),
         "instant",
     ),
-    (r"^total assets$|^total assets\b", "total assets", ("Assets",), "instant"),
+    (r"^total assets$|^total assets\b", "total assets", (("Assets",),), "instant"),
     (
         r"^(?:total )?(?:net )?(?:revenues?|net sales)$",
         "total revenue",
-        ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"),
+        sec_items.REVENUE,
         "duration",
     ),
 )
@@ -143,7 +145,7 @@ class CrossCheck:
         return not self.mismatches
 
 
-def _item(label: str) -> tuple[str, tuple[str, ...], str] | None:
+def _item(label: str) -> tuple[str, Tags, Kind] | None:
     # "Total revenue, fiscal year 2025" -> "total revenue": the model writes the
     # year as "FY2025", "fiscal year 2025" or "fiscal 2025"; only the item counts.
     name = _PERIOD_WORDS.sub("", _YEAR.sub("", label)).strip(" ,:-").lower()
@@ -196,10 +198,6 @@ def figures(answer: str) -> list[tuple[Figure | None, str]]:
     ]
 
 
-def _days(start: str, end: str) -> int:
-    return (date.fromisoformat(end) - date.fromisoformat(start)).days
-
-
 def reported(facts: dict[str, Any], item: str, year: int) -> tuple[float, ...]:
     """Every value the company filed in a 10-K for this item and fiscal year
     (labelled as in the rest of the app, finsight.fiscal)."""
@@ -207,18 +205,16 @@ def reported(facts: dict[str, Any], item: str, year: int) -> tuple[float, ...]:
     if entry is None:
         return ()
     _, _, tags, kind = entry
-    us_gaap: dict[str, Any] = facts.get("facts", {}).get("us-gaap", {})
-    values: set[float] = set()
-    for tag in tags:
-        for r in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
-            if r.get("form") != "10-K" or not r.get("end") or fiscal_year_of(r["end"]) != year:
-                continue
-            if kind == "duration" and (
-                not r.get("start") or not 350 <= _days(r["start"], r["end"]) <= 380
-            ):
-                continue
-            values.add(abs(float(r["val"])))
-    return tuple(sorted(values))
+    return tuple(
+        sorted(
+            {
+                abs(value)
+                for r in sec_items.annual(facts, tags, kind)
+                if r.year == year
+                for value in r.accepted
+            }
+        )
+    )
 
 
 def cross_check(answer: str, facts: dict[str, Any]) -> CrossCheck:

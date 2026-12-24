@@ -25,11 +25,10 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any, Protocol
 
+from finsight import sec_items
 from finsight.data.sft_v2 import METRICS, Metric
-from finsight.fiscal import fiscal_year_of
 from finsight.rag.retriever import detect_tickers
 from finsight.schemas import SeriesInfo, SeriesPoint
 
@@ -105,43 +104,28 @@ def detect_metric(question: str) -> str | None:
     return None
 
 
-def _days(start: str, end: str) -> int:
-    return (date.fromisoformat(end) - date.fromisoformat(start)).days
-
-
 def annual_values(facts: dict[str, Any], metric: Metric, start: int, end: int) -> list[SeriesPoint]:
     """One point per fiscal year: the value as first reported in a 10-K."""
-    us_gaap: dict[str, Any] = facts.get("facts", {}).get("us-gaap", {})
     cik = int(facts.get("cik", 0))
+    first: dict[int, sec_items.Reported] = {}
+    for r in sec_items.annual(facts, metric.tags, metric.kind):
+        if r.year not in first or r.filed < first[r.year].filed:
+            first[r.year] = r
     points = []
     for year in range(start, end + 1):
-        best: dict[str, Any] | None = None
-        # Companies change tags over the years (Revenues -> RevenueFromContract...):
-        # the first tag with a value for this year wins.
-        for tag in metric.tags:
-            for r in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
-                if r.get("form") != "10-K" or not r.get("end") or fiscal_year_of(r["end"]) != year:
-                    continue
-                if metric.kind == "duration" and (
-                    not r.get("start") or not 350 <= _days(r["start"], r["end"]) <= 380
-                ):
-                    continue
-                if best is None or str(r.get("filed", "")) < str(best.get("filed", "")):
-                    best = r
-            if best is not None:
-                break
+        best = first.get(year)
         if best is None:
             points.append(SeriesPoint(fiscal_year=year, value_usd=None))
             continue
-        accession = str(best.get("accn", ""))
+        folder = best.accession.replace("-", "")
         points.append(
             SeriesPoint(
                 fiscal_year=year,
-                value_usd=float(best["val"]),
-                period_end=str(best.get("end")),
-                filed=str(best.get("filed")),
-                filing_url=FILING_FOLDER.format(cik=cik, accession=accession.replace("-", ""))
-                if accession and cik
+                value_usd=best.value,
+                period_end=best.period_end,
+                filed=best.filed,
+                filing_url=FILING_FOLDER.format(cik=cik, accession=folder)
+                if folder and cik
                 else None,
             )
         )
