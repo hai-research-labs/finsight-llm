@@ -33,7 +33,11 @@ GLOSSARY: dict[str, str] = {
     r"income statement|statement of income|statements? of operations|\bp&l\b": (
         "consolidated statements of operations income net revenue"
     ),
-    r"ebitda|operating margin|operating income": "operating income depreciation and amortization",
+    r"ebitda": "operating income depreciation and amortization",
+    # A margin needs its numerator and the revenue it is divided by, both rows of
+    # the income statement ("Apple's operating margin": operating income / net sales).
+    r"operating margin|operating income": "operating income total net sales revenue",
+    r"net (?:profit )?margin|profit margin": "net income total net sales revenue",
     r"\bppn?e\b|pp&e|fixed assets?": "property plant and equipment net",
     r"inventor|\bdio\b": "inventories cost of sales",
     r"\bdpo\b|days payable": "accounts payable cost of sales",
