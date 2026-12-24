@@ -16,7 +16,7 @@
 set -euo pipefail
 DIR=/home/ubuntu/hai-lab
 IMAGE=ghcr.io/hai-research-labs/finsight-llm
-RAW=https://raw.githubusercontent.com/hai-research-labs/finsight-llm
+RAW=https://raw.githubusercontent.com/hai-research-labs/finwren
 cd "$DIR"
 exec 9> "$DIR/.release.lock"
 flock -n 9 || exit 0 # a release is already running

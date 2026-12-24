@@ -62,13 +62,14 @@ def build(
     service: Callable[[], AnswerService],
     ask: Callable[[AskRequest, str], Awaitable[AskResponse]],
     allow: Callable[[str, Action], bool],
+    name: str = "finwren",
 ) -> tuple[MCPServer, Route]:
     """The MCP server and the /mcp route for the web app.
 
     ask(request, client) answers through the app's queue and raises ToolRefused
     when the line is full; allow(client, action) applies the app's rate limit."""
     server = MCPServer(
-        name="finsight",
+        name=name,
         version=__version__,
         instructions=(
             "Tools over SEC 10-K annual reports of US companies. Call list_library first "

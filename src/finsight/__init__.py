@@ -1,4 +1,4 @@
-"""finsight-llm: grounded Q&A over SEC 10-K filings."""
+"""finWren: grounded Q&A over SEC 10-K filings."""
 
 from importlib.metadata import version
 
