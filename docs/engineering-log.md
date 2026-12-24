@@ -4,6 +4,19 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · The site answers at finwren.yogasuhas.com too
+
+**Change.** Caddy serves each site under two addresses, `finwren` and the first one, `finsight`, so links and MCP clients that
+use the old address keep working. The addresses are no longer written in the Caddyfile and the workflows: the server reads
+`SITE_HOSTS` and `STAGING_HOSTS` (defaults in `compose.yml`), and GitHub Actions reads the repository variables `SITE_URL` and
+`STAGING_URL`. A new address therefore needs a DNS record and settings, and no change of code.
+**Safer release.** `release.sh` checks the new Caddyfile before it switches anything, and a failed release now also puts back
+the previous Caddyfile and `compose.yml`. Before, an invalid Caddyfile would have stopped the script halfway, without a rollback.
+**When it takes effect.** The Caddyfile and `compose.yml` reach the server with the next live release. The pages and the release
+checks use the old address until the new one has been checked; then `FINSIGHT_SITE_URL` and the two variables are set.
+**Test.** `caddy adapt` on the file: each address leads to its own app, and staging stays closed to search engines.
+`release.sh` with stand-ins for docker and curl: a good release, an invalid Caddyfile and an unhealthy app.
+
 ## 2026-12-24 · The product is named finWren, and the name is one setting
 
 **Change.** finsight-llm is now finWren, and the repository is `hai-research-labs/finwren`. The pages, the API and the MCP server

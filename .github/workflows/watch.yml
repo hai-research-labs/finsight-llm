@@ -19,7 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        url: ["https://finsight.yogasuhas.com", "https://staging.finsight.yogasuhas.com"]
+        url:
+          - ${{ vars.SITE_URL || 'https://finsight.yogasuhas.com' }}
+          - ${{ vars.STAGING_URL || 'https://staging.finsight.yogasuhas.com' }}
     steps:
       - name: Health and disk
         env:

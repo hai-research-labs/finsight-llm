@@ -8,6 +8,12 @@ services:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
+    environment:
+      # The site's addresses, first the new one, then the one it started with. To change
+      # them, set SITE_HOSTS and STAGING_HOSTS in .env on the server, after adding the
+      # DNS record; release.sh keeps lines of .env that it does not write itself.
+      SITE_HOSTS: ${SITE_HOSTS:-finwren.yogasuhas.com, finsight.yogasuhas.com}
+      STAGING_HOSTS: ${STAGING_HOSTS:-staging.finwren.yogasuhas.com, staging.finsight.yogasuhas.com}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
