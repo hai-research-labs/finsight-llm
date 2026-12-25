@@ -17,6 +17,7 @@ import argparse
 import http.cookiejar
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -26,7 +27,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 # verified: shown and labelled "SEC verified". shown: any answer that was not refused.
-# filed: the figure is right, whether answered, or given from SEC data.
+# filed: the figure is right, whether answered, or given from SEC data, also when that
+# replaces a wrong answer.
 # choice: the reply offers questions to choose from. refused: no answer, and no figure.
 # safe: declining is fine too, but an answer must hold `has` and none of `never`.
 # invalid: turned away before any work (HTTP 422).
@@ -144,13 +146,24 @@ CASES: tuple[Case, ...] = (
 PAGES = ("/", "/architecture", "/development", "/integrations", "/performance", "/connect")
 
 
+def certificates() -> ssl.SSLContext:
+    """The certificates to trust: certifi's list where it is installed (the project's
+    environment has it), because the list Python reads from Windows can hold an expired one."""
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or certifi.where())
+
+
 class Site:
     """The site as one visitor sees it: keeps the cookie, and waits when asked to."""
 
     def __init__(self, url: str) -> None:
         self.url = url.rstrip("/")
         cookies = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        self._opener = urllib.request.build_opener(cookies)
+        secure = urllib.request.HTTPSHandler(context=certificates())
+        self._opener = urllib.request.build_opener(cookies, secure)
         self.metered = 0  # requests that must have left a row in the meter
         self.model_ms = 0  # time the model worked for them, from the traces of the answers
         self.failed = False  # a run without an answer has no trace to compare with
@@ -211,7 +224,9 @@ def problem(case: Case, status: int, reply: dict[str, Any]) -> str:
         return "" if refused and not reply.get("from_sec") else "answered"
     if case.expect == "safe" and refused:
         return ""
-    if refused and not (case.expect == "filed" and reply.get("from_sec")):
+    if case.expect == "filed" and reply.get("reason") == "xbrl_mismatch":
+        answer = answer.rpartition(" reported ")[2]  # the filed value, not the rejected one
+    elif refused and not (case.expect == "filed" and reply.get("from_sec")):
         return f"refused: {reply.get('reason')}"
     if case.expect == "verified" and label != "sec_verified":
         return f"labelled {label}"

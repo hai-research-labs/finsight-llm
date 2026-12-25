@@ -22,10 +22,20 @@ import operator
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from string import ascii_uppercase
+
+from finsight.checks.units import SCALES, has_other_unit, written_unit
 
 _INPUT_RE = re.compile(
     r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?P<value>.+?)\s*"
     r"\[(?P<src>Source\s+\d+(?:\s*,\s*(?:Source\s+)?\d+)*)\]\s*$",
+    re.MULTILINE,
+)
+# The same line without its letter: "Net income, FY2026: $10,088 million [Source 2]".
+_UNNAMED_INPUT_RE = re.compile(
+    r"^[ \t]*(?!(?:Inputs|Formula|Answer)\s*:)(?P<label>[A-Za-z][^:=\[\n]*):"
+    r"\s*(?P<value>[^\[\n]*\d[^\[\n]*?)\s*"
+    r"\[(?P<src>Source\s+\d+(?:\s*,\s*(?:Source\s+)?\d+)*)\][ \t]*$",
     re.MULTILINE,
 )
 _FORMULA_RE = re.compile(r"^\s*Formula:\s*(?P<f>.+?)\s*$", re.MULTILINE)
@@ -116,7 +126,7 @@ def parse(answer: str) -> Calculation | None:
         return None
     operands = tuple(
         _operand(m.group(1), m.group("value"), m.group("src")) for m in _INPUT_RE.finditer(answer)
-    )
+    ) or _unnamed_operands(answer[: formula.start()])
     for op in operands:
         if _ARITHMETIC_RE.search(op.text):
             raise CalculationError(f"input {op.name} is not a single figure: {op.text!r}")
@@ -130,15 +140,32 @@ def parse(answer: str) -> Calculation | None:
     return Calculation(operands, expression, final.group("a") if final else None)
 
 
+def _unnamed_operands(inputs: str) -> tuple[Operand, ...]:
+    """Inputs written without "A =", "B =": they are named in their order."""
+    return tuple(
+        _operand(name, f"{m.group('label')}: {m.group('value')}", m.group("src"))
+        for name, m in zip(ascii_uppercase, _UNNAMED_INPUT_RE.finditer(inputs), strict=False)
+    )
+
+
 def _labels_to_names(formula: str, operands: Sequence[Operand]) -> str:
     """'Net income / Revenue * 100' -> 'A / B * 100' when A and B are labelled
-    'Net income, 2026' and 'Revenue, 2026'. Longest labels first."""
+    'Net income, 2026' and 'Revenue, 2026'. Longest labels first. An item that two inputs
+    share ('Revenue' of 2025 and of 2026) stands for neither unless its year is written."""
     names = {op.name for op in operands}
-    items = {op.label.split(",")[0].strip(): op.name for op in operands if op.label}
-    for item in sorted(items, key=len, reverse=True):
-        if item and item not in names:
-            pattern = rf"(?<!\w){re.escape(item)}(?!\w)"
-            formula = re.sub(pattern, items[item], formula, flags=re.IGNORECASE)
+    written: dict[str, set[str]] = {}
+    for op in operands:
+        for text in {op.label.strip().lower(), op.label.split(",")[0].strip().lower()}:
+            written.setdefault(text, set()).add(op.name)
+    for text in sorted(written, key=len, reverse=True):
+        if not text or text in {name.lower() for name in names}:
+            continue
+        pattern = rf"(?<!\w){re.escape(text)}(?!\w)"
+        if len(written[text]) > 1:
+            if re.search(pattern, formula, re.IGNORECASE):
+                raise CalculationError(f"{text!r} in the formula can be more than one input")
+            continue
+        formula = re.sub(pattern, next(iter(written[text])), formula, flags=re.IGNORECASE)
     return formula
 
 
@@ -214,6 +241,45 @@ def _as_percent(calc: Calculation) -> Calculation:
     return replace(calc, formula=f"{formula} * 100")
 
 
+def _values(calc: Calculation) -> dict[str, float]:
+    """The inputs as numbers that can be calculated with: "$300 million" and "$1.2 billion"
+    become 300 and 1200. Amounts are brought to the unit of the answer, or for a ratio to any
+    one unit. When that is not clear, there is no result, because it could be 1,000 times off."""
+    values = {o.name: o.value for o in calc.operands}
+    used = [o for o in calc.operands if re.search(rf"\b{re.escape(o.name)}\b", calc.formula)]
+    if any(has_other_unit(o.text) for o in used):
+        raise CalculationError("an input has a unit that is not read")
+    units = {o.name: unit for o in used if (unit := written_unit(o.text))}
+    if not units:
+        return values
+    bare = (o for o in used if o.name not in units and "$" in o.text)
+    if any("per share" not in f"{o.label} {o.text}".lower() for o in bare):
+        raise CalculationError("one amount has a unit and another has none")
+    target = written_unit(calc.model_answer or "")
+    mixed = len(set(units.values())) > 1
+    if not mixed and target in (None, *units.values()):
+        return values
+
+    def result(factor: float) -> float:
+        return evaluate(
+            calc.formula, {n: v * factor if n in units else v for n, v in values.items()}
+        )
+
+    once, twice = result(1), result(2)
+    ratio = math.isclose(once, twice, rel_tol=1e-9)
+    amount = math.isclose(2 * once, twice, rel_tol=1e-9)
+    if ratio and not mixed:
+        return values
+    converts = {1e3, 1e6, 1e9} & set(formula_literals(calc.formula))
+    if converts and not mixed:
+        return values  # the formula changes the unit itself: "(A - B) / 1000"
+    others = [o for o in used if o.name not in units and not _in_percent(o.text)]
+    if converts or (mixed and others) or not (ratio or (amount and target)):
+        raise CalculationError("the inputs are in different units")
+    common = SCALES[target] if amount and target else 1.0
+    return {n: v * SCALES[units[n]] / common if n in units else v for n, v in values.items()}
+
+
 def _digits(text: str) -> str:
     return re.sub(r"[^\d.]", "", text).rstrip(".")
 
@@ -271,7 +337,7 @@ def check(answer: str, sources: Sequence[str]) -> Checked | None:
     if calc is None:
         return None
     calc = _as_percent(calc)
-    value = evaluate(calc.formula, {o.name: o.value for o in calc.operands})
+    value = evaluate(calc.formula, _values(calc))
     shown = format_result(calc, value)
     model_number = _NUMBER_RE.search(calc.model_answer or "")
     model_right = model_number is not None and _digits(model_number.group(0)) == _digits(shown)

@@ -209,3 +209,103 @@ def test_a_calculation_cut_off_before_its_result_is_not_an_answer() -> None:
     with pytest.raises(CalculationError, match="not finished"):
         parse(cut)
     assert parse("Inputs:\nNet income: $5 million [Source 1]\nAnswer: $5 million") is None
+
+
+def _calculation(inputs: str, formula: str, answer: str) -> str:
+    return f"Inputs:\n{inputs}\nFormula: {formula}\nAnswer: {answer} [Source 1]"
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "formula", "answer", "shown"),
+    [
+        # A ratio does not depend on the unit, once both inputs have the same one.
+        ("$300 million", "$1.2 billion", "A / B * 100", "25.0%", "25.0%"),
+        ("$300 million", "$1.2 billion", "A / B", "25%", "25.0%"),
+        ("$9,774.0 million", "$745,964 thousand", "A / B", "13.10", "13.10"),
+        ("$(300) million", "$1.2 billion", "A / B * 100", "-25.0%", "-25.0%"),
+        ("$4,997 million", "15,408 thousand shares", "A / B", "$324.31", "$324.31"),
+        # An amount is given in the unit the model wrote after its answer.
+        ("$300 million", "$1.2 billion", "A + B", "$1,500 million", "$1,500 million"),
+        ("$300 million", "$1.2 billion", "A + B", "$1.5 billion", "$1.5 billion"),
+        ("$24,873 million", "$16,135 million", "A - B", "$8.74 billion", "$8.74 billion"),
+        ("$24,873 million", "21%", "A * B / 100", "$5.22 billion", "$5.22 billion"),
+        # The formula changes the unit itself, or no unit is written: left as it is.
+        ("$24,873 million", "$16,135 million", "(A - B) / 1000", "$8.74 billion", "$8.74 billion"),
+        ("$4,997 million", "15,408 million shares", "A / B", "$0.32", "$0.32"),
+        ("$4,997 million", "2,000 shares", "A / B", "$2.50 million", "$2.50 million"),
+        ("$4,997 million", "$2.50 per share", "A / B", "1,999 million", "1,999 million"),
+    ],
+)
+def test_inputs_are_brought_to_one_unit(
+    a: str, b: str, formula: str, answer: str, shown: str
+) -> None:
+    text = _calculation(f"A = {a} [Source 1]\nB = {b} [Source 1]", formula, answer)
+    result = check(text, [f"{a} {b}"])
+    assert result is not None and result.ungrounded == ()
+    assert rewrite(text, result).endswith(f"Answer: {shown} [Source 1]")
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "formula", "answer"),
+    [
+        ("$300 million", "$1.2 billion", "A + B", "1,500"),  # an answer in which unit?
+        ("$300 million", "$1.2 billion", "A + B / 1000", "$1.5 billion"),
+        ("$300 million", "$1.2 billion", "A * B", "$360 million"),
+        ("$300 million", "1,200", "A + B", "$1.5 billion"),  # the second input has no unit
+        ("$300 million", "$1.2", "A / B * 100", "25.0%"),
+        ("$300 million", "$1.2 trillion", "A / B * 100", "0.0%"),
+        ("$300 million", "$1.2B", "A / B * 100", "25.0%"),
+        ("$300M", "$1.2B", "A / B * 100", "25.0%"),
+        ("300 million", "1.2 bn", "A / B * 100", "25.0%"),
+    ],
+)
+def test_no_result_when_the_unit_is_not_clear(a: str, b: str, formula: str, answer: str) -> None:
+    text = _calculation(f"A = {a} [Source 1]\nB = {b} [Source 1]", formula, answer)
+    with pytest.raises(CalculationError, match="unit"):
+        check(text, [])
+
+
+def test_an_input_the_formula_does_not_use_has_no_say_in_the_unit() -> None:
+    inputs = "A = $5,430,629 thousand [Source 1]\nB = $7,054.2 million [Source 1]"
+    result = check(_calculation(inputs, "A / 1000", "$5,431 million"), [])
+    assert result is not None and result.answer == "5,431"
+
+
+def test_inputs_without_letters() -> None:
+    text = _calculation(
+        "Net income, FY2026: $10,088 million [Source 1]\n"
+        "Net income per share, FY2026: $12.50 [Source 1]\n"
+        "Total revenue, FY2026: $34,446 million [Source 1]",
+        "Net income / Total revenue * 100",
+        "29.2%",
+    )
+    result = check(text, ["10,088 | 12.50 | 34,446"])
+    assert result is not None
+    assert [o.label for o in result.calculation.operands] == [
+        "Net income, FY2026",
+        "Net income per share, FY2026",
+        "Total revenue, FY2026",
+    ]
+    assert result.calculation.formula == "A / C * 100"
+    assert (result.answer, result.ungrounded) == ("29.3%", ())
+    wrong = check(text, ["10,088 | 12.50 | 34,447"])  # they must be in the source as well
+    assert wrong is not None and [o.name for o in wrong.ungrounded] == ["C"]
+
+
+@pytest.mark.parametrize("letters", [("A = ", "B = "), ("", "")])
+def test_one_item_of_two_years_needs_its_year_in_the_formula(letters: tuple[str, str]) -> None:
+    a, b = letters
+    inputs = (
+        f"{a}Revenue, FY2026: $120 million [Source 1]\n{b}Revenue, FY2025: $100 million [Source 1]"
+    )
+    growth = "(Revenue, FY2026 - Revenue, FY2025) / Revenue, FY2025 * 100"
+    result = check(_calculation(inputs, growth, "20.0%"), ["120 | 100"])
+    assert result is not None and result.answer == "20.0%"
+    with pytest.raises(CalculationError, match="more than one input"):
+        check(_calculation(inputs, "(Revenue - Revenue) / Revenue * 100", "20.0%"), [])
+
+
+def test_a_name_that_is_only_part_of_an_input_is_not_read() -> None:
+    inputs = "Net income, FY2026: $88 million [Source 1]\nRevenue, FY2026: $340 million [Source 1]"
+    with pytest.raises(CalculationError):
+        check(_calculation(inputs, "Net income per share / Revenue", "0.26"), [])

@@ -9,6 +9,25 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · The calculator ignored units, and inputs without letters
+
+**Found by.** An outside review that called the number checks brittle, tried out on made-up and on saved answers.
+**Units** ([#104](https://github.com/hai-research-labs/finwren/issues/104)). The calculator read only the digits of an input. "$300 million" divided by
+"$1.2 billion" gave 25,000.0% instead of 25.0%, and this was shown, because both inputs are in the report. In a saved FinanceBench answer, inputs in
+millions and a result in billions gave "$8,738.00 billion"; the comparison with SEC data stopped that one. Inputs are now brought to one unit, and an
+amount to the unit written after the answer. When the unit is not clear, or one dollar amount has a
+unit and another has none, or a unit is written short ("$1.2B"), there is no result.
+**Letters** ([#105](https://github.com/hai-research-labs/finwren/issues/105)). The model is asked to write "A = Net income, FY2026: $10,088 million", but
+sometimes leaves out "A = ". Its calculation was then withheld. Such inputs are now read and checked like the others. An item that two inputs share, such as
+the revenue of two years, must be written with its year in the formula. Before, the last one was taken for both.
+**Effect** on the saved answers of the released model to the held-out questions: 32 were withheld as bad calculations, and 29 of these can now be read. 25
+have the right result and 4 a wrong one. The comparison with SEC data withholds all 4, and 1 of the 25, whose capital expenditure is not the filed one.
+This holds only while the SEC's data can be reached; without it the 4 would be shown as "not SEC verified". All 29 are ratios or differences that the entry
+below now answers from SEC data first, so the change matters for questions which that does not read.
+**User tests.** On Windows, Python can find an expired certificate in the system's list and refuse a valid site; the script now uses certifi's list where it is
+installed. A wrong answer that is withheld and replaced by the filed value, as for Boeing's loss of 2022, counts as right.
+**Tests.** `test_calculator.py`, `test_user_tests.py`.
+
 ## 2026-12-25 · Ratios are calculated from SEC data
 
 **Problem.** A ratio such as inventory turnover needs three figures from two statements. The search missed one of them, or the model took one from the
