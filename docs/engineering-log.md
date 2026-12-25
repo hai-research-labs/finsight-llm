@@ -9,6 +9,17 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · A table over several years could show another item than asked
+
+**Symptom.** Found while testing the change below. "MGM's casino revenue from 2018 to 2022" gave MGM's total revenue, and "Apple's cost of sales from
+2018 to 2022" gave Apple's sales, both labelled "SEC verified". The title named the item shown, but the label promised more.
+**Cause.** The table looked for a word such as "sales" anywhere in the question. The cross-check of single answers has read questions strictly since
+2026-12-25 (the company, the years and empty words are removed, and the rest must be the item's name), but the table kept its own, older word list.
+**Fix.** The table now uses the same strict reading, and the second word list is deleted. Words that ask for a table or a look over time ("show me how
+revenue developed") are allowed. When the item is not certain, the question goes to the report text, like any other.
+**Also.** "Apple R&D" was not recognized without a further word; now it is.
+**Tests.** `test_series.py`: 12 questions that are a standard item and 10 that are not. Two questions in `scripts/user_tests.py`.
+
 ## 2026-12-25 · Figures of a year nobody asked about
 
 **Symptom.** "What was MGM Resorts International's total revenue in fiscal 2001 ans 2022?", asked on staging, was answered with 2022 and 2021.

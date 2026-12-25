@@ -79,11 +79,13 @@ CASES: tuple[Case, ...] = (
         "13,127",
         never=("9,680",),
     ),
+    Case("calculation", "Apple's cost of sales from 2018 to 2022", "verified", "163,756"),
     # --- The report is missing, or the question means something else than it seems to.
     Case("trap", "What was Netflix's revenue in 2024?", "filed", "39,001"),
     Case("trap", "Best Buy net profit margin 2024", "safe", never=("3.4%", "3.1%")),
     Case("trap", "What was Amazon's US net income in 2017?", "safe", never=("3,033",)),
     Case("trap", "What were Amazon's unit sales in 2017?", "safe", not_verified=True),
+    Case("trap", "MGM's casino revenue from 2018 to 2022", "safe", not_verified=True),
     Case("trap", "How did Amazon make its revenue in 2017?", "safe", not_verified=True),
     Case("trap", "How many of Boeing's 1200 in backlog were cancelled in 2022?", "safe"),
     Case("trap", "What was Oracle's revenue in 2022?", "refused"),
