@@ -61,8 +61,7 @@ packages = ["src/finsight"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "scripts", "eda"]
-extend-exclude = ["data", "models"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = [
@@ -80,7 +79,7 @@ select = [
 python_version = "3.12"
 strict = true
 mypy_path = "src"
-files = ["src", "tests", "scripts", "eda"]
+files = ["src", "tests", "scripts"]
 
 [[tool.mypy.overrides]]
 module = [

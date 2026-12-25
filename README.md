@@ -127,8 +127,8 @@ Training is a separate uv project (`training/`, CUDA, unsloth), so GPU packages 
 serving environment.
 
 ```bash
-uv run python scripts/build_sft_v2.py                 # training corpus: 10-Ks and XBRL of 51 companies
-uv run python scripts/build_sft_sw.py                 # 1,375 show-your-work examples, each checked by the calculator
+uv run python scripts/build_sft_corpus.py             # training corpus: 10-Ks and XBRL of 51 companies
+uv run python scripts/build_sft_show_work.py          # 1,375 show-your-work examples, each checked by the calculator
 uv run --project training python training/train_gemma4.py --check-template   # train/serve prompt parity
 uv run --project training python training/train_gemma4.py                    # LoRA r=16, 2 epochs
 uv run --project training python training/export_gemma4.py                   # merge, then GGUF Q4_K_M
@@ -145,7 +145,14 @@ image and the published model and index keep that name.
 
 | Path | Contents |
 |---|---|
-| `src/finsight/` | the service: search (`rag/`), answer pipeline (`service.py`), checks (`guardrails.py`, `calculator.py`, `xbrl_check.py`), API and pages (`api.py`, `static/`), MCP (`mcp_server.py`, `mcp_http.py`) |
+| `src/finsight/` | the app: answer pipeline (`service.py`), API and pages (`api.py`, `static/`), MCP (`mcp_server.py`, `mcp_http.py`), settings (`config.py`) |
+| `src/finsight/rag/` | search: splitting reports into passages, the index, and which passages a question gets |
+| `src/finsight/sec/` | SEC data: downloads, reported totals, multi-year tables and the figure check |
+| `src/finsight/checks/` | checks around an answer: guardrails, recomputed arithmetic, units |
+| `src/finsight/ops/` | running the service: limits, metering, storage, traces |
+| `src/finsight/evals/` | test sets, scoring and comparisons; not used by the running app |
+| `src/finsight/data/` | training data |
+| `tests/unit/` | one test file per module, in the same folders |
 | `scripts/` | data, index, evaluation and release scripts |
 | `training/` | fine-tuning and export |
 | `deploy/hai-lab/` | Compose file, Caddy configuration and release script of the server |

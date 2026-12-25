@@ -34,7 +34,7 @@ class Citation(BaseModel):
 
 
 class CalculationInfo(BaseModel):
-    """Set when the answer was computed by finsight.calculator."""
+    """Set when the answer was computed by finsight.checks.calculator."""
 
     inputs: dict[str, str]  # {"A": "$391,035 million [Source 1]"}
     formula: str  # "(A - B) / B * 100"
@@ -52,7 +52,7 @@ class SeriesPoint(BaseModel):
 
 
 class SeriesInfo(BaseModel):
-    """Set when a multi-year question was answered from SEC XBRL data (finsight.series)."""
+    """Set when a multi-year question was answered from SEC XBRL data (finsight.sec.series)."""
 
     ticker: str
     company: str

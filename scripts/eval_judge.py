@@ -5,10 +5,10 @@
     uv run --group judge python scripts/eval_judge.py rag-search-v2 --judge gemma4:e4b
 
 Reads data/eval/<run>/predictions.jsonl (scripts/evaluate.py) and scores the
-FinanceBench questions whose answer is text or a judgment (finsight.judge):
+FinanceBench questions whose answer is text or a judgment (finsight.evals.judge):
 faithfulness to the passages the model was given, and accuracy against the
 reference answer. The passages are found again with the current search, so
-run this with the same FINSIGHT_SEARCH_PROFILE as the run; for an oracle run
+run this on the same version of the code as the run; for an oracle run
 they are FinanceBench's evidence pages, as in evaluate.py.
 
 Writes data/eval/<run>/judge.jsonl and judge_summary.json. The judge is a
@@ -25,7 +25,7 @@ import os
 from typing import Any
 
 from finsight.data import load_financebench
-from finsight.judge import Item, judge, record, select, summarize
+from finsight.evals.judge import Item, judge, record, select, summarize
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 
 

@@ -1,6 +1,6 @@
 """Download 10-Ks + XBRL company facts for a list of tickers and index the chunks.
 
-Used by the SFT data builder (scripts/build_sft_v2.py) and the held-out test set
+Used by the SFT data builder (scripts/build_sft_corpus.py) and the held-out test set
 (scripts/build_heldout.py), each into its own work directory, so neither touches
 the serving library. Layout of `work_dir`:
 
@@ -15,9 +15,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from finsight.rag.edgar import EdgarClient, EdgarError
 from finsight.rag.index import Chunk, FastEmbedder, HybridIndex
 from finsight.rag.parse import chunk_text, html_to_text, split_sections
+from finsight.sec.edgar import EdgarClient, EdgarError
 
 
 def download_corpus(

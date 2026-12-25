@@ -3,7 +3,7 @@
     uv run python scripts/model_report.py llama32-3b qwen35-4b gemma4-e4b
 
 The first model is the baseline. Reads ``data/eval/<model>-<suite>/`` runs
-(see finsight.comparison), prints a Markdown table and writes it plus the raw
+(see finsight.evals.comparison), prints a Markdown table and writes it plus the raw
 numbers to ``data/eval/model-comparison.{md,json}`` for the website and the
 engineering log, so no number is copied by hand.
 """
@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from finsight.comparison import compare, to_markdown
+from finsight.evals.comparison import compare, to_markdown
 from finsight.paths import DATA_DIR
 
 

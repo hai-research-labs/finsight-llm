@@ -17,7 +17,7 @@ import argparse
 import json
 from typing import Any
 
-from finsight.evaluation import mcnemar_p
+from finsight.evals.scoring import mcnemar_p
 from finsight.paths import DATA_DIR
 
 

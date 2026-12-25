@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from functools import lru_cache
 from typing import Any, Protocol
 
 from finsight.rag.index import Hit, HybridIndex
@@ -108,33 +109,37 @@ _SHORT_WORDS_TEXT = """
 _SHORT_WORDS = frozenset(_SHORT_WORDS_TEXT.split())
 
 
+@lru_cache(maxsize=4096)
+def _mention(ticker: str, company: str) -> re.Pattern[str]:
+    """Matches the ways a question can name the company: its symbol in capitals, or in
+    any case when it has 3+ letters and is not an ordinary word ("nflx", "awk" yes;
+    "cost", "cat" no: those tickers are also words), its name, or an alias. Also the plural
+    or possessive without an apostrophe: "apples risk factors"."""
+    low = ticker.lower()
+    loose = [re.escape(v) for v in name_variants(ticker, company)]
+    if len(low) >= 3 and low.isalpha() and low not in _WORD_TICKERS and low not in _SHORT_WORDS:
+        loose.append(re.escape(low))
+    names = "|".join(sorted(loose, key=len, reverse=True))
+    symbol = rf"(?<![A-Za-z]){re.escape(ticker)}(?:'s)?(?![A-Za-z])"
+    if not names:
+        return re.compile(symbol)
+    return re.compile(rf"(?i:(?<![a-z0-9])(?:{names})(?:'?s'?)?(?![a-z0-9]))|{symbol}")
+
+
+def without_names(question: str, tickers: Iterable[str], companies: dict[str, str]) -> str:
+    """The question without the names of the companies it asks about. The search already
+    looks only in their filings, where the name says nothing about which passage holds
+    the answer: it favours the passages that repeat it (the cover page, legal notes)."""
+    out = question
+    for ticker in tickers:
+        if ticker in companies:
+            out = _mention(ticker, companies[ticker]).sub(" ", out)
+    return out if re.search(r"[A-Za-z]{2}", out) else question
+
+
 def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
-    """Tickers whose symbol, name or alias appear in the question. A symbol counts as
-    a word in capitals ("NFLX"), or in any case when it has 3+ letters and is not an
-    ordinary word ("nflx", "awk" yes; "cost", "cat" no: those tickers are also words)."""
-    found = []
-    lowered = question.lower()
-    for ticker, company in companies.items():
-        if re.search(rf"(?<![A-Za-z]){re.escape(ticker)}(?![A-Za-z])", question):
-            found.append(ticker)
-            continue
-        low = ticker.lower()
-        if (
-            len(low) >= 3
-            and low.isalpha()
-            and low not in _WORD_TICKERS
-            and low not in _SHORT_WORDS
-            and re.search(rf"(?<![a-z0-9]){low}(?:'?s)?(?![a-z0-9])", lowered)
-        ):
-            found.append(ticker)
-            continue
-        if any(
-            # Also plural / possessive without an apostrophe: "apples risk factors".
-            re.search(rf"(?<![a-z0-9]){re.escape(v)}(?:'?s'?)?(?![a-z0-9])", lowered)
-            for v in name_variants(ticker, company)
-        ):
-            found.append(ticker)
-    return found
+    """Tickers whose symbol, name or alias appear in the question (_mention)."""
+    return [t for t, company in companies.items() if _mention(t, company).search(question)]
 
 
 def detect_year(question: str) -> int | None:
@@ -181,7 +186,7 @@ class LibraryRetriever:
         reranker: Reranker | None = None,
         candidates: int = 30,
         rerank_mode: str = "fuse",
-        figure_dense_weight: float = 1.0,
+        figure_dense_weight: float = 0.0,
     ) -> None:
         self.index = index
         self.k = k
@@ -196,11 +201,8 @@ class LibraryRetriever:
         # Below this cosine similarity the best chunk is not about the question:
         # return nothing, and the service refuses instead of answering from noise.
         self.min_similarity = min_similarity
-        # Decides whether a question wants figures (and so the table boost); the
-        # search-quality harness swaps it to compare word lists.
-        self.wants_figures = wants_figures
-        self.expand_keywords = expand_keywords
-        # Dense-search weight for questions that want figures (Settings.figure_dense_weight).
+        # Weight of the meaning-based ranking for questions that want figures. 0 = keyword
+        # search alone, which finds more of them (docs/engineering-log.md, 2026-12-23).
         self.figure_dense_weight = figure_dense_weight
 
     def latest_year(self, ticker: str) -> int | None:
@@ -232,8 +234,8 @@ class LibraryRetriever:
         if year is None and latest_by_default and tickers and len(tickers) == 1:
             year = self.latest_year(tickers[0])
 
-        keywords = self.expand_keywords(question)
-        figures = self.wants_figures(question)
+        keywords = expand_keywords(without_names(question, tickers or (), self.index.companies))
+        figures = wants_figures(question)
         boost = self.table_boost if figures else 0.0
         w = self.figure_dense_weight
         weight: dict[str, Any] = {"dense_weight": w} if figures and w != 1.0 else {}
@@ -281,22 +283,3 @@ class LibraryRetriever:
         if not hits or max(h.dense for h in hits) < self.min_similarity:
             return []
         return [Passage(text=h.chunk.text, source=h.chunk.label, score=h.dense) for h in hits]
-
-
-def apply_profile(retriever: LibraryRetriever, profile: str) -> LibraryRetriever:
-    """Set how figure questions are searched (Settings.search_profile).
-
-    "v2": keyword search alone for questions that want figures, a wider list of
-    figure words (so "costco net income 2023" counts), and the title of the
-    statement each named line item is printed in added to the keywords. Measured
-    with scripts/eval_search.py (docs/engineering-log.md, 2026-12-23).
-    "v1": the earlier behaviour, kept for before/after comparisons."""
-    from finsight.rag.query import expand_keywords_statements, wants_figures_wide
-
-    if profile == "v2":
-        retriever.figure_dense_weight = 0.0
-        retriever.wants_figures = wants_figures_wide
-        retriever.expand_keywords = expand_keywords_statements
-    elif profile != "v1":
-        raise ValueError(f"unknown search profile {profile!r}")
-    return retriever

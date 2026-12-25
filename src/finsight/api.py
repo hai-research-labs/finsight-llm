@@ -21,14 +21,16 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
-from finsight import __version__, identity
+from finsight import __version__
 from finsight.brand import product_id, render
 from finsight.config import Settings, get_settings
-from finsight.identity import Identity, Tenant, load_secret
-from finsight.limits import GenerationGate, RateLimiter
 from finsight.llm import LLM, DecodingParams, build_llm
-from finsight.meter import Entry, Meter
-from finsight.metrics import Metrics
+from finsight.ops import identity
+from finsight.ops.identity import Identity, Tenant, load_secret
+from finsight.ops.limits import GenerationGate, RateLimiter
+from finsight.ops.meter import Entry, Meter
+from finsight.ops.metrics import Metrics
+from finsight.ops.storage import Store
 from finsight.schemas import AddCompanyRequest, AskRequest, AskResponse
 from finsight.service import (
     AnswerService,
@@ -37,14 +39,13 @@ from finsight.service import (
     StepCallback,
     library_contents,
 )
-from finsight.storage import Store
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
 
     from finsight.rag.live import CompanyLoader
     from finsight.rag.store import QdrantIndex
-    from finsight.series import SeriesLookup
+    from finsight.sec.series import SeriesLookup
 
 log = logging.getLogger("finsight")
 
@@ -66,7 +67,7 @@ def build_retriever(settings: Settings) -> Retriever:
         return NoRetriever()
     from finsight.rag.index import FastEmbedder, HybridIndex
     from finsight.rag.live import CompositeIndex
-    from finsight.rag.retriever import LibraryRetriever, apply_profile, make_reranker
+    from finsight.rag.retriever import LibraryRetriever, make_reranker
 
     index: CompositeIndex | QdrantIndex
     if settings.qdrant_url:
@@ -89,7 +90,7 @@ def build_retriever(settings: Settings) -> Retriever:
     reranker = make_reranker(settings.rerank_model)
     if reranker:
         log.info("reranker: %s over %d candidates", reranker.name, settings.rerank_candidates)
-    retriever = LibraryRetriever(
+    return LibraryRetriever(
         index,  # type: ignore[arg-type]
         k=settings.retrieval_k,
         min_similarity=settings.min_similarity,
@@ -97,7 +98,6 @@ def build_retriever(settings: Settings) -> Retriever:
         candidates=settings.rerank_candidates,
         rerank_mode=settings.rerank_mode,
     )
-    return apply_profile(retriever, settings.search_profile)
 
 
 # def build_retriever(settings: Settings) -> Retriever:
@@ -120,7 +120,7 @@ def build_loader(settings: Settings, retriever: Retriever) -> CompanyLoader | No
         # SEC rejects anonymous clients; say so at startup instead of failing every load.
         log.warning("adding companies by ticker: off (SEC_EDGAR_USER_AGENT needs an email)")
         return None
-    from finsight.rag.edgar import EdgarClient
+    from finsight.sec.edgar import EdgarClient
 
     user_agent = settings.sec_edgar_user_agent
     return CompanyLoader(
@@ -133,8 +133,8 @@ def build_series(settings: Settings, retriever: Retriever) -> SeriesLookup | Non
     if "@" not in settings.sec_edgar_user_agent:
         log.info("multi-year answers from SEC figures: off")
         return None
-    from finsight.rag.edgar import EdgarClient
-    from finsight.series import SeriesLookup
+    from finsight.sec.edgar import EdgarClient
+    from finsight.sec.series import SeriesLookup
 
     user_agent = settings.sec_edgar_user_agent
 
@@ -185,7 +185,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     if settings.otel_endpoint:
-        from finsight.tracing import setup_otel
+        from finsight.ops.tracing import setup_otel
 
         setup_otel(settings.otel_endpoint, version=__version__)
 
@@ -280,7 +280,7 @@ def create_app(
     @app.get("/stats")
     def stats() -> dict[str, object]:
         """Outcomes and latencies of the questions this server has received
-        (finsight.metrics). Shown on the status page; holds no question text."""
+        (finsight.ops.metrics). Shown on the status page; holds no question text."""
         return metrics.summary()
 
     @app.get("/site.css", include_in_schema=False)

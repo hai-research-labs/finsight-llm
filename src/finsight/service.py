@@ -16,8 +16,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
-from finsight import calculator
-from finsight.guardrails import (
+from finsight.checks import calculator
+from finsight.checks.guardrails import (
     PASS,
     Reason,
     Verdict,
@@ -26,9 +26,11 @@ from finsight.guardrails import (
     check_output,
     cited_sources,
 )
+from finsight.checks.units import in_asked_unit
 from finsight.llm import LLM, DecodingParams
-from finsight.normalize import clarify_margin, correct_spelling, name_words
+from finsight.ops.tracing import Tracer
 from finsight.prompts import AnswerFormat, build_messages
+from finsight.rag.normalize import clarify_margin, correct_spelling, name_words
 from finsight.schemas import (
     AskRequest,
     AskResponse,
@@ -37,11 +39,9 @@ from finsight.schemas import (
     Filters,
     TracePassage,
 )
-from finsight.tracing import Tracer
-from finsight.units import in_asked_unit
 
 if TYPE_CHECKING:
-    from finsight.series import SeriesLookup
+    from finsight.sec.series import SeriesLookup
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ class AnswerService:
     # Multi-year questions answered from SEC XBRL data (None = off; they are declined).
     series: SeriesLookup | None = None
     # Check each standard figure of an answer against the company's SEC XBRL
-    # data before it is shown (finsight.xbrl_check). Needs `series` for SEC access.
+    # data before it is shown (finsight.sec.xbrl_check). Needs `series` for SEC access.
     xbrl_check: bool = False
     # Answer range questions from `series` (off in evaluation runs that use
     # `series` only for the cross-check, so the two effects are measured apart).
@@ -130,7 +130,7 @@ class AnswerService:
     def _answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question. `on_step(key, text)` reports each stage as it
         starts, so a client can show progress during the ~20 s CPU answer.
-        The response carries a trace of every stage (finsight.tracing)."""
+        The response carries a trace of every stage (finsight.ops.tracing)."""
         start = time.perf_counter()
         request_id = uuid.uuid4().hex[:12]
         tracer = Tracer(req.question)
@@ -231,7 +231,7 @@ class AnswerService:
                     t.attributes["input.value"] = req.question
                     t.attributes["output.value"] = info.source_url
             if info is not None and any(p.value_usd is not None for p in info.points):
-                from finsight.series import series_text
+                from finsight.sec.series import series_text
 
                 return respond(series_text(info), [], Verdict(True)).model_copy(
                     update={"series": info}
@@ -340,7 +340,7 @@ class AnswerService:
         self, question: str, text: str, verdict: Verdict, tracer: Tracer
     ) -> tuple[str, Verdict]:
         """XBRL cross-check of a passed answer: (message if declined, verdict)."""
-        from finsight.xbrl_check import cross_check, explain
+        from finsight.sec.xbrl_check import cross_check, explain
 
         assert self.series is not None
         with tracer.step("SEC cross-check", kind="TOOL") as t:

@@ -5,7 +5,7 @@
     uv run python scripts/eval_search.py                     # every configuration
     uv run python scripts/eval_search.py --configs baseline words-450 --limit 10
 
-What is measured (finsight.search_eval): for each question built from a company's
+What is measured (finsight.evals.search): for each question built from a company's
 XBRL data, the rank by which the search results show every number the answer
 needs. recall@k = share of questions answered-bearing within the top k passages.
 The app passes k = 4 passages to the model.
@@ -18,7 +18,9 @@ Baseline question variants (robustness):
     plain       the held-out wording ("Using the income statement, how much ...")
     casual      "applied materials total revenue 2024"
     typo        the casual wording with the line item misspelt ("total revene")
-    typo_fixed  the typo question after finsight.normalize spelling correction
+    typo_fixed  the typo question after finsight.rag.normalize spelling correction
+    everyday    plain words ("how much cash did applied materials generate ...")
+    everyday2   other plain words, which the search vocabulary was not written for
 
 Writes data/eval/search/<run>/rows.jsonl and summary.json, and prints a table.
 """
@@ -34,12 +36,7 @@ from typing import Any
 
 from finsight.data.companies import HELDOUT_TICKERS
 from finsight.data.corpus import load_facts
-from finsight.data.sft_v2 import select_facts
-from finsight.paths import DATA_DIR
-from finsight.rag.edgar import EdgarClient, EdgarError
-from finsight.rag.index import FastEmbedder
-from finsight.rag.parse import html_to_text
-from finsight.search_eval import (
+from finsight.evals.search import (
     BASELINE,
     DEFAULT_GRID,
     VARIANTS,
@@ -52,6 +49,11 @@ from finsight.search_eval import (
     run_config,
     summarize_rows,
 )
+from finsight.paths import DATA_DIR
+from finsight.rag.index import FastEmbedder
+from finsight.rag.parse import html_to_text
+from finsight.sec.edgar import EdgarClient, EdgarError
+from finsight.sec.facts import select_facts
 
 WORK_DIR = DATA_DIR / "search_eval"
 HELDOUT_FILINGS = DATA_DIR / "heldout" / "filings.json"
@@ -127,10 +129,8 @@ def main() -> None:
     all_rows: list[dict[str, object]] = []
     for cfg in configs:
         start = time.perf_counter()
-        # The wording variants for the baseline, and for configs aimed at wording.
-        wording = cfg.name == BASELINE.name or cfg.wide_figure_words or cfg.statement_words
-        wording = wording or cfg.name.startswith("combo-")
-        variants = VARIANTS if wording else ("plain",)
+        # The wording variants are asked in the baseline only.
+        variants = VARIANTS if cfg.name == BASELINE.name else ("plain",)
         rows = run_config(cfg, filings, questions, embedder, variants)
         all_rows += rows
         print(f"{cfg.name}: {time.perf_counter() - start:.0f} s")
@@ -182,9 +182,10 @@ def main() -> None:
                 key=lambda r: str(r["id"]),
             )  # fmt: skip
             entry = dict(summarize_rows(rows))
+            asked = {r["id"] for r in rows}  # the everyday variants cover fewer items
             if not (cfg_name == BASELINE.name and variant == "plain"):
                 entry["vs_baseline_plain"] = compare(
-                    [r["rank"] for r in base],  # type: ignore[misc]
+                    [r["rank"] for r in base if r["id"] in asked],  # type: ignore[misc]
                     [r["rank"] for r in rows],  # type: ignore[misc]
                     args.k,
                 )

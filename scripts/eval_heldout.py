@@ -30,9 +30,9 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from finsight.calculator import final_answer
+from finsight.checks.calculator import final_answer
 from finsight.config import get_settings
-from finsight.evaluation import number_match
+from finsight.evals.scoring import number_match
 from finsight.llm import DecodingParams, build_llm
 from finsight.paths import DATA_DIR
 from finsight.schemas import AskRequest, Filters

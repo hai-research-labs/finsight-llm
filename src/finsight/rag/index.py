@@ -174,12 +174,12 @@ class HybridIndex:
         dense_by_idx = dict(zip(allowed.tolist(), dense.tolist(), strict=True))
 
         assert self._bm25 is not None
-        bm25_all = np.asarray(self._bm25.get_scores(tokenize(keyword_query or query)))
+        words = tokenize(keyword_query or query)
+        bm25 = np.asarray(self._bm25.get_batch_scores(words, allowed.tolist()))
         if table_boost:
             # density is capped at 0.5 numbers per word, so a full table gets 1 + table_boost
-            bm25_all = bm25_all * (1 + table_boost * np.minimum(self._density, 0.5) / 0.5)
-        bm25 = bm25_all[allowed]
-        bm25_order = [int(i) for i in allowed[np.argsort(-bm25)[:candidates]] if bm25_all[i] > 0]
+            bm25 = bm25 * (1 + table_boost * np.minimum(self._density[allowed], 0.5) / 0.5)
+        bm25_order = [int(allowed[i]) for i in np.argsort(-bm25)[:candidates] if bm25[i] > 0]
 
         fused: dict[int, float] = {}
         for weight, ranking in ((dense_weight, dense_order.tolist()), (1.0, bm25_order)):

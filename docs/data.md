@@ -1,6 +1,6 @@
 # Data
 
-Numbers below come from `uv run python eda/data_stats.py` on the dataset
+Numbers below come from `uv run python scripts/data_stats.py` on the dataset
 commits recorded in `data/raw/manifest.json`.
 
 ## Decision

@@ -35,12 +35,12 @@ def save_chunks(ticker: str, chunks: list[Chunk]) -> None:
 
 def fresh_retriever(settings: Settings, retriever: Retriever, ticker: str) -> Retriever:
     """The ticker's latest 10-K, split with the current code, as the only document."""
-    from finsight.rag.edgar import EdgarClient
     from finsight.rag.filings import filing_chunks
     from finsight.rag.index import HybridIndex
     from finsight.rag.live import _limit
     from finsight.rag.parse import html_to_text
-    from finsight.rag.retriever import LibraryRetriever, apply_profile
+    from finsight.rag.retriever import LibraryRetriever
+    from finsight.sec.edgar import EdgarClient
 
     if "@" not in settings.sec_edgar_user_agent:
         raise SystemExit("set FINSIGHT_SEC_EDGAR_USER_AGENT (with an email) first")
@@ -50,8 +50,7 @@ def fresh_retriever(settings: Settings, retriever: Retriever, ticker: str) -> Re
     print(f"FRESH {ref.ticker}: {ref.company}, fiscal {ref.fiscal_year} ({len(chunks)} passages)")
     save_chunks(ticker, chunks)
     index = HybridIndex.build(chunks, retriever.index.embedder)  # type: ignore[attr-defined]
-    fresh = LibraryRetriever(index, k=settings.retrieval_k, min_similarity=settings.min_similarity)
-    return apply_profile(fresh, settings.search_profile)
+    return LibraryRetriever(index, k=settings.retrieval_k, min_similarity=settings.min_similarity)
 
 
 def main() -> None:
