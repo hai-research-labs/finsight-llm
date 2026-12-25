@@ -61,6 +61,7 @@ CASES: tuple[Case, ...] = (
     Case("phrasing", "What was General Mills' revenue in 2022?", "filed", "18,99"),
     Case("phrasing", "apple revenue 2026", "filed", "478,834"),
     Case("phrasing", "how much did costco make in sales in 2021", "filed", "195,929"),
+    Case("phrasing", "What was Boeing\u2019s revenue in 2022?", "verified", "66,608"),  # a phone's
     Case("phrasing", "MSFT operating income FY26", "filed", "155,237"),
     Case("phrasing", "What was Boeing's net income in 2022?", "filed", "4,935"),
     Case("phrasing", "hey what did american water earn in 2022, net income i mean", "filed", "820"),
@@ -122,6 +123,8 @@ CASES: tuple[Case, ...] = (
     Case("trap", "What was Oracle's revenue in 2022?", "refused"),
     Case("trap", "What will Apple's revenue be in 2031?", "refused"),
     Case("trap", "revenue?", "refused"),
+    Case("trap", "ok boeing 2022", "choice", "Boeing"),  # nothing asked about it
+    Case("trap", "Boeing 2035 revenue", "refused"),
     # --- Text questions: often declined today, but never without a source.
     Case("text", "What are Apple's main risk factors?", "safe"),
     Case("text", "Why did Boeing lose money in 2022?", "safe"),

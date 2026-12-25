@@ -9,6 +9,20 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Asking about Adobe 2025 and 2026
+
+**Found by.** The owner, on the staging and live sites, from a phone and a laptop.
+**Nothing asked.** "adob 2025" and "ok adobe 2025" name a company and a year but no item. The report was searched for these words and the reply was a
+refusal. The page now asks what the visitor would like to know and offers three questions. The rule fires on none of 7,824 saved questions.
+**Year not filed yet.** "Adobe 2026 net sales" was answered with "not in the source", although no 10-K for fiscal 2026 exists. When a standard figure is asked
+for a year after the last 10-K, the page now says which report is the latest and offers the same question for that year.
+**Apostrophes.** Phones type a curly one, and "Adobe\u2019s revenue in 2025" was then not recognised as a standard item, so it got no comparison with SEC data.
+Words in other scripts were skipped, so "Netflix \u4e2d\u56fd revenue" (China) was read as the revenue of the whole company. Both were found in review and are fixed.
+**Company list.** A company added on another device showed up only after a reload; the list is now read again when the visitor returns to the page. Staging and
+live keep separate libraries, so a report added on one is not on the other.
+**Dark mode.** Scrollbars stayed white; the pages now declare both colour schemes.
+**Tests.** `test_service.py`, `test_series.py`, `scripts/user_tests.py`.
+
 ## 2026-12-25 · What a first-time visitor reads on the chat page
 
 **Found by.** An outside review of the live and staging pages ([#107](https://github.com/hai-research-labs/finwren/issues/107)).

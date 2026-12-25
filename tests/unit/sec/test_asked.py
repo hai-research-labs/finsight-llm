@@ -104,6 +104,10 @@ def test_a_country_is_not_the_whole_company(item: str, place: str) -> None:
         assert asked_item(question, "NFLX", COMPANIES) is None
 
 
+def test_a_word_in_another_script_is_not_overlooked() -> None:
+    assert asked_item("Netflix \u4e2d\u56fd revenue 2022", "NFLX", COMPANIES) is None  # China
+
+
 def test_tell_us_is_not_a_country() -> None:
     question = "Can you tell us Netflix's revenue in 2017?"
     assert asked_item(question, "NFLX", COMPANIES) == Asked("revenue", 2017)

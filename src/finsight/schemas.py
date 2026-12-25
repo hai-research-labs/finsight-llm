@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Filters(BaseModel):
@@ -25,6 +25,12 @@ class AskRequest(BaseModel):
         default=None, max_length=12_000, description="Optional pasted 10-K excerpt"
     )
     filters: Filters | None = None
+
+    @field_validator("question")
+    @classmethod
+    def _straight_apostrophes(cls, value: str) -> str:
+        """Phones type "Adobe\u2019s"; questions are read with "Adobe's"."""
+        return value.replace("\u2019", "'")
 
 
 class Citation(BaseModel):

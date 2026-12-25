@@ -90,6 +90,50 @@ def test_other_four_digit_numbers_are_not_taken_for_a_wrong_year(question: str) 
     assert service.answer(AskRequest(question=question)).reason == "no_sources"
 
 
+@pytest.mark.parametrize(
+    ("question", "when", "message"),
+    [
+        ("adob 2025", " in fiscal 2025", " in fiscal 2025"),  # misspelt
+        ("ok adobe 2025", " in fiscal 2025", " in fiscal 2025"),
+        ("What about Adobe?", " in fiscal 2022", ""),  # no year: the latest report held
+        ("adobe annual report FY2017", " in fiscal 2017", " in fiscal 2017"),
+        ("adobe 2015 to 2017", " from 2015 to 2017", " from 2015 to 2017"),
+    ],
+)
+def test_a_company_alone_asks_what_to_look_up(question: str, when: str, message: str) -> None:
+    llm = FakeLLM()
+    result = AnswerService(llm=llm, retriever=AdobeRetriever()).answer(
+        AskRequest(question=question)
+    )
+    assert result.reason == "no_item" and result.verification is None
+    assert result.answer == f"What would you like to know about Adobe Inc.{message}?"
+    assert result.suggestions[0] == f"What was Adobe Inc.'s total revenue{when}?"
+    assert len(result.suggestions) == 3 and llm.calls == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What does Adobe do?",
+        "How did Adobe do in 2022?",
+        "Who runs Adobe?",
+        "Adobe employees 2022",
+        "Adobe risks",
+        "Is Adobe profitable?",
+        "Adobe 2025 \u6536\u5165",  # "revenue" in Chinese
+        "How to adobe 2022?",
+        "2022",
+    ],
+)
+def test_a_question_about_a_company_is_not_asked_back(question: str) -> None:
+    service = AnswerService(llm=FakeLLM(), retriever=AdobeRetriever())
+    assert service.answer(AskRequest(question=question)).reason == "no_sources"
+
+
+def test_a_question_typed_on_a_phone_is_read_like_any_other() -> None:
+    assert AskRequest(question="Adobe\u2019s revenue").question == "Adobe's revenue"
+
+
 def test_hallucinated_number_is_replaced_by_refusal() -> None:
     llm = FakeLLM(reply="Net sales were $999 million. [Source 1]")
     out = ask(AnswerService(llm=llm), "What were total net sales?")

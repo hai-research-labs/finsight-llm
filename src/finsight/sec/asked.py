@@ -27,6 +27,13 @@ _FILLER_TEXT = """
     thousands percents all over
 """
 WITHOUT_MEANING = frozenset(_FILLER_TEXT.split())
+# All that "ok adobe 2025" and "what about Adobe?" say besides the company and the year.
+# Not "does" or "do": "What does Adobe do?" is a question.
+_NOTHING_ASKED_TEXT = """
+    ok okay so now then and or but also please hi hello hey what about
+    the in for of from to fiscal fy year years annual report reports 10-k company s
+"""
+_NOTHING_ASKED = frozenset(_NOTHING_ASKED_TEXT.split())
 _SALES = r"(?:net )?(?:revenues?|sales)"
 _OPERATING = r"operating (?:income|profit|earnings|loss)"
 _NET = r"net (?:income|profit|earnings|loss)"
@@ -80,7 +87,8 @@ _NAMES: tuple[tuple[str, str], ...] = (
     (r"current ratio", "current_ratio"),
     (r"effective tax rate", "effective_tax_rate"),
 )
-_WORD = re.compile(r"[a-z0-9]+(?:[&'-][a-z0-9]+)*")
+_WORD = re.compile(r"[^\W_]+(?:[&'-][^\W_]+)*")  # of any script, so that no word is overlooked
+_HOW_ABOUT = re.compile(r"\bhow about\b", re.IGNORECASE)  # "how to block" asks something
 # "(in USD millions)" and "(formerly known as Square)" say nothing about the item.
 _ASIDE = re.compile(
     r"\((?:in (?:units of )?(?:usd|us\$|\$|dollars|thousand|million|billion|percent|%)|formerly\b)"
@@ -151,6 +159,13 @@ def _left(text: str) -> list[str]:
 def _item(words: list[str]) -> str | None:
     left = " ".join(words)
     return next((key for names, key in _NAMES if re.fullmatch(names, left)), None)
+
+
+def asks_nothing(question: str, ticker: str, companies: Mapping[str, str]) -> bool:
+    """True when the question names the company, perhaps years, and nothing it wants to know."""
+    # without_names keeps the name when nothing else is left, hence the added word.
+    text = without_names(f"{_HOW_ABOUT.sub('about', question)} about", [ticker], dict(companies))
+    return set(_WORD.findall(YEAR.sub(" ", text).lower())) <= _NOTHING_ASKED
 
 
 def asked_item(question: str, ticker: str, companies: Mapping[str, str]) -> Asked | None:

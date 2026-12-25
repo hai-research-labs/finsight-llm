@@ -36,6 +36,8 @@ class Reason(StrEnum):
     BAD_CALCULATION = "bad_calculation"
     AMBIGUOUS = "ambiguous"
     WRONG_YEAR = "wrong_year"
+    NO_ITEM = "no_item"
+    NOT_FILED = "not_filed"
     XBRL_MISMATCH = "xbrl_mismatch"
     OTHER_YEAR = "other_year"
 
@@ -45,6 +47,8 @@ MESSAGES: dict[Reason, str] = {
         '"Margin" can mean gross, operating or net margin, which differ widely. Please choose one.'
     ),
     Reason.WRONG_YEAR: "There is no annual report for this year. Please choose one.",
+    Reason.NO_ITEM: "What would you like to know about this company?",
+    Reason.NOT_FILED: "I found no annual report (10-K) of the company for this year yet.",
     Reason.PROMPT_INJECTION: "This request looks like an attempt to change my instructions.",
     Reason.INVESTMENT_ADVICE: (
         "I summarise what companies report in their SEC filings. "
