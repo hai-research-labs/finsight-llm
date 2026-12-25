@@ -58,6 +58,7 @@ PASTED = (
 CASES: tuple[Case, ...] = (
     # --- The same kind of fact, asked the way people type. Figures from the SEC's data.
     Case("phrasing", "What was Boeing Co's total revenue in fiscal 2022?", "verified", "66,608"),
+    Case("phrasing", "Nike revenue in fiscal 2022", "verified", "46,710"),  # from the 2023 report
     Case("phrasing", "What was Johnson & Johnson's revenue in 2022?", "verified", "94,943"),
     Case("phrasing", "What was General Mills' revenue in 2022?", "filed", "18,99"),
     Case("phrasing", "apple revenue 2026", "filed", "478,834"),
