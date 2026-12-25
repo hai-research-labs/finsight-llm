@@ -6,9 +6,10 @@ from collections.abc import Sequence
 
 import pytest
 
-from finsight.rag.index import HybridIndex
+from finsight.rag.index import Chunk, HybridIndex
 from finsight.rag.retriever import LibraryRetriever, detect_tickers, detect_year, without_names
 from finsight.schemas import Filters
+from tests.helpers import HashEmbedder
 
 
 def test_detect_tickers_by_symbol_and_name() -> None:
@@ -65,6 +66,27 @@ def test_retriever_falls_back_when_year_missing(index: HybridIndex) -> None:
     r = LibraryRetriever(index, min_similarity=0.0)
     assert r.retrieve("Apple iPhone sales in 2019", None)  # no 2019 filing: search all years
     assert r.retrieve("iPhone sales", Filters(ticker="AAPL", year=2019)) == []  # explicit filter
+
+
+def test_a_missing_year_is_read_from_the_next_report() -> None:
+    def report(year: int) -> Chunk:
+        text = f"Nike annual report {year}: revenues, fiscal {year}, fiscal {year - 1}"
+        return Chunk(f"nke-{year}", "NKE", "NIKE, Inc.", year, "Item 8. Financial Statements", text)
+
+    held = HybridIndex.build([report(y) for y in (2018, 2019, 2021, 2023)], HashEmbedder())
+    r = LibraryRetriever(held, min_similarity=0.0)
+
+    def years(question: str) -> set[int]:
+        return {h.chunk.fiscal_year for h in r.search(question, None)}
+
+    # FY2018 and FY2019 cannot hold a figure for 2022, whatever words the question shares.
+    assert years("Nike revenue in fiscal 2022") == years("Nike revenue 2022") == {2023}
+    assert years("Nike revenue in fiscal 2021") == {2021}  # its own report comes first
+    assert years("Nike revenue in fiscal 2017") == {2018}
+    assert years("Nike revenue in fiscal 2016") == {2018}  # two years later: still shown
+    # No report can show 2015 or 2025: every year is searched, as before.
+    assert years("Nike revenue in fiscal 2015") == {2018, 2019, 2021, 2023}
+    assert years("Nike revenue in fiscal 2025") == {2018, 2019, 2021, 2023}
 
 
 def test_retriever_uses_latest_filing_when_no_year_is_named(index: HybridIndex) -> None:

@@ -9,6 +9,19 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · A year without its own report was looked up in older ones
+
+**Found by.** The user tests on staging: "and Nike?" after "Boeing revenue in 2022" got no answer.
+**Symptom.** "Nike revenue in 2022" was answered ($46,710 million, SEC verified), but "Nike revenue in fiscal 2022" was withheld.
+**Cause.** The library holds Nike's reports for 2018, 2019, 2021 and 2023, not for 2022. For a missing year the search looked in all of them, and the word "fiscal"
+was enough to put passages of 2018 and 2019 first. Those cannot hold a figure for 2022, so the checks withheld the answer. No wrong figure was shown.
+**Change.** A 10-K shows the income statement of three years. For a missing year the search now takes the report of the next year, then of the year after, and
+all reports only if neither is held.
+**Effect.** 42 missing years between the reports of 18 library companies are now read from a later report. A question whose year has its own report is searched as before. Of the
+saved questions of FinanceBench (112), the wording test (522) and the user tests (39), none gets other passages, so their results stay as they are.
+**Limit.** A balance sheet covers two years. If only the report two years later is held, a balance sheet figure is not in it and the answer is still withheld.
+**Tests.** `test_a_missing_year_is_read_from_the_next_report`, `scripts/user_tests.py`.
+
 ## 2026-12-25 · Follow-up questions in one chat
 
 **Problem.** Each question was read alone. After "Adobe 2026 net sales", "ok adobe 2025" or "and in 2024?" had lost the item or the company.

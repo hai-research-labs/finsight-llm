@@ -154,6 +154,11 @@ def detect_year(question: str) -> int | None:
     return max(years) if years else None
 
 
+# A 10-K shows the income statement of three years, so a year's figures are also in the
+# two reports after its own. (The balance sheet covers two years: the next report only.)
+LATER_REPORTS = 2
+
+
 class Reranker(Protocol):
     name: str
 
@@ -243,26 +248,24 @@ class LibraryRetriever:
         boost = self.table_boost if figures else 0.0
         w = self.figure_dense_weight
         weight: dict[str, Any] = {"dense_weight": w} if figures and w != 1.0 else {}
-        hits = self.index.search(
-            question,
-            k=n,
-            tickers=tickers,
-            year=year,
-            keyword_query=keywords,
-            table_boost=boost,
-            **weight,
-        )
-        if not hits and year is not None and not (filters and filters.year):
-            # The year came from the question text and the library has no filing for it:
-            # search all years rather than return nothing.
+        years: list[int | None] = [year]
+        if year is not None and not (filters and filters.year):
+            # The year came from the question text. If the library has no filing for it, take
+            # the next one that still reports it, and search all years only after that.
+            years += [*(year + later for later in range(1, LATER_REPORTS + 1)), None]
+        hits: list[Hit] = []
+        for searched in years:
             hits = self.index.search(
                 question,
                 k=n,
                 tickers=tickers,
+                year=searched,
                 keyword_query=keywords,
                 table_boost=boost,
                 **weight,
             )
+            if hits:
+                break
         if self.reranker and hits:
             # The section title helps: "Item 8. Financial Statements" vs "Item 1A. Risk".
             scores = self.reranker.score(
