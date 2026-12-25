@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from finsight.rag.normalize import (
@@ -9,6 +11,7 @@ from finsight.rag.normalize import (
     correct_spelling,
     name_words,
     suggest_companies,
+    suggest_years,
 )
 
 NAMES = name_words(["Apple Inc.", "AAPL", "Marinus Pharmaceuticals", "Boeing"])
@@ -24,6 +27,7 @@ NAMES = name_words(["Apple Inc.", "AAPL", "Marinus Pharmaceuticals", "Boeing"])
         ("What were the dividents?", "What were the dividends?"),
         ("AWK reve from 2020 to 2022", "AWK revenue from 2020 to 2022"),  # cut off
         ("awk reven 2021", "awk revenue 2021"),
+        ("adobe nt incme 2022", "adobe net income 2022"),
     ],
 )
 def test_misspelt_terms_are_corrected(question: str, expected: str) -> None:
@@ -53,7 +57,14 @@ def test_misspelt_company_name_is_corrected() -> None:
     assert changes == [("aple", "apple")]
 
 
-COMPANIES = [["Boeing"], ["Microsoft"], ["Netflix"], ["Johnson & Johnson", "Jnj"], ["Block"]]
+COMPANIES = [
+    ["Boeing"],
+    ["Microsoft"],
+    ["Netflix"],
+    ["Johnson & Johnson", "Jnj"],
+    ["Block"],
+    ["Adobe"],
+]
 
 
 @pytest.mark.parametrize(
@@ -63,6 +74,7 @@ COMPANIES = [["Boeing"], ["Microsoft"], ["Netflix"], ["Johnson & Johnson", "Jnj"
         ("What was beoing revenue in 2022?", "What was Boeing revenue in 2022?"),
         ("netfl revenue 2021", "Netflix revenue 2021"),
         ("jonson & jonson revenue 2022", "Johnson & Johnson revenue 2022"),
+        ("obe net income 2018", "Adobe net income 2018"),
     ],
 )
 def test_misspelt_company_is_offered_to_choose(question: str, expected: str) -> None:
@@ -75,6 +87,41 @@ def test_misspelt_company_is_offered_to_choose(question: str, expected: str) -> 
 )
 def test_other_companies_and_ordinary_words_get_no_suggestion(question: str) -> None:
     assert suggest_companies(question, COMPANIES) == []
+
+
+def test_short_ordinary_words_are_not_taken_for_a_name() -> None:
+    question = "how much oil revenue in 2022"
+    assert suggest_companies(question, [["Boil"]]) == ["how much Boil revenue in 2022"]
+    assert suggest_companies(question, [["Boil"]], common={"oil"}) == []
+
+
+@pytest.mark.parametrize(
+    ("question", "years"),
+    [
+        ("Adobe net income 2918", [2018, 2022, 2017]),  # one wrong digit
+        ("What was Adobe's revenue in 2202?", [2022, 2017, 2016]),  # digits swapped
+        ("Adobe revenue in 1492", [2022, 2017, 2016]),  # nothing close: the reports
+        ("fy2107 revenue of Adobe", [2017, 2022, 2016]),
+    ],
+)
+def test_impossible_year_offers_possible_ones(question: str, years: list[int]) -> None:
+    offered = suggest_years(question, held=[2016, 2017, 2022], latest=2026)
+    assert [int(re.findall(r"20\d\d", q)[-1]) for q in offered] == years
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Adobe net income 2018",
+        "When is the debt due in 2045 repaid?",
+        "Why did the company close 2500 stores?",
+        "Were 1,250 jobs cut in 2020?",
+        "What is the $2500 item?",
+        "Did Walmart open more than 1500 in 2022?",
+    ],
+)
+def test_real_years_and_amounts_are_left_alone(question: str) -> None:
+    assert suggest_years(question, held=[2022], latest=2026) == []
 
 
 def test_unqualified_margin_offers_three_questions() -> None:

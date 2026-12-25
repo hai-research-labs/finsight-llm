@@ -35,6 +35,7 @@ class Reason(StrEnum):
     UNGROUNDED_INPUTS = "ungrounded_inputs"
     BAD_CALCULATION = "bad_calculation"
     AMBIGUOUS = "ambiguous"
+    WRONG_YEAR = "wrong_year"
     XBRL_MISMATCH = "xbrl_mismatch"
 
 
@@ -42,6 +43,7 @@ MESSAGES: dict[Reason, str] = {
     Reason.AMBIGUOUS: (
         '"Margin" can mean gross, operating or net margin, which differ widely. Please choose one.'
     ),
+    Reason.WRONG_YEAR: "There is no annual report for this year. Please choose one.",
     Reason.PROMPT_INJECTION: "This request looks like an attempt to change my instructions.",
     Reason.INVESTMENT_ADVICE: (
         "I summarise what companies report in their SEC filings. "

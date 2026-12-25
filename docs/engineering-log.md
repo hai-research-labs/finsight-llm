@@ -9,6 +9,21 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · A year that cannot be meant, and names of three letters
+
+**Symptom.** "obe nt incme 2918", asked on staging, got no suggestion for Adobe. "Adobe net income 2918" ran the model for 17 seconds and was then
+declined, without a word about the year.
+**Cause.** Words of three letters were never compared with company names, and "nt" is too short for the spelling correction. No rule looked at a year
+outside the possible range: the search ignored it and read the company's latest report.
+**Fix.** (1) Words of three letters are compared too, except ordinary ones ("the", "oil"). (2) "nt" is read as "net" only before a word such as
+"income" or "profit". (3) For a year that cannot be meant, the reply asks "Which year?" before the model runs. It offers the closest possible year
+first (2918: 2018), then the years of the company's reports in the library (`suggest_years` in `rag/normalize.py`). It asks only when the
+question is about a standard item and names no other year, because "1200 in backlog" is an amount and "founded in 1849" is meant.
+**Found while checking.** "American Water", without "Works", was not recognized, so 6 of the 522 questions of the wording test were declined. The name
+is now an alias. The published result, 364 of 522, was measured before this and stays as it is until the next full run.
+**Effect.** None of the 721 saved test questions is asked for a year. The search returns the same passages for all but the 9 questions about American Water.
+**Tests.** `test_normalize.py`, `test_retriever.py` and `test_service.py`.
+
 ## 2026-12-25 · A misspelt company is offered to choose, not guessed
 
 **Symptom.** "oeing's net income 2022", asked on the live site, was declined with "None of the companies in the list matches this question".

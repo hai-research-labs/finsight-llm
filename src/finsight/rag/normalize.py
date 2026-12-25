@@ -1,8 +1,8 @@
-"""Question clean-up before search: terms, ambiguous metrics and company names.
+"""Question clean-up before search: terms, metrics, company names and years.
 
 Why: visitors type quickly ("What is apples Marin % in 2026?"). Keyword search and
 the model both need the exact term ("margin"), so a misspelt term leads to a decline
-even when the report holds the answer. Three narrow rules, all shown to the user:
+even when the report holds the answer. Four narrow rules, all shown to the user:
 
 1. Spelling. A word that is not a known word is replaced by the closest finance term
    when the two are very similar (difflib ratio >= 0.85, same first letter, length
@@ -15,13 +15,15 @@ even when the report holds the answer. Three narrow rules, all shown to the user
 3. Company. When no listed company is named, names that look like a word of the question
    ("oeing" -> "Boeing") are offered as questions to choose from. They are never filled in
    by themselves: a right figure of the wrong company is worse than no answer.
+4. Year. A year that cannot be meant ("2918") is not searched. The closest possible year
+   and the years of the company's reports are offered instead.
 """
 
 from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 # Terms that questions about 10-K reports use, the targets of spelling correction.
 _FINANCE_WORDS = """
@@ -43,13 +45,23 @@ _KEEP_WORDS = """
     with from into about over under than then much many more most less least main major
     largest biggest highest lowest compare compared between change changed changes
     increase increased decrease decreased year years company companies report reports
-    latest last previous next each per average describe explain list show give tell
+    latest last previous next each per according average describe explain list show give tell
     business model market markets customers customer competition competitors strategy
     plan plans primary key name named used uses using also only both other same
 """
 _KEEP: frozenset[str] = frozenset(_KEEP_WORDS.split())
 
 _WORD = re.compile(r"[A-Za-z]{4,}")
+# "net" is too short for the spelling rule, so it is corrected only before these words.
+_NET = re.compile(r"\b(?:nt|ne|nte)(?=\s+(?:income|profit|loss|sales|margin)\b)", re.IGNORECASE)
+# Four digits where a year is expected, and no year of a 10-K: 1000-1899 or 2100-2999.
+_WRONG_YEAR = re.compile(
+    r"(?:\b(?:in|for|during|since|year|fiscal|fy)\s*|(?<![\d$.,])\b)(1[0-8]\d\d|2[1-9]\d\d)\b"
+    r"(?=\W*$|\s+(?:in|for|at|of|from|net|gross|operating|total|revenue|sales|income|profit)\b)",
+    re.IGNORECASE,
+)
+_REAL_YEAR = re.compile(r"\b(?:FY\s?)?(?:19|20)\d\d\b", re.IGNORECASE)
+_FIRST_YEAR = 2009  # the SEC data starts here
 _NAME_WORD = re.compile(r"[A-Za-z0-9&][A-Za-z0-9&.-]*")
 _NAME_LIKENESS = 0.75  # difflib ratio: "oeing" 0.91, "beoing" 0.83, "netfl" 0.83
 _MARGIN = re.compile(r"\bmargins?\b", re.IGNORECASE)
@@ -88,8 +100,11 @@ def correct_spelling(
         changes.append((word, match[0]))
         return match[0]
 
-    fixed = _WORD.sub(fix, question)
-    return fixed, changes
+    def net(m: re.Match[str]) -> str:
+        changes.append((m.group(0), "net"))
+        return "net"
+
+    return _NET.sub(net, _WORD.sub(fix, question)), changes
 
 
 def _completion(word: str) -> str | None:
@@ -118,9 +133,15 @@ def clarify_margin(question: str) -> list[str]:
     ]
 
 
-def suggest_companies(question: str, names: Iterable[Iterable[str]], limit: int = 3) -> list[str]:
+def suggest_companies(
+    question: str,
+    names: Iterable[Iterable[str]],
+    common: Collection[str] = (),
+    limit: int = 3,
+) -> list[str]:
     """The question with a misspelt company name replaced by each listed name that looks
-    like it, the closest first. `names` holds, for each company, the names it goes by."""
+    like it, the closest first. `names` holds, for each company, the names it goes by;
+    `common` holds short ordinary words, which are not taken for a name."""
     words = list(_NAME_WORD.finditer(question))
     found: list[tuple[float, str]] = []
     for company in names:
@@ -129,7 +150,7 @@ def suggest_companies(question: str, names: Iterable[Iterable[str]], limit: int 
             size = len(name.split())
             for first, last in zip(words, words[size - 1 :], strict=False):
                 text = question[first.start() : last.end()].lower()
-                if len(text) < 4 or text in FINANCE_TERMS or text in _KEEP:
+                if len(text) < 3 or text in FINANCE_TERMS or text in _KEEP or text in common:
                     continue
                 likeness = difflib.SequenceMatcher(None, text, name.lower()).ratio()
                 if likeness > best[0]:
@@ -137,6 +158,28 @@ def suggest_companies(question: str, names: Iterable[Iterable[str]], limit: int 
         if best[0] >= _NAME_LIKENESS:
             found.append(best)
     return [q for _, q in sorted(found, key=lambda item: -item[0])[:limit]]
+
+
+def suggest_years(question: str, held: Iterable[int], latest: int, limit: int = 3) -> list[str]:
+    """For a question with an impossible year and no other, the same question with possible
+    years: one typing error away first, then those of the reports `held`, newest first."""
+    found = _WRONG_YEAR.search(question)
+    if not found or _REAL_YEAR.search(question):
+        return []
+    typed = found.group(1)
+    reports = sorted(set(held), reverse=True)
+    near = [y for y in range(latest, _FIRST_YEAR - 1, -1) if _one_slip(typed, str(y))]
+    near.sort(key=lambda y: y not in reports)
+    years = list(dict.fromkeys([*near[:1], *reports, *near]))[:limit]
+    return [question[: found.start(1)] + str(y) + question[found.end(1) :] for y in years]
+
+
+def _one_slip(typed: str, year: str) -> bool:
+    """One wrong digit, or two neighbouring digits swapped."""
+    wrong = [i for i in range(4) if typed[i] != year[i]]
+    if len(wrong) == 2 and wrong[1] == wrong[0] + 1:
+        return typed[wrong[0]] == year[wrong[1]] and typed[wrong[1]] == year[wrong[0]]
+    return len(wrong) == 1
 
 
 def name_words(names: Iterable[str]) -> set[str]:

@@ -14,6 +14,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from finsight.checks import calculator
@@ -35,6 +36,7 @@ from finsight.rag.normalize import (
     correct_spelling,
     name_words,
     suggest_companies,
+    suggest_years,
 )
 from finsight.schemas import (
     AskRequest,
@@ -132,12 +134,33 @@ class AnswerService:
         """For a question that names no listed company: the same question with each listed
         name that looks like one of its words ("oeing" -> "Boeing")."""
         companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
-        from finsight.rag.retriever import detect_tickers, name_variants  # rag imports this module
+        from finsight.rag.retriever import SHORT_WORDS, detect_tickers, name_variants
 
         if (req.filters and req.filters.ticker) or detect_tickers(req.question, companies):
             return []  # the company is known; its filing does not hold the answer
         names = [[v.title() for v in name_variants(t, c)] for t, c in companies.items()]
-        return suggest_companies(req.question, names)
+        return suggest_companies(req.question, names, SHORT_WORDS)
+
+    def _possible_years(self, req: AskRequest) -> list[str]:
+        """For a question about one listed company and a year that cannot be meant ("2918"):
+        the same question with years that can be answered. Only for a standard item, such as
+        net income: elsewhere the number can be an amount, or a year that is meant."""
+        if req.context or (req.filters and req.filters.year):
+            return []
+        latest = datetime.now(UTC).year
+        if not suggest_years(req.question, (), latest):
+            return []
+        from finsight.rag.retriever import detect_tickers  # rag imports this module
+        from finsight.sec.asked import asked_item
+
+        reports = {str(c["ticker"]): c["fiscal_years"] for c in library_contents(self.retriever)}
+        companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
+        tickers = detect_tickers(req.question, companies)
+        if len(tickers) != 1:
+            return []
+        held = reports.get(tickers[0])
+        years = suggest_years(req.question, held if isinstance(held, list) else (), latest)
+        return years if asked_item(years[0], tickers[0], companies) else []
 
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question (see _answer), after correcting its spelling."""
@@ -203,6 +226,16 @@ class AnswerService:
             ambiguous = Verdict(ok=False, reason=Reason.AMBIGUOUS)
             return respond(ambiguous.message, [], ambiguous).model_copy(
                 update={"suggestions": options}
+            )
+
+        years = self._possible_years(req)
+        if years:
+            with tracer.step("clarify") as t:
+                t.ok = False
+                t.detail = "No annual report exists for the year in the question"
+            wrong_year = Verdict(ok=False, reason=Reason.WRONG_YEAR)
+            return respond(wrong_year.message, [], wrong_year).model_copy(
+                update={"suggestions": years}
             )
 
         key = _cache_key(req)
