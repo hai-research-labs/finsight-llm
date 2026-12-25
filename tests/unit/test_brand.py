@@ -3,6 +3,7 @@ from importlib.resources import files
 import pytest
 from fastapi.testclient import TestClient
 
+from finsight import __version__
 from finsight.api import create_app
 from finsight.brand import logo, product_id, render
 from finsight.config import Settings
@@ -56,3 +57,9 @@ def test_identifier_and_escaping() -> None:
     settings = Settings(product_name="finWren <2>")
     assert product_id(settings) == "finwren-2"
     assert render("<b>{{product}}</b>", settings) == "<b>finWren &lt;2&gt;</b>"
+
+
+def test_only_staging_shows_a_label_with_its_version() -> None:
+    assert render("{{logo}}", Settings(site_label="")) == "fin<span>Wren</span>"
+    staging = render("{{logo}}", Settings(site_label="Staging"))
+    assert staging.endswith(f'<span class="label">Staging {__version__}</span>')

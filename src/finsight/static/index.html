@@ -45,7 +45,7 @@
   button.send { font:inherit; font-weight:600; padding:9px 20px; border:0; border-radius:9px; background:var(--accent); color:#fff; cursor:pointer; white-space:nowrap; }
   button.send:disabled { opacity:.5; cursor:default; }
   button.send.small { padding:7px 13px; font-size:13.5px; }
-  .formfoot { display:flex; justify-content:space-between; gap:10px; margin-top:7px; font-size:12px; color:var(--muted); }
+  .formfoot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-top:7px; font-size:12px; color:var(--muted); }
   .linkbtn { font:inherit; font-size:12px; background:none; border:0; color:var(--accent); cursor:pointer; padding:0; text-decoration:underline; }
   #ctxwrap[hidden] { display:none; }
 
@@ -158,7 +158,7 @@
 <main class="wrap">
   <section class="intro">
     <h1>{{product}}</h1>
-    <p class="tagline">Enterprise-grade answers from SEC filings, cited, checked and clearly labelled.</p>
+    <p class="tagline">Answers from SEC filings you can verify.</p>
     <p>Ask about any US public company's annual report (Form 10-K, filed with the SEC).</p>
     <ul class="features" aria-label="What {{product}} offers">
       <li><b>Source quoted</b>Each answer shows the passage of the 10-K it was read from.</li>
@@ -175,14 +175,14 @@
         <h2>Your questions</h2>
       </div>
       <div id="log" aria-live="polite">
-        <div class="empty" id="empty"><b>Try an example below</b>or type your own question. The list on the right shows which companies you can ask about.</div>
+        <div class="empty" id="empty"><b>Try an example below</b>or type your own question. The company list shows which companies you can ask about.</div>
       </div>
       <form id="ask-form" class="composer">
         <div class="examples" id="examples">
           <button type="button" class="chip">What was Apple's total net sales in fiscal 2026?</button>
-          <button type="button" class="chip">What was Microsoft's operating income in fiscal 2026?</button>
-          <button type="button" class="chip">What was Apple's gross margin percentage in fiscal 2026?</button>
-          <button type="button" class="chip">Should I buy Apple stock?</button>
+          <button type="button" class="chip">What was Microsoft's operating margin in fiscal 2026?</button>
+          <button type="button" class="chip">Walmart's net income from 2018 to 2026</button>
+          <button type="button" class="chip">What was Costco's revenue growth from 2020 to 2021?</button>
         </div>
         <div class="row">
           <input id="question" maxlength="1000" placeholder="e.g. What was Walmart's net income in fiscal 2026?" required autocomplete="off" aria-label="Your question">
@@ -192,7 +192,7 @@
           <textarea id="context" maxlength="12000" placeholder="Paste a section of an annual report (up to 12,000 characters). The answer will use only this text."></textarea>
         </div>
         <div class="formfoot">
-          <span>Ask about one company and one year at a time.</span>
+          <span>Ask about one company at a time. Standard figures, such as revenue, can cover several years. Questions and pasted text may be kept for about five weeks to find errors, so leave out private information.</span>
           <button type="button" class="linkbtn" id="ctxtoggle">Paste report text instead</button>
         </div>
       </form>

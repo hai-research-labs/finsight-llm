@@ -134,6 +134,7 @@ services:
       FINSIGHT_LLAMA_SERVER_URL: http://llama:8080
       FINSIGHT_QDRANT_URL: http://qdrant:6333
       FINSIGHT_QDRANT_COLLECTION: filings_staging
+      FINSIGHT_SITE_LABEL: Staging
       FINSIGHT_OTEL_ENDPOINT: ""
     volumes:
       - finsight_staging_state:/app/state

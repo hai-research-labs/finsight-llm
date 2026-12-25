@@ -9,6 +9,20 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · What a first-time visitor reads on the chat page
+
+**Found by.** An outside review of the live and staging pages ([#107](https://github.com/hai-research-labs/finwren/issues/107)).
+**Changes.** (1) The tagline said "Enterprise-grade", which claims more than is shown; it now says "Answers from SEC filings you can verify." (2) The
+examples were three single figures and an investment question that is declined. They are now a figure, a ratio, several years and a growth rate. (3) The hint
+said to ask about one year at a time, although standard figures can cover several. (4) How long a question may be kept is said beside the question box, not
+only on the Performance page. It is about five weeks: traces older than 30 days are deleted once a week. (5) The share of answered questions names what it is a share of; requests turned away by the rate limit are not part of it.
+(6) Staging shows "Staging" and its version beside the name (`FINSIGHT_SITE_LABEL`). It appears once this version is live, because the server takes its
+service settings from the live release.
+(7) On a phone, the diagram of the Architecture page and a table on the Integrations page made the whole page wider than the screen; they now scroll inside
+their box. The other pages fit.
+**Open.** Tables in the quoted passages, and a link from each passage to its 10-K.
+**Tests.** `test_brand.py`.
+
 ## 2026-12-25 · The calculator ignored units, and inputs without letters
 
 **Found by.** An outside review that called the number checks brittle, tried out on made-up and on saved answers.
