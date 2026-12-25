@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from finsight.rag.retriever import without_names
 from finsight.sec.facts import COMPUTED, METRICS
+from finsight.sec.years import YEAR, years_in
 
 _FILLER_TEXT = """
     a an the of in on at as by for to from and is are was were be been do does did has have had
@@ -79,7 +80,6 @@ _NAMES: tuple[tuple[str, str], ...] = (
     (r"current ratio", "current_ratio"),
     (r"effective tax rate", "effective_tax_rate"),
 )
-_YEAR = re.compile(r"\b(?:FY\s?)?((?:19|20)\d{2})\b|\bFY\s?(\d{2})\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+(?:[&'-][a-z0-9]+)*")
 # "(in USD millions)" and "(formerly known as Square)" say nothing about the item.
 _ASIDE = re.compile(
@@ -129,34 +129,11 @@ class Asked:
         return "usd" if self.key in METRICS else COMPUTED[self.key].fmt
 
 
-def years_in(text: str) -> set[int]:
-    return {int(full) if full else 2000 + int(short) for full, short in _YEAR.findall(text)}
-
-
 def one_year(years: set[int], key: str) -> int | None:
     """The year meant: the only one, or for growth the later of two consecutive years."""
     if len(years) == 1 or (key == "revenue_growth" and len(years) == 2 and _consecutive(years)):
         return max(years)
     return None
-
-
-# "Total revenue, FY2021: $9,680 million": the years a line of an answer is about.
-_ANSWER_LINE = re.compile(r"^([^\n:=]*):\s*[-($]*\d", re.MULTILINE)
-
-
-# "the year before 2022" asks for a year it does not name.
-_OTHER_YEAR = re.compile(r"\b(?:before|after|prior|previous|following|next)\b", re.IGNORECASE)
-
-
-def other_years(question: str, answer: str) -> tuple[list[int], list[int]] | None:
-    """(years asked for but not given, years given instead), when the answer has figures of
-    another year in place of one that was asked for. A further year next to all those
-    asked, as in a comparison, is fine."""
-    asked = years_in(question)
-    given = {y for label in _ANSWER_LINE.findall(answer) for y in years_in(label)}
-    if not given or asked <= given or given <= asked or _OTHER_YEAR.search(question):
-        return None
-    return sorted(asked - given), sorted(given - asked)
 
 
 def _consecutive(years: set[int]) -> bool:
@@ -167,7 +144,7 @@ def _left(text: str) -> list[str]:
     text = _YEAR_OVER_YEAR.sub("yoy", _IN_UNITS_OF.sub("in ", text))
     if _HOW_MUCH.search(text):
         text = _MAKE.sub(" ", _HOW_MUCH.sub(" ", text))
-    words = _WORD.findall(_YEAR.sub(" ", text).replace("%", " percent ").lower())
+    words = _WORD.findall(YEAR.sub(" ", text).replace("%", " percent ").lower())
     return [w for w in words if w not in _WITHOUT_MEANING]
 
 

@@ -31,21 +31,13 @@ from finsight.schemas import SeriesInfo, SeriesPoint
 from finsight.sec import totals
 from finsight.sec.asked import asked_item
 from finsight.sec.facts import METRICS, Metric
+from finsight.sec.years import listed, several_years, years_in
 
 log = logging.getLogger(__name__)
 
 FACTS_SOURCE = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 FILING_FOLDER = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
 
-_YEAR = r"(?:fiscal\s+(?:year\s+)?|FY\s*)?(?<!\d)((?:19|20)\d{2})(?!\d)"
-_RANGE = re.compile(
-    rf"\bbetween\s+{_YEAR}\s+and\s+{_YEAR}"
-    rf"|\b{_YEAR}\s*(?:to|through|until|till|-|\u2013)\s*{_YEAR}",
-    re.IGNORECASE,
-)
-# "2018, 2020 and 2022": years with at most one short word between them, however it is
-# typed ("2001 ans 2022").
-_LIST = re.compile(rf"\b{_YEAR}(?:[\s,&/]+(?:[a-z]{{1,6}}\s+)?{_YEAR})+", re.IGNORECASE)
 _FIRST_YEAR = 2009  # about when companies began to file their figures as data
 # Words that ask for a table or for a look over time, not for another item.
 _PRESENTATION = re.compile(
@@ -55,8 +47,6 @@ _PRESENTATION = re.compile(
     re.IGNORECASE,
 )
 _DIVIDENDS = re.compile(r"\bdividends\b(?!\s+paid)", re.IGNORECASE)
-_ONE_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
-MAX_YEARS = 25
 
 
 @dataclass(frozen=True)
@@ -71,23 +61,12 @@ class SeriesQuery:
         return METRICS[self.metric_key]
 
 
-def parse_years(question: str) -> tuple[int, ...] | None:
-    """The years of a range ("2018 to 2020": three) or a list ("2018 and 2020": two)."""
-    if m := _RANGE.search(question):
-        start, end = sorted(int(y) for y in m.groups() if y)
-        years = tuple(range(start, end + 1))
-    elif m := _LIST.search(question):
-        years = tuple(sorted({int(y) for y in _ONE_YEAR.findall(m.group(0))}))
-    else:
-        return None
-    return years if 2 <= len(years) <= MAX_YEARS else None
-
-
-def item_over_years(question: str, ticker: str, companies: Mapping[str, str]) -> str | None:
-    """The standard item the question asks for, read as strictly as for the cross-check:
-    "casino revenue" or "revenue in China" is not the company's total revenue."""
-    text = _PRESENTATION.sub(" ", _LIST.sub(" ", _RANGE.sub(" ", question)))
-    asked = asked_item(_DIVIDENDS.sub("dividends paid", text), ticker, companies)
+def item_over_years(text: str, ticker: str, companies: Mapping[str, str]) -> str | None:
+    """The standard item that a question, given without its years, asks for. It is read as
+    strictly as for the cross-check: "casino revenue" or "revenue in China" is not the
+    company's total revenue."""
+    text = _DIVIDENDS.sub("dividends paid", _PRESENTATION.sub(" ", text))
+    asked = asked_item(text, ticker, companies)
     return asked.key if asked is not None and asked.key in METRICS else None
 
 
@@ -128,7 +107,7 @@ def _years_text(points: Sequence[SeriesPoint]) -> str:
     years = [p.fiscal_year for p in points]
     if len(years) > 1 and years[-1] - years[0] == len(years) - 1:
         return f"{years[0]}\u2013{years[-1]}"
-    return " and ".join(filter(None, [", ".join(map(str, years[:-1])), str(years[-1])]))
+    return listed(years)
 
 
 def _why_missing(year: int) -> str:
@@ -175,23 +154,18 @@ class SeriesLookup:
         """Cheap, no network: one standard item, exactly one company the app knows,
         and either a range or list of years, or one year that no 10-K held
         for that company covers (a 10-K reports its own year and the year before)."""
-        years = parse_years(question) or self._missing_year(question)
-        if years is None:
+        several = several_years(question)
+        years, text = several or (tuple(years_in(question)), question)
+        if several is None and len(years) != 1:
             return None
         known = self.companies()
         tickers = detect_tickers(question, known)
         if len(tickers) != 1:
             return None
-        if len(years) == 1 and self._covered(tickers[0], years[0]):
+        if len(years) == 1 and (self.years is None or self._covered(tickers[0], years[0])):
             return None
-        key = item_over_years(question, tickers[0], known)
+        key = item_over_years(text, tickers[0], known)
         return SeriesQuery(tickers[0], known[tickers[0]], key, years) if key else None
-
-    def _missing_year(self, question: str) -> tuple[int, ...] | None:
-        found = {int(y) for y in _ONE_YEAR.findall(question)}
-        if self.years is None or len(found) != 1:
-            return None
-        return (found.pop(),)
 
     def _covered(self, ticker: str, year: int) -> bool:
         held = self.years().get(ticker, set()) if self.years else set()

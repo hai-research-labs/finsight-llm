@@ -230,6 +230,15 @@ def test_a_value_not_found_in_the_passages_is_given_from_the_sec_data() -> None:
     assert "reported $3,033 million to the SEC" in result.answer
 
 
+def test_the_filed_value_replaces_a_figure_of_another_year() -> None:
+    result = service("Net income, FY2016: $2,371 million [Source 1]").answer(
+        AskRequest(question=QUESTION)
+    )
+    assert result.refused and result.reason == "other_year" and result.from_sec
+    assert "reported $3,033 million to the SEC" in result.answer
+    assert "2,371" not in result.answer and result.verification is None
+
+
 @pytest.mark.parametrize(
     "question",
     [

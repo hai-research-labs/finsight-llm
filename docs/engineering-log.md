@@ -20,6 +20,19 @@ revenue developed") are allowed. When the item is not certain, the question goes
 **Also.** "Apple R&D" was not recognized without a further word; now it is.
 **Tests.** `test_series.py`: 12 questions that are a standard item and 10 that are not. Two questions in `scripts/user_tests.py`.
 
+## 2026-12-25 · The year check withheld some right answers
+
+**Found by.** A second review of the check below, before it was released.
+**Faults.** (1) For a range, the check looked only for its first and last year, so a table with a part of "2018 to 2022" was withheld. (2) A year in the
+name of an item ("notes due 2030") or in a year-end date ("year ended January 1, 2023" is fiscal 2022) was taken for the year of the figure.
+(3) "2018 to 2020 and 2022" lost 2022, and "2022 not 2021" listed both years. (4) "FY18 to FY22" and "2018-22" were not read as ranges.
+**Fix.** The years of a question and of an answer are now read in one place, `sec/years.py`, for the table and for the check. If it is not certain which
+years are meant, there is no table and the model reads the report. A calculation still needs every year that the question names: a three-year average
+of two years is withheld, also when the missing year is in the middle. When the check withholds an answer and the SEC data has the value for the year asked, that value is given.
+**Limit.** The check is a safety net for common wordings, not a proof. It can still stop a right answer, for example "5.000% senior notes, 2030".
+**Effect.** On the same saved test runs the check still withholds only the wrong answers to one FinanceBench question.
+**Tests.** `test_years.py`, `test_series.py`, `test_xbrl_check.py`.
+
 ## 2026-12-25 · Figures of a year nobody asked about
 
 **Symptom.** "What was MGM Resorts International's total revenue in fiscal 2001 ans 2022?", asked on staging, was answered with 2022 and 2021.
@@ -33,7 +46,7 @@ answer from the report text when a year that was asked for is missing and anothe
 **Effect of the check.** On the 1,116 answers shown in nine saved test runs it withholds the answers to one FinanceBench question, which were wrong
 (143.7% instead of 6.2%). No right answer is lost.
 **Also.** "explian" is corrected, like "describe" and "compare". It did not change the answer, but the question shown back looked careless.
-**Tests.** `test_asked.py`, `test_series.py`, `test_normalize.py`, and the MGM question in `scripts/user_tests.py`.
+**Tests.** `test_years.py`, `test_series.py`, `test_normalize.py`, and the MGM question in `scripts/user_tests.py`.
 
 ## 2026-12-25 · A user test before every release
 

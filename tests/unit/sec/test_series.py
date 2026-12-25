@@ -9,7 +9,7 @@ import pytest
 from finsight.llm import FakeLLM
 from finsight.schemas import AskRequest
 from finsight.sec.facts import METRICS
-from finsight.sec.series import SeriesLookup, annual_values, item_over_years, parse_years
+from finsight.sec.series import SeriesLookup, annual_values
 from finsight.service import AnswerService
 
 
@@ -48,28 +48,6 @@ FACTS: dict[str, Any] = {
 
 
 @pytest.mark.parametrize(
-    ("question", "expected"),
-    [
-        ("What was Walmart's total revenue from 2018 to 2026?", tuple(range(2018, 2027))),
-        ("Net income between FY2015 and FY2020", (2015, 2016, 2017, 2018, 2019, 2020)),
-        ("revenue 2022-2020", (2020, 2021, 2022)),
-        ("Total revenue from 2020 to 2022", (2020, 2021, 2022)),
-        # A list asks for its own years, not for those between them.
-        ("Total revenue in fiscal 2001 ans 2022?", (2001, 2022)),
-        ("Revenue in 2018 and 2022", (2018, 2022)),
-        ("Revenue in FY2022, FY2018 and fiscal year 2020", (2018, 2020, 2022)),
-        ("Revenue 2021 vs 2022", (2021, 2022)),
-        ("Revenue in 2018 for the parent and in 2022", None),
-        ("Revenue from 1950 to 2022", None),  # too many years
-        ("Revenue in 2026 and 2026", None),  # one year is not a range
-        ("What was revenue in fiscal 2026?", None),
-    ],
-)
-def test_parse_years(question: str, expected: tuple[int, ...] | None) -> None:
-    assert parse_years(question) == expected
-
-
-@pytest.mark.parametrize(
     ("question", "key"),
     [
         ("Walmart's total revenue from 2018 to 2026", "revenue"),
@@ -98,7 +76,9 @@ def test_parse_years(question: str, expected: tuple[int, ...] | None) -> None:
     ],
 )
 def test_item_over_years(question: str, key: str | None) -> None:
-    assert item_over_years(question, "WMT", {"WMT": "Walmart Inc."}) == key
+    held = {"WMT": {2026}}  # so that 2018 is not covered by a report
+    query = SeriesLookup(FakeEdgar, lambda: {"WMT": "Walmart Inc."}, lambda: held).match(question)
+    assert (query.metric_key if query else None) == key
 
 
 def test_annual_values_original_report_tag_switch_and_gaps() -> None:
