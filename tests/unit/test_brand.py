@@ -18,6 +18,7 @@ def test_one_setting_renames_every_page() -> None:
         product_name="Other Name",
         site_url="https://other.example",
         repo_url="https://github.com/someone/other",
+        experiments_url="https://data.example/experiments",
     )
     app = create_app(settings, llm=FakeLLM(), retriever=NoRetriever())
     with TestClient(app) as client:

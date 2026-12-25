@@ -65,6 +65,19 @@
   .legend .w::before { background:var(--ok); border-color:var(--ok); }
   .legend .f::before { background:var(--warn); border-color:var(--warn); }
 
+  /* Experiments: bars inside the table, and the loss curve */
+  .case { font-size:17px; margin:28px 0 8px; }
+  .bars .bar { width:38%; min-width:120px; vertical-align:middle; }
+  .bars .bar span { display:block; height:12px; border-radius:0 4px 4px 0; background:var(--bar); }
+  .bars .ours .bar span { background:var(--accent); }
+  @media (max-width:600px) { .bars .bar { display:none; } }
+  .loss .grid { stroke:var(--line); stroke-width:1; }
+  .loss .train, .loss .val { fill:none; stroke-width:2; stroke-linejoin:round; }
+  .loss .train { stroke:var(--bar); }
+  .loss .val { stroke:var(--accent); }
+  .loss .dot { fill:var(--accent); stroke:var(--card); stroke-width:2; }
+  .loss .hit { fill:transparent; }
+
   @media (max-width:860px) {
     .facts { grid-template-columns:1fr; }
   }
@@ -93,6 +106,8 @@
     <li><a href="#why">Why fine-tune</a></li>
     <li><a href="#process">Development process</a></li>
     <li><a href="#timeline">Timeline of decisions</a></li>
+    <li><a href="#experiments">Experiments</a></li>
+    <li><a href="#case-study">Case study</a></li>
     <li><a href="#tools">Tools and libraries</a></li>
     <li><a href="#next">Next</a></li>
   </ul>
@@ -240,7 +255,7 @@
       <h3>A calculator, then targeted training</h3>
       <p>In the new answer format the model names its figures with their sources and gives a formula; a calculator computes the result. Requesting this format by instruction alone raised correct answers from 317 to 365, but invented figures rose from 34 to 77: instructions could not teach when to decline. Fine-tuning on 1,365 examples from 51 other companies, every one checked by the calculator against XBRL and a quarter of them correct refusals, gave both.</p>
       <div class="facts">
-        <span>Training</span><span>The laptop GPU cannot compute in the usual 16-bit format for this model, so it trained in 32-bit with part of the model kept in system memory: 2 hours 13 minutes.</span>
+        <span>Training</span><span>The laptop GPU cannot compute in the usual 16-bit format for this model, so it trained in 32-bit with part of the model kept in system memory: 2 hours 14 minutes.</span>
         <span>Result</span><span>429 of 530 correct, with no significant difference from Gemma 4 E4B at twice the size (432, p = 0.85); multi-step 61 of 83; invented figures 13 of 93. McNemar's test gives p = 8&times;10<sup>&minus;8</sup> against the released model with the same instructions (365 correct) and p = 2&times;10<sup>&minus;19</sup> against the same model built identically without training (308).</span>
       </div>
     </li>
@@ -270,6 +285,107 @@
       </div>
     </li>
   </ol>
+
+  <h2 id="experiments">Experiments</h2>
+  <p>These tests decided how the model, the prompt and the search work, also the ones that failed. The <a href="{{experiments_url}}">published data</a> holds the answer to every question, the settings, the training logs and checksums, so each count can be checked. FinanceBench questions are given by their number only, because that test has its own licence.</p>
+  <div class="card tbl scroll">
+    <table>
+      <tr><th>Experiment</th><th>Result, before &rarr; after</th><th>Decision</th></tr>
+      <tr><td>Four fine-tunes of Llama 3.2 3B</td><td>FinanceBench, right pages given: 43 of 89 &rarr; 18, 27 and 40. With the corrected prompt: 25 of 51 &rarr; 25</td><td>Not used</td></tr>
+      <tr><td>The last of them on a larger test</td><td>295 &rarr; 284 of 530 (p = 0.34); invented 71 &rarr; 32 of 93</td><td>Not used</td></tr>
+      <tr><td>Which small model to start from</td><td>Llama 304 of 530; seven others 224 to 416</td><td>Gemma 4 E2B</td></tr>
+      <tr><td>Three of these models on FinanceBench</td><td>Right pages given: Llama 3.2 3B 22, Gemma 4 E4B 30, Qwen3.5 4B 24 of 51. With the search: 14, 16 and 17</td><td>Improve the search</td></tr>
+      <tr><td>Show the work, and let code calculate</td><td>Gemma 4 E2B 317 &rarr; 365 of 530, E4B 363 &rarr; 432, Qwen3 4B 416 &rarr; 414</td><td>Used</td></tr>
+      <tr><td>Fine-tune of Gemma 4 E2B</td><td>365 &rarr; 429 of 530; invented 77 &rarr; 13 of 93</td><td>Used</td></tr>
+      <tr><td>A second model that reorders the search results</td><td>Right page among the first four: 50 of 112 &rarr; 37, 36 and 39</td><td>Not used</td></tr>
+      <tr><td>Less text for the model to read</td><td>Three passages: 15 &rarr; 13 of 51 (can be chance). Shortened passages: 19 &rarr; 13, 6 and 5</td><td>Not used</td></tr>
+      <tr><td>Search settings</td><td>All figures found, with all kept changes together: 787 &rarr; 1,022 of 1,431</td><td>Used</td></tr>
+      <tr><td>Search versions with the model&rsquo;s answers</td><td>FinanceBench: 18 &rarr; 24 &rarr; 21 of 51</td><td>Third version, for everyday wording</td></tr>
+      <tr><td>One question typed in six ways</td><td>326 &rarr; 364 of 522</td><td>Used</td></tr>
+    </table>
+  </div>
+
+  <h3 id="case-study" class="case">Case study: the base model mattered more than the first fine-tunes</h3>
+  <p><b>Problem.</b> The first prototype came with Llama 3.2 3B, and nobody had asked whether it was the right model. Four fine-tunes in two days did not make it more accurate.</p>
+  <p><b>What the tests showed.</b> The first two fine-tunes were worse than the original, because their training data did not look like the real task. The fourth had better data and invented fewer than half as many figures, but was no more accurate. Only then were other models tested on the same questions. Untrained, Gemma 4 E4B and Qwen3 4B answered far more of them than the best Llama fine-tune.</p>
+  <div class="card tbl scroll">
+    <table class="bars">
+      <tr><th>Model</th><th class="bar"></th><th class="num">Correct, of 530</th><th class="num">Invented, of 93</th></tr>
+      <tr><td>Llama 3.2 3B, original</td><td class="bar"><span style="width:55.7%"></span></td><td class="num">295</td><td class="num">71</td></tr>
+      <tr><td>Llama 3.2 3B, fourth fine-tune</td><td class="bar"><span style="width:53.6%"></span></td><td class="num">284</td><td class="num">32</td></tr>
+      <tr><td>Gemma 4 E2B, original</td><td class="bar"><span style="width:59.8%"></span></td><td class="num">317</td><td class="num">34</td></tr>
+      <tr><td>Gemma 4 E4B, original</td><td class="bar"><span style="width:68.5%"></span></td><td class="num">363</td><td class="num">24</td></tr>
+      <tr><td>Qwen3 4B, original</td><td class="bar"><span style="width:78.5%"></span></td><td class="num">416</td><td class="num">19</td></tr>
+      <tr><td>Gemma 4 E2B, told to show its work</td><td class="bar"><span style="width:68.9%"></span></td><td class="num">365</td><td class="num">77</td></tr>
+      <tr class="ours"><td>Gemma 4 E2B, fine-tuned (in use)</td><td class="bar"><span style="width:80.9%"></span></td><td class="num">429</td><td class="num">13</td></tr>
+    </table>
+  </div>
+  <p class="muted">623 questions on 40 companies that were not used in training. For 93 of them the passages do not hold the answer, so any figure is invented. The two Llama rows ran with other software than the Gemma rows; the original Llama scores 304 there.</p>
+  <p><b>Decision.</b> Start from the model that lacks one skill, not from the one with the highest score. Qwen3 4B was the strongest, but it already calculated well, did not follow the show-your-work format, and is expected to be slower on a processor. Gemma 4 E2B read single figures almost as well, fitted on the laptop, and was weak at calculation. The training then had one clear target: write the figures and a formula, let code calculate, and decline when the figure is missing.</p>
+  <p><b>Result.</b> 429 of 530 correct, against 365 before training and 432 for a model of twice the size, with the fewest invented figures of all. The untrained Qwen3 4B, with 416, is not clearly behind (p = 0.25). It was not fine-tuned, so it might do better still.</p>
+  <figure class="card diagram loss">
+    <div class="scroll">
+    <svg viewBox="0 0 760 252" role="img" aria-labelledby="lt ld">
+      <title id="lt">Loss during the training of the released model</title>
+      <desc id="ld">Training loss falls from 0.97 to 0.013 in 342 steps. Validation loss is 0.042 after 86 steps, 0.030 after 172, 0.018 after 258 and 0.017 at the end.</desc>
+      <g>
+        <line class="grid" x1="60" x2="640" y1="20.0" y2="20.0"/><text class="s" x="52" y="24.0" text-anchor="end">1</text>
+        <line class="grid" x1="60" x2="640" y1="115.0" y2="115.0"/><text class="s" x="52" y="119.0" text-anchor="end">0.1</text>
+        <line class="grid" x1="60" x2="640" y1="210.0" y2="210.0"/><text class="s" x="52" y="214.0" text-anchor="end">0.01</text>
+        <text class="s" x="60.0" y="228" text-anchor="middle">0</text>
+        <text class="s" x="229.6" y="228" text-anchor="middle">100</text>
+        <text class="s" x="399.2" y="228" text-anchor="middle">200</text>
+        <text class="s" x="568.8" y="228" text-anchor="middle">300</text>
+        <text class="s" x="350" y="246" text-anchor="middle">training step</text>
+        <polyline class="train" points="77.0,21.2 93.9,87.0 110.9,119.6 127.8,131.0 144.8,148.1 161.8,148.2 178.7,147.5 195.7,146.0 212.6,156.0 229.6,152.4 246.5,154.1 263.5,162.5 280.5,161.1 297.4,171.9 314.4,158.3 331.3,171.1 348.3,184.4 365.3,179.5 382.2,187.8 399.2,179.4 416.1,179.2 433.1,192.3 450.1,194.2 467.0,195.4 484.0,190.3 500.9,198.7 517.9,206.3 534.9,194.7 551.8,183.3 568.8,189.4 585.7,183.5 602.7,199.4 619.6,192.6 636.6,200.3"/>
+        <polyline class="val" points="205.8,150.5 351.7,165.0 497.5,185.8 640.0,187.9"/>
+        <circle class="hit" cx="77.0" cy="21.2" r="8"><title>Step 10: training loss 0.971</title></circle>
+        <circle class="hit" cx="93.9" cy="87.0" r="8"><title>Step 20: training loss 0.197</title></circle>
+        <circle class="hit" cx="110.9" cy="119.6" r="8"><title>Step 30: training loss 0.090</title></circle>
+        <circle class="hit" cx="127.8" cy="131.0" r="8"><title>Step 40: training loss 0.068</title></circle>
+        <circle class="hit" cx="144.8" cy="148.1" r="8"><title>Step 50: training loss 0.045</title></circle>
+        <circle class="hit" cx="161.8" cy="148.2" r="8"><title>Step 60: training loss 0.045</title></circle>
+        <circle class="hit" cx="178.7" cy="147.5" r="8"><title>Step 70: training loss 0.045</title></circle>
+        <circle class="hit" cx="195.7" cy="146.0" r="8"><title>Step 80: training loss 0.047</title></circle>
+        <circle class="hit" cx="212.6" cy="156.0" r="8"><title>Step 90: training loss 0.037</title></circle>
+        <circle class="hit" cx="229.6" cy="152.4" r="8"><title>Step 100: training loss 0.040</title></circle>
+        <circle class="hit" cx="246.5" cy="154.1" r="8"><title>Step 110: training loss 0.039</title></circle>
+        <circle class="hit" cx="263.5" cy="162.5" r="8"><title>Step 120: training loss 0.032</title></circle>
+        <circle class="hit" cx="280.5" cy="161.1" r="8"><title>Step 130: training loss 0.033</title></circle>
+        <circle class="hit" cx="297.4" cy="171.9" r="8"><title>Step 140: training loss 0.025</title></circle>
+        <circle class="hit" cx="314.4" cy="158.3" r="8"><title>Step 150: training loss 0.035</title></circle>
+        <circle class="hit" cx="331.3" cy="171.1" r="8"><title>Step 160: training loss 0.026</title></circle>
+        <circle class="hit" cx="348.3" cy="184.4" r="8"><title>Step 170: training loss 0.019</title></circle>
+        <circle class="hit" cx="365.3" cy="179.5" r="8"><title>Step 180: training loss 0.021</title></circle>
+        <circle class="hit" cx="382.2" cy="187.8" r="8"><title>Step 190: training loss 0.017</title></circle>
+        <circle class="hit" cx="399.2" cy="179.4" r="8"><title>Step 200: training loss 0.021</title></circle>
+        <circle class="hit" cx="416.1" cy="179.2" r="8"><title>Step 210: training loss 0.021</title></circle>
+        <circle class="hit" cx="433.1" cy="192.3" r="8"><title>Step 220: training loss 0.015</title></circle>
+        <circle class="hit" cx="450.1" cy="194.2" r="8"><title>Step 230: training loss 0.015</title></circle>
+        <circle class="hit" cx="467.0" cy="195.4" r="8"><title>Step 240: training loss 0.014</title></circle>
+        <circle class="hit" cx="484.0" cy="190.3" r="8"><title>Step 250: training loss 0.016</title></circle>
+        <circle class="hit" cx="500.9" cy="198.7" r="8"><title>Step 260: training loss 0.013</title></circle>
+        <circle class="hit" cx="517.9" cy="206.3" r="8"><title>Step 270: training loss 0.011</title></circle>
+        <circle class="hit" cx="534.9" cy="194.7" r="8"><title>Step 280: training loss 0.015</title></circle>
+        <circle class="hit" cx="551.8" cy="183.3" r="8"><title>Step 290: training loss 0.019</title></circle>
+        <circle class="hit" cx="568.8" cy="189.4" r="8"><title>Step 300: training loss 0.016</title></circle>
+        <circle class="hit" cx="585.7" cy="183.5" r="8"><title>Step 310: training loss 0.019</title></circle>
+        <circle class="hit" cx="602.7" cy="199.4" r="8"><title>Step 320: training loss 0.013</title></circle>
+        <circle class="hit" cx="619.6" cy="192.6" r="8"><title>Step 330: training loss 0.015</title></circle>
+        <circle class="hit" cx="636.6" cy="200.3" r="8"><title>Step 340: training loss 0.013</title></circle>
+        <circle class="dot" cx="205.8" cy="150.5" r="5"><title>Step 86: validation loss 0.042</title></circle>
+        <circle class="dot" cx="351.7" cy="165.0" r="5"><title>Step 172: validation loss 0.030</title></circle>
+        <circle class="dot" cx="497.5" cy="185.8" r="5"><title>Step 258: validation loss 0.018</title></circle>
+        <circle class="dot" cx="640.0" cy="187.9" r="5"><title>Step 342: validation loss 0.017</title></circle>
+        <text class="s" x="650" y="185.9">validation 0.017</text>
+        <text class="s" x="650" y="212.3">training 0.013</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Loss (the model's error on its training task, logarithmic scale) for the released model: 1,365 examples, two passes, 2 hours 14 minutes. A low loss does not show that the answers are right: the first Llama fine-tune also lowered its loss, and then answered far fewer questions.</figcaption>
+  </figure>
+  <p><b>What this does not show.</b> The same 623 questions also chose the starting model and the answer format, so 429 may be slightly too good. Questions for which the passages hold only a part of the figures were left out. The right passage was given in these tests. With its own search the system answers 21 of 51 FinanceBench questions, so finding the passage is the weaker part. The questions ask for figures, not for explanations, and each model was trained once, so the effect of chance in training is not known.</p>
+  <p><b>Lesson.</b> Compare base models on the real task before the first fine-tune, and build a test that is large enough to tell two models apart.</p>
 
   <h2 id="tools">Tools and libraries, by step</h2>
   <p>Versions are those pinned in the project's lock files at the time of writing. All software is open source unless marked as a service.</p>
