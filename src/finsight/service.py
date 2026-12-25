@@ -116,8 +116,9 @@ class AnswerService:
             return _cache_key(req) in self._cache
 
     def _normalized(self, req: AskRequest) -> tuple[AskRequest, str | None]:
-        """The request with misspelt finance terms corrected, and the corrected
-        question (None if nothing changed). Company names are left alone."""
+        """The request with misspelt finance terms corrected and what a follow-up leaves out
+        added, and the question it became (None if nothing changed). Company names are left
+        alone."""
         companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
         keep = name_words([*companies, *companies.values()])
         names: list[str] = []
@@ -125,10 +126,15 @@ class AnswerService:
             from finsight.rag.retriever import name_variants  # rag imports this module
 
             names = [v for t, c in companies.items() for v in name_variants(t, c) if " " not in v]
-        fixed, changes = correct_spelling(req.question, keep, names)
-        if not changes:
-            return req, None
-        return req.model_copy(update={"question": fixed}), fixed
+        question, _ = correct_spelling(req.question, keep, names)
+        if req.previous and companies and not req.context and not req.filters:
+            from finsight.rag.followup import complete
+
+            shown = {ticker: display_name(name) for ticker, name in companies.items()}
+            question = complete(question, req.previous, shown) or question
+        changed = question != req.question
+        req = req.model_copy(update={"question": question, "previous": None})
+        return req, question if changed else None
 
     def _similar_companies(self, req: AskRequest) -> list[str]:
         """For a question that names no listed company: the same question with each listed
@@ -192,7 +198,7 @@ class AnswerService:
         )
 
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
-        """Answer one question (see _answer), after correcting its spelling."""
+        """Answer one question (see _answer), after correcting its spelling and completing it."""
         req, interpreted = self._normalized(req)
         result = self._answer(req, on_step)
         return result.model_copy(update={"interpreted": interpreted}) if interpreted else result

@@ -25,12 +25,17 @@ class AskRequest(BaseModel):
         default=None, max_length=12_000, description="Optional pasted 10-K excerpt"
     )
     filters: Filters | None = None
+    previous: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="The question before this one, to complete a follow-up such as 'and in 2024?'",
+    )
 
-    @field_validator("question")
+    @field_validator("question", "previous")
     @classmethod
-    def _straight_apostrophes(cls, value: str) -> str:
+    def _straight_apostrophes(cls, value: str | None) -> str | None:
         """Phones type "Adobe\u2019s"; questions are read with "Adobe's"."""
-        return value.replace("\u2019", "'")
+        return value and value.replace("\u2019", "'")
 
 
 class Citation(BaseModel):
@@ -131,7 +136,8 @@ class AskResponse(BaseModel):
     trace: Trace | None = None
     # Multi-year answers from SEC XBRL data, shown as a table.
     series: SeriesInfo | None = None
-    # The question as searched, when spelling was corrected ("Marin" -> "margin").
+    # The question as searched, when spelling was corrected ("Marin" -> "margin") or a
+    # follow-up was completed ("and in 2024?").
     interpreted: str | None = None
     # Versions of an ambiguous question, or of one with a misspelt company, to choose from.
     suggestions: list[str] = []

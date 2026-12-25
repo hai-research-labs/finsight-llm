@@ -114,7 +114,7 @@ SHORT_WORDS = frozenset(_SHORT_WORDS_TEXT.split())
 
 
 @lru_cache(maxsize=4096)
-def _mention(ticker: str, company: str) -> re.Pattern[str]:
+def mention(ticker: str, company: str) -> re.Pattern[str]:
     """Matches the ways a question can name the company: its symbol in capitals, or in
     any case when it has 3+ letters and is not an ordinary word ("nflx", "awk" yes;
     "cost", "cat" no: those tickers are also words), its name, or an alias. Also the plural
@@ -137,13 +137,13 @@ def without_names(question: str, tickers: Iterable[str], companies: dict[str, st
     out = question
     for ticker in tickers:
         if ticker in companies:
-            out = _mention(ticker, companies[ticker]).sub(" ", out)
+            out = mention(ticker, companies[ticker]).sub(" ", out)
     return out if re.search(r"[A-Za-z]{2}|[A-Za-z]&[A-Za-z]", out) else question
 
 
 def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
-    """Tickers whose symbol, name or alias appear in the question (_mention)."""
-    return [t for t, company in companies.items() if _mention(t, company).search(question)]
+    """Tickers whose symbol, name or alias appear in the question (mention)."""
+    return [t for t, company in companies.items() if mention(t, company).search(question)]
 
 
 def detect_year(question: str) -> int | None:

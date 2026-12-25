@@ -9,6 +9,21 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Follow-up questions in one chat
+
+**Problem.** Each question was read alone. After "Adobe 2026 net sales", "ok adobe 2025" or "and in 2024?" had lost the item or the company.
+**Change.** The page sends the previous question along, as it was understood, and `rag/followup.py` adds the company, the item or the years that the new
+one leaves out. This is done by rules, without the model, so it takes no extra time and the same words always give the same question. The page shows the
+result as "Interpreted as". Checks, stored answers and search all use the completed question. The server stores no conversation; it lives in the browser tab until
+"New chat" or until the tab is closed.
+**Limits.** A question with a word the rules do not know is left as it is, because the word can be a company that is not in the list: "Tesla revenue 2025" must
+not become a question about Adobe. A question that names another company and an item but no year gets no year from the one before, unless it begins like a follow-up
+("and Microsoft net income"). Follow-ups about text, such as "why did it fall?", are not covered yet (A4 in `docs/product.md`).
+**Review.** About 1,700 follow-ups were tried before release. "NOW net income" (ServiceNow) and "特斯拉 net income" (Tesla) became questions about Adobe, a
+quarter became the full year, and "New chat" brought the old chat back while an answer was under way. A word in capitals that is also a ticker, an unknown
+script and an earlier question that is not read completely now stop the completion.
+**Tests.** `test_followup.py`, `scripts/user_tests.py`.
+
 ## 2026-12-25 · Asking about Adobe 2025 and 2026
 
 **Found by.** The owner, on the staging and live sites, from a phone and a laptop.
