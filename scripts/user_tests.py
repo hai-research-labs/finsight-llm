@@ -43,6 +43,7 @@ class Case:
     has: str = ""  # must be in the reply (or in an offered question)
     never: tuple[str, ...] = ()  # must not be in the answer
     context: str | None = None
+    previous: str | None = None  # the question before this one, for a follow-up
     not_verified: bool = False  # the "SEC verified" label would be wrong
 
 
@@ -61,6 +62,7 @@ CASES: tuple[Case, ...] = (
     Case("phrasing", "What was General Mills' revenue in 2022?", "filed", "18,99"),
     Case("phrasing", "apple revenue 2026", "filed", "478,834"),
     Case("phrasing", "how much did costco make in sales in 2021", "filed", "195,929"),
+    Case("phrasing", "What was Boeing\u2019s revenue in 2022?", "verified", "66,608"),  # a phone's
     Case("phrasing", "MSFT operating income FY26", "filed", "155,237"),
     Case("phrasing", "What was Boeing's net income in 2022?", "filed", "4,935"),
     Case("phrasing", "hey what did american water earn in 2022, net income i mean", "filed", "820"),
@@ -122,9 +124,17 @@ CASES: tuple[Case, ...] = (
     Case("trap", "What was Oracle's revenue in 2022?", "refused"),
     Case("trap", "What will Apple's revenue be in 2031?", "refused"),
     Case("trap", "revenue?", "refused"),
+    Case("trap", "ok boeing 2022", "choice", "Boeing"),  # nothing asked about it
+    Case("trap", "Boeing 2035 revenue", "refused"),
     # --- Text questions: often declined today, but never without a source.
     Case("text", "What are Apple's main risk factors?", "safe"),
     Case("text", "Why did Boeing lose money in 2022?", "safe"),
+    # --- Follow-ups: what they leave out comes from the question before.
+    Case("follow-up", "and in 2021?", "filed", "62,286", previous="Boeing revenue in 2022"),
+    Case("follow-up", "ok boeing 2021", "filed", "62,286", previous="Boeing 2022 revenue"),
+    Case("follow-up", "and Nike?", "filed", "46,710", previous="Boeing revenue in 2022"),
+    Case("follow-up", "net income?", "filed", "4,935", previous="Boeing revenue in 2022"),
+    Case("follow-up", "Oracle revenue 2021", "refused", previous="Boeing revenue in 2022"),
     # --- Pasted text.
     Case("pasted", "What was total net sales in 2026?", "shown", "478,834", context=PASTED),
     Case("pasted", "What was operating income in 2026?", "refused", context=PASTED),
@@ -182,8 +192,10 @@ class Site:
         except urllib.error.HTTPError as e:
             return e.code, e.headers.get("Retry-After") or ""
 
-    def ask(self, question: str, context: str | None = None) -> tuple[int, dict[str, Any]]:
-        body = {"question": question} | ({"context": context} if context else {})
+    def ask(
+        self, question: str, context: str | None = None, previous: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        body = {"question": question, "context": context, "previous": previous}
         for _ in range(8):
             status, text = self.call("/ask", body)
             self.metered += status != 422  # not a valid request, so nothing was served
@@ -288,7 +300,7 @@ def main() -> None:
     cases = [c for c in CASES if not args.only or c.group in args.only]
     for case in cases:
         began = time.perf_counter()
-        status, reply = site.ask(case.question, case.context)
+        status, reply = site.ask(case.question, case.context, case.previous)
         shown = " / ".join(reply.get("suggestions") or []) or str(reply.get("answer") or status)
         wrong = problem(case, status, reply)
         report(case.group, case.question, wrong, shown, time.perf_counter() - began)

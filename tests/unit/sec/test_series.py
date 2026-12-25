@@ -173,3 +173,47 @@ def test_service_falls_back_when_the_sec_is_unreachable() -> None:
     assert result.trace is not None
     steps = {s.name: s for s in result.trace.steps}
     assert steps["SEC figures"].ok is False
+
+
+@pytest.mark.parametrize(
+    ("question", "choice"),
+    [
+        ("Walmart 2024 net sales", "Walmart 2022 net sales"),
+        ("Walmart revenue growth in FY24", "Walmart revenue growth in 2022"),
+        ("Walmart revenue growth from 2023 to 2024", "Walmart revenue growth from 2021 to 2022"),
+        ("Walmart revenue from 2025 to 2026", "Walmart revenue from 2021 to 2022"),
+    ],
+)
+def test_a_year_without_a_report_yet_is_named_and_the_latest_offered(
+    question: str, choice: str
+) -> None:
+    llm = FakeLLM(reply="should not be called")
+    service = AnswerService(llm, series=held_lookup(FakeEdgar))
+    result = service.answer(AskRequest(question=question))
+    assert result.reason == "not_filed" and result.verification is None and llm.calls == []
+    assert "no annual report (10-K) of Walmart Inc. for fiscal 202" in result.answer
+    assert result.answer.endswith("The latest one I found is for fiscal 2022.")
+    assert result.suggestions == [choice]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much debt of Walmart is due in 2028?",
+        "What does Walmart expect for 2027?",
+        "What was Walmart's net income in 2022?",
+    ],
+)
+def test_a_later_year_can_be_meant(question: str) -> None:
+    service = AnswerService(FakeLLM(reply="no"), series=held_lookup(FakeEdgar))
+    assert service.answer(AskRequest(question=question)).reason != "not_filed"
+
+
+def test_without_sec_data_a_later_year_is_searched_in_the_reports() -> None:
+    service = AnswerService(FakeLLM(reply="no"), series=held_lookup(Broken))
+    result = service.answer(AskRequest(question="Walmart 2024 net sales"))
+    assert result.reason == "no_sources"
+
+
+def held_lookup(edgar: type[FakeEdgar]) -> SeriesLookup:
+    return SeriesLookup(edgar, lambda: {"WMT": "Walmart Inc."}, lambda: {"WMT": {2021, 2022}})

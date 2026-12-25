@@ -9,6 +9,35 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Follow-up questions in one chat
+
+**Problem.** Each question was read alone. After "Adobe 2026 net sales", "ok adobe 2025" or "and in 2024?" had lost the item or the company.
+**Change.** The page sends the previous question along, as it was understood, and `rag/followup.py` adds the company, the item or the years that the new
+one leaves out. This is done by rules, without the model, so it takes no extra time and the same words always give the same question. The page shows the
+result as "Interpreted as". Checks, stored answers and search all use the completed question. The server stores no conversation; it lives in the browser tab until
+"New chat" or until the tab is closed.
+**Limits.** A question with a word the rules do not know is left as it is, because the word can be a company that is not in the list: "Tesla revenue 2025" must
+not become a question about Adobe. A question that names another company and an item but no year gets no year from the one before, unless it begins like a follow-up
+("and Microsoft net income"). Follow-ups about text, such as "why did it fall?", are not covered yet (A4 in `docs/product.md`).
+**Review.** About 1,700 follow-ups were tried before release. "NOW net income" (ServiceNow) and "特斯拉 net income" (Tesla) became questions about Adobe, a
+quarter became the full year, and "New chat" brought the old chat back while an answer was under way. A word in capitals that is also a ticker, an unknown
+script and an earlier question that is not read completely now stop the completion.
+**Tests.** `test_followup.py`, `scripts/user_tests.py`.
+
+## 2026-12-25 · Asking about Adobe 2025 and 2026
+
+**Found by.** The owner, on the staging and live sites, from a phone and a laptop.
+**Nothing asked.** "adob 2025" and "ok adobe 2025" name a company and a year but no item. The report was searched for these words and the reply was a
+refusal. The page now asks what the visitor would like to know and offers three questions. The rule fires on none of 7,824 saved questions.
+**Year not filed yet.** "Adobe 2026 net sales" was answered with "not in the source", although no 10-K for fiscal 2026 exists. When a standard figure is asked
+for a year after the last 10-K, the page now says which report is the latest and offers the same question for that year.
+**Apostrophes.** Phones type a curly one, and "Adobe\u2019s revenue in 2025" was then not recognised as a standard item, so it got no comparison with SEC data.
+Words in other scripts were skipped, so "Netflix \u4e2d\u56fd revenue" (China) was read as the revenue of the whole company. Both were found in review and are fixed.
+**Company list.** A company added on another device showed up only after a reload; the list is now read again when the visitor returns to the page. Staging and
+live keep separate libraries, so a report added on one is not on the other.
+**Dark mode.** Scrollbars stayed white; the pages now declare both colour schemes.
+**Tests.** `test_service.py`, `test_series.py`, `scripts/user_tests.py`.
+
 ## 2026-12-25 · What a first-time visitor reads on the chat page
 
 **Found by.** An outside review of the live and staging pages ([#107](https://github.com/hai-research-labs/finwren/issues/107)).
@@ -20,6 +49,9 @@ only on the Performance page. It is about five weeks: traces older than 30 days 
 service settings from the live release.
 (7) On a phone, the diagram of the Architecture page and a table on the Integrations page made the whole page wider than the screen; they now scroll inside
 their box. The other pages fit.
+(8) The longer examples and hint left the answers 79 px of height on an iPhone 13 (145 before), found by asking a question on staging; until then only the
+width had been measured. The examples now disappear after the first question, the conversation has its own height on small screens (412 px there), and a
+long answer is shown from its start instead of its end, also when the page is reloaded.
 **Open.** Tables in the quoted passages, and a link from each passage to its 10-K.
 **Tests.** `test_brand.py`.
 

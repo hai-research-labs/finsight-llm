@@ -201,6 +201,13 @@ class SeriesLookup:
             self._cache.move_to_end(cik)
             return cik, hit[1]
 
+    def latest_filed(self, ticker: str) -> int | None:
+        """The last fiscal year with a 10-K in the SEC data, by the items every company files."""
+        _, facts = self.facts(ticker)
+        items = (METRICS[key] for key in ("revenue", "net_income", "total_assets"))
+        years = [r.year for m in items for r in totals.annual(facts, m.tags, m.kind)]
+        return max(years, default=None)
+
     def company(self, question: str, ticker: str | None = None) -> tuple[str, str] | None:
         """(ticker, name) when the request picks a company the app knows (`ticker`), or the
         question names exactly one."""

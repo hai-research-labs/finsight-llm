@@ -116,8 +116,9 @@ class AnswerService:
             return _cache_key(req) in self._cache
 
     def _normalized(self, req: AskRequest) -> tuple[AskRequest, str | None]:
-        """The request with misspelt finance terms corrected, and the corrected
-        question (None if nothing changed). Company names are left alone."""
+        """The request with misspelt finance terms corrected and what a follow-up leaves out
+        added, and the question it became (None if nothing changed). Company names are left
+        alone."""
         companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
         keep = name_words([*companies, *companies.values()])
         names: list[str] = []
@@ -125,10 +126,15 @@ class AnswerService:
             from finsight.rag.retriever import name_variants  # rag imports this module
 
             names = [v for t, c in companies.items() for v in name_variants(t, c) if " " not in v]
-        fixed, changes = correct_spelling(req.question, keep, names)
-        if not changes:
-            return req, None
-        return req.model_copy(update={"question": fixed}), fixed
+        question, _ = correct_spelling(req.question, keep, names)
+        if req.previous and companies and not req.context and not req.filters:
+            from finsight.rag.followup import complete
+
+            shown = {ticker: display_name(name) for ticker, name in companies.items()}
+            question = complete(question, req.previous, shown) or question
+        changed = question != req.question
+        req = req.model_copy(update={"question": question, "previous": None})
+        return req, question if changed else None
 
     def _similar_companies(self, req: AskRequest) -> list[str]:
         """For a question that names no listed company: the same question with each listed
@@ -162,8 +168,37 @@ class AnswerService:
         years = suggest_years(req.question, held if isinstance(held, list) else (), latest)
         return years if asked_item(years[0], tickers[0], companies) else []
 
+    def _nothing_asked(self, req: AskRequest) -> tuple[str, list[str]] | None:
+        """For a question that names one listed company and nothing to look up ("ok adobe
+        2025"): a question back, and questions to choose from."""
+        if req.context:
+            return None
+        from finsight.rag.retriever import detect_tickers  # rag imports this module
+        from finsight.sec.asked import asks_nothing
+        from finsight.sec.years import years_in
+
+        companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
+        tickers = detect_tickers(req.question, companies)
+        if len(tickers) != 1 or not asks_nothing(req.question, tickers[0], companies):
+            return None
+        listed = next(c for c in library_contents(self.retriever) if c["ticker"] == tickers[0])
+        held = listed["fiscal_years"]
+        asked = sorted(years_in(req.question))
+        years = asked or ([max(held)] if isinstance(held, list) and held else [])
+        when = f" in fiscal {years[0]}" if len(years) == 1 else ""
+        if len(years) > 1:
+            when = f" from {years[0]} to {years[-1]}"
+        name = listed["company"]
+        return (
+            f"What would you like to know about {name}{when if asked else ''}?",
+            [
+                f"What was {name}'s {item}{when}?"
+                for item in ("total revenue", "net income", "operating margin")
+            ],
+        )
+
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
-        """Answer one question (see _answer), after correcting its spelling."""
+        """Answer one question (see _answer), after correcting its spelling and completing it."""
         req, interpreted = self._normalized(req)
         result = self._answer(req, on_step)
         return result.model_copy(update={"interpreted": interpreted}) if interpreted else result
@@ -238,6 +273,16 @@ class AnswerService:
                 update={"suggestions": years}
             )
 
+        nothing_asked = self._nothing_asked(req)
+        if nothing_asked:
+            with tracer.step("clarify") as t:
+                t.ok = False
+                t.detail = "The question names a company but nothing to look up"
+            text, choices = nothing_asked
+            return respond(text, [], Verdict(ok=False, reason=Reason.NO_ITEM)).model_copy(
+                update={"suggestions": choices}
+            )
+
         key = _cache_key(req)
         if self.cache_size > 0:
             with self._lock:
@@ -265,6 +310,12 @@ class AnswerService:
                 text, update = answered
                 return respond(text, [], Verdict(True)).model_copy(
                     update={**update, "verification": "sec_verified"}
+                )
+            not_filed = self._not_filed(req, tracer)
+            if not_filed is not None:
+                text, choice = not_filed
+                return respond(text, [], Verdict(ok=False, reason=Reason.NOT_FILED)).model_copy(
+                    update={"suggestions": [choice]}
                 )
 
         # Pasted context wins; otherwise search the 10-K library.
@@ -455,6 +506,43 @@ class AnswerService:
             )
             t.attributes["output.value"] = info.source_url
         return (series_text(info), {"series": info}) if found else None
+
+    def _not_filed(self, req: AskRequest, tracer: Tracer) -> tuple[str, str] | None:
+        """For a figure of a fiscal year after the company's last 10-K: a message that says so,
+        and the question for the last year. Only when a figure is asked for: elsewhere a later
+        year can be meant, as in "How much debt is due in 2028?"."""
+        from finsight.sec.years import YEAR, years_in
+
+        assert self.series is not None
+        ticker = req.filters.ticker if req.filters else None
+        years = years_in(req.question)
+        query = self.series.match(req.question) or self.series.match_formula(req.question, ticker)
+        if query is None or not years:
+            return None
+        held = self.series.years().get(query.ticker, set()) if self.series.years else set()
+        if max(years) <= max(held, default=0):
+            return None
+        with tracer.step("SEC filings", kind="TOOL") as t:
+            try:
+                filed = self.series.latest_filed(query.ticker)
+            except Exception as e:  # SEC unreachable: search the reports
+                log.warning("SEC data for %s failed: %s", query.ticker, e)
+                t.detail = SEC_UNREACHABLE
+                return None
+            latest = max(held | ({filed} if filed else set()), default=None)
+            if latest is None or max(years) <= latest:
+                t.detail = "The company has filed a report for this year"
+                return None
+            t.ok = False
+            t.detail = f"The last 10-K of {query.ticker} is for fiscal {latest}"
+        # The years move together, so that growth from 2025 to 2026 becomes 2024 to 2025.
+        back = max(years) - latest
+        choice = YEAR.sub(lambda m: str(max(years_in(m.group(0))) - back), req.question)
+        return (
+            f"I found no annual report (10-K) of {display_name(query.company)} for fiscal "
+            f"{max(years)} yet. The latest one I found is for fiscal {latest}.",
+            choice,
+        )
 
     def _can_ask_sec(self, req: AskRequest) -> bool:
         return self.xbrl_check and self.series is not None and not req.context
