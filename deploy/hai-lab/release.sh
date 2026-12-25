@@ -7,8 +7,8 @@
 # for the container's health check, and rolls back by itself on failure.
 #
 # Two channels, each a tag on GHCR and an app container on this server:
-#   :staging -> finsight-staging (staging.finsight.yogasuhas.com), moved by CI on every merge
-#   :live    -> finsight         (finsight.yogasuhas.com), moved by CI on a version tag v*
+#   :staging -> finsight-staging (staging.finwren.yogasuhas.com), moved by CI on every merge
+#   :live    -> finsight         (finwren.yogasuhas.com), moved by CI on a version tag v*
 # Both share the model server and Qdrant (staging uses its own Qdrant collection).
 #
 #   release.sh            release staging, then live, if their tag changed

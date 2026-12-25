@@ -3,7 +3,7 @@
 Used by .github/workflows/deploy.yml after a release to the EC2 server.
 Standard library only, so the runner needs no project install.
 
-    python scripts/verify_release.py --url https://finsight.yogasuhas.com --commit <sha>
+    python scripts/verify_release.py --url https://finwren.yogasuhas.com --commit <sha>
 """
 
 from __future__ import annotations
@@ -24,9 +24,9 @@ def _get(url: str, timeout: float = 10) -> dict[str, Any]:
 
 
 def _post(url: str, body: dict[str, Any], timeout: float = 300) -> dict[str, Any]:
-    req = urllib.request.Request(
-        url, json.dumps(body).encode(), {"Content-Type": "application/json"}, method="POST"
-    )
+    # The second header keeps these questions apart from the visitors' in the meter.
+    headers = {"Content-Type": "application/json", "X-Release-Check": "1"}
+    req = urllib.request.Request(url, json.dumps(body).encode(), headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data: dict[str, Any] = json.loads(r.read())
     return data

@@ -3,9 +3,9 @@ name: Deploy
 # Continuous delivery to the AWS EC2 server, in two steps.
 #   main is green in CI -> build the image once -> smoke-test that exact image
 #   -> push it to GHCR tagged with the commit -> mark it :staging (job staging)
-#   -> the server releases it on staging.finsight.yogasuhas.com -> verify.
+#   -> the server releases it on staging.finwren.yogasuhas.com -> verify.
 #   A version tag v* on a commit of main -> mark that same image :live and
-#   :<version> (job live) -> the server releases it on finsight.yogasuhas.com
+#   :<version> (job live) -> the server releases it on finwren.yogasuhas.com
 #   -> verify -> else roll back.
 # Manual run (Actions tab -> Deploy -> Run workflow) with a commit SHA and a
 # target redeploys that commit there: this is also how to roll back by hand.
@@ -40,8 +40,8 @@ concurrency:
 env:
   IMAGE: ghcr.io/hai-research-labs/finsight-llm
   # The addresses to check after a release: repository variables, else these.
-  APP_URL: ${{ vars.SITE_URL || 'https://finsight.yogasuhas.com' }}
-  STAGING_URL: ${{ vars.STAGING_URL || 'https://staging.finsight.yogasuhas.com' }}
+  APP_URL: ${{ vars.SITE_URL || 'https://finwren.yogasuhas.com' }}
+  STAGING_URL: ${{ vars.STAGING_URL || 'https://staging.finwren.yogasuhas.com' }}
 
 jobs:
   image:

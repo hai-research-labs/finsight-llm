@@ -185,7 +185,7 @@
     </div>
     <figcaption>Nothing reaches the live site without passing the tests, and a release that fails its checks undoes itself.</figcaption>
   </figure>
-  <p class="muted">CI (continuous integration) means every change is tested automatically before it is merged; CD (continuous delivery) means every merged change is released automatically. Each merge is first released to a staging copy of the site (staging.finsight.yogasuhas.com, its own data, the same model server) and checked there; a version tag then moves that same image to the public site. Milestones are tagged as versions (v0.1.0 to v0.4.0) with their test results.</p>
+  <p class="muted">CI (continuous integration) means every change is tested automatically before it is merged; CD (continuous delivery) means every merged change is released automatically. Each merge is first released to a staging copy of the site (its own data, the same model server) and checked there; a version tag then moves that same image to the public site. Milestones are tagged as versions (v0.1.0 to v0.4.0) with their test results.</p>
 
   <h3 style="margin-top:18px">From Hugging Face Spaces to AWS</h3>
   <p>The first public version ran on a Hugging Face Space, a hosting service for machine-learning demos, because it gave a public address within a day. Getting there took five fixes (a network reset on Windows, two token permissions, a paid plan for container Spaces, and the build server running out of memory while compiling the model runtime). CD to the Space then built the image once on GitHub, pointed the Space at it, verified the live answers and restored the previous image on failure.</p>

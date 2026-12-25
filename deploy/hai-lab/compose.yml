@@ -114,7 +114,7 @@ services:
       - finsight_state:/app/state
 
   finsight-staging:
-    # The same app on staging.finsight.yogasuhas.com: every merge to main runs
+    # The same app on staging.finwren.yogasuhas.com: every merge to main runs
     # here first; a version tag moves it to the public site. It shares the
     # model server and Qdrant, with its own collection and its own counts, and
     # does not send traces. Until the first staging release it runs the live image.
