@@ -23,8 +23,10 @@ It runs on a 2-core CPU server without a GPU.
    - A calculator recomputes the formula.
    - Each standard line item (revenue, net income, payables, ...) is compared with the
      value the company reported to the SEC in XBRL for that fiscal year.
-   - An answer that fails a check is declined with the reason. Requests for investment
-     advice and attempts to change the instructions are refused.
+   - The result is compared with the filed value of the item and year the question asks for.
+   - A label shows the outcome: **SEC verified**, **Found in the filing, not SEC verified**, or
+     **Withheld** with the reason. Requests for investment advice and attempts to change the
+     instructions are refused.
 4. **Answers ranges from filed data.** A question about several years of a standard item is
    answered from the SEC's XBRL company facts, without the model, each year linked to its 10-K.
 
@@ -44,18 +46,29 @@ All test companies are absent from the training data.
 
 | Test | Result |
 |---|---|
-| 530 number questions on 40 companies, right passages given: correct | **429** (81%); same model untrained 308; Gemma 4 E4B 432 |
+| 530 number questions on 40 companies, right passages given: correct | **429** (81%); before fine-tuning 365 as released, 308 built the same way; Gemma 4 E4B 432 |
 | 93 questions whose passages lack the answer: a number invented | **13**; same model untrained 70; Gemma 4 E4B 39 |
 | Multi-step calculations (83 of the 530): correct | **61**; untrained model 13 with a plain prompt, 48 with the show-your-work prompt and calculator |
-| Search, 1,420 questions on 42 companies: all numbers of the answer in the 4 passages found | **63.4%** (first search design 54.9%) |
-| FinanceBench, 51 number questions, end to end with search: correct | **25** (first search design 18; right page given 33) |
-| Same: answers shown after every check that are correct | **23 of 27** (85%). The SEC cross-check raised this share from 70% to 82%; a later search fix for margin questions gave the rest |
-| FinanceBench, 61 descriptive questions: answers shown / faithful to the passages (local judge) | **14** / 0.71; agreement with the reference answer 0.14 |
+| Search, 1,431 questions on 42 companies: all numbers of the answer in the 4 passages found | **71.4%** formal, **81.8%** casual wording (first search design 54.9% and 39.8%) |
+| 87 facts, each asked in six wordings, end to end: correct of 522 | **364** (326 before the latest search change) |
+| FinanceBench, 51 number questions, end to end with search: correct | **21** (24 before the latest search change, 18 with the first search design; 33 with the right page given) |
+| Same: answers shown after every check that are correct | **19 of 24** (79%); 12 of the 24 are labelled SEC verified |
+| FinanceBench, 61 descriptive questions: answers shown / supported by the passages (local judge) | **20** / 0.71; agreement with the reference answer 0.18 |
 | Time per answer on the 2-vCPU server | about 21 s |
 
-- The fine-tune's gain over the same model untrained is significant (McNemar's exact
-  test, p = 2×10⁻¹⁹).
-- The difference from Gemma 4 E4B, a model twice its size, is not (p = 0.85).
+- The fine-tune's gain is significant against the released model with the same prompt (365, McNemar's
+  exact test, p = 8×10⁻⁸) and against an untrained model built the same way (308, p = 2×10⁻¹⁹).
+- Between the fine-tune and Gemma 4 E4B, a model twice its size, the test finds no significant
+  difference (p = 0.85). That does not prove that they are equal.
+- The latest search change helps the wording test and lost three FinanceBench questions
+  (p = 0.25). It was kept because the larger search test improved.
+- FinanceBench is scored strictly. Three of the five shown answers scored wrong differ from the
+  reference mainly by rounding: $381.6 million against $382 million, $4,625 million against
+  $4.60 billion, and a return on assets of 1.42% against 0.01.
+- The first search design was measured on an earlier version of the search test with 1,420 questions.
+  The two versions give similar scores: the second design reached 63.4% on 1,420 and 64.4% on 1,431.
+- FinanceBench guided some of the fixes, so its scores are development results. The 530 number
+  questions were used for no training data.
 - The fine-tune took 2 h 13 min on one 8 GB laptop GPU (RTX 2080).
 - How each result was reached, including the approaches that failed, is in
   [docs/engineering-log.md](docs/engineering-log.md).
@@ -163,7 +176,7 @@ image and the published model and index keep that name.
 
 - Only US companies' annual reports (10-K) are covered. Quarterly (10-Q) and current (8-K)
   reports are not.
-- Questions about text, such as risks or strategy, are often declined (47 of 61 in the
+- Questions about text, such as risks or strategy, are often declined (41 of 61 in the
   FinanceBench test): the fine-tune was trained on questions about numbers.
 - About 21 s per answer and one answer at a time on the 2-vCPU server; further questions wait
   in a short queue.

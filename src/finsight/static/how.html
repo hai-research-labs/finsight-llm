@@ -350,11 +350,11 @@
     </div>
   </div>
   <div class="card callout">
-    <p><b>Result.</b> The fine-tuned model matches a model twice its size (429 against 432 correct) and invents figures one third as often (13 against 39). Multi-step calculations rose from 13 to 61 of 83. To rule out chance, the same model built the same way but without fine-tuning was tested too (308 correct). The difference was checked with McNemar's test, which compares two models question by question: p = 2&times;10<sup>&minus;19</sup>, so the gain is not chance.</p>
+    <p><b>Result.</b> The fine-tuned model answers 429 questions correctly, against 432 for a model twice its size; the test finds no significant difference (p = 0.85), which does not prove that they are equal. It invents figures one third as often (13 against 39). Multi-step calculations rose from 13 to 61 of 83. The gain was checked with McNemar's test, which compares two models question by question. Against the released model with the same instructions (365 correct), p = 8&times;10<sup>&minus;8</sup>. Against the same model built the same way without fine-tuning (308 correct), p = 2&times;10<sup>&minus;19</sup>. A gain this large is very unlikely to be chance.</p>
   </div>
 
   <h2 id="search">The search: finding the right passage</h2>
-  <p>The model can only be as good as the passages it is given. When the right passage is supplied, the fine-tuned model answers 33 of 51 numeric FinanceBench questions correctly (FinanceBench is a public set of questions about 10-K filings); when it must rely on the search, 18 with the first search design and 24 with the current one (below). The search is therefore the main lever for further improvement.</p>
+  <p>The model can only be as good as the passages it is given. When the right passage is supplied, the fine-tuned model answers 33 of 51 numeric FinanceBench questions correctly (FinanceBench is a public set of questions about 10-K filings); when it must rely on the search, 18 with the first search design and 21 with the current one (below). The search is therefore the main lever for further improvement.</p>
   <h3>A bug that a standard metric could not see</h3>
   <p>Questions such as Alphabet's or Tesla's total revenue were declined although the figure is in the report. Each report is split into passages of about 300 words, and the split often fell inside a financial statement: the title, the row of years and the first lines stayed in one passage, the rest of the table went to the next without any year. The model then could not tell which column belonged to which year. Now a passage boundary inside a statement repeats the statement's title and year row. Both questions are answered correctly since ($402,836 million and $94,827 million).</p>
   <p>The usual retrieval metric, &ldquo;is the evidence page among the passages found&rdquo;, did not change (45% before and after), because it checks that text overlaps with the page, not that the figure and its year are present. A new test that checks for the answer figure itself is the next step (below).</p>
@@ -371,11 +371,13 @@
       <tr><td>No preference for number-dense passages</td><td class="num">40.5%</td><td class="num"></td><td class="num">1,041</td></tr>
       <tr><td>Passages of 150 / 200 words</td><td class="num">40.0% / 43.8%</td><td class="num"></td><td class="num">514 / 691</td></tr>
       <tr><td>Passages of 450 / 600 words</td><td class="num">61.9% / 63.9%</td><td class="num"></td><td class="num">1,540 / 2,029</td></tr>
-      <tr class="ours"><td>Current: keywords only for questions about reported numbers, statement titles added to the keywords</td><td class="num">63.4%</td><td class="num">64.3%</td><td class="num">1,083</td></tr>
+      <tr><td>Second design: keywords only for questions about reported numbers, statement titles added to the keywords</td><td class="num">63.4%</td><td class="num">64.3%</td><td class="num">1,083</td></tr>
+      <tr class="ours"><td>Current: also leaves out the company's name and adds the report's words for everyday phrases (1,431 questions)</td><td class="num">71.4%</td><td class="num">81.8%</td><td class="num"></td></tr>
     </table>
   </div>
-  <p class="muted">Longer passages find more answers but the model must read them all; 450 words would add about 10 seconds to each answer on the server and was not adopted. Questions about text (risks, strategy) still use both kinds of search.</p>
-  <p>End to end, with the model: 24 of 51 numeric FinanceBench questions correct with the current search against 18 with the first design. Six questions changed from wrong or declined to correct and none the other way (McNemar p = 0.031). Declined answers fell from 17 to 8; wrong answers rose from 16 to 19, which the next safeguard, a check of each figure against the company's XBRL data, is meant to catch.</p>
+  <p class="muted">The last row was measured on 1,431 questions, the others on 1,420. The two versions of the test give similar scores: the second design reached 63.4% and 64.3% on the first, 64.4% and 64.9% on the second. Longer passages find more answers but the model must read them all; 450 words would add about 10 seconds to each answer on the server and was not adopted. Questions about text (risks, strategy) still use both kinds of search.</p>
+  <p>End to end, with the model: 24 of 51 numeric FinanceBench questions correct with the second design against 18 with the first. Six questions changed from wrong or declined to correct and none the other way (McNemar p = 0.031). Declined answers fell from 17 to 8; wrong answers rose from 16 to 19, which the next safeguard, a check of each figure against the company's XBRL data, is meant to catch.</p>
+  <p>The current design helps loosely worded questions: of 87 facts asked in six wordings, 364 of 522 answers are correct against 326 before. On FinanceBench it lost three questions (21 against 24, p = 0.25), because the statement pages it needs print the company's name. The larger tests decided for the change. An everyday wording written after the change gives the fairest estimate: 25 of 87 correct against 19, a difference that may be chance (p = 0.24).</p>
 
   <h3>Checking each number against what the company filed</h3>
   <p>The answer checks prove that every number is printed in the passage it cites, but not that it is the right number: a value from the previous year's column or from a neighbouring row passes. Companies also file every reported value in XBRL, tagged with its line item and period. Before an answer is shown, each standard line item it uses (revenue, net income, payables, cost of goods sold and 11 more) is compared with the value the company reported to the SEC for that fiscal year; a mismatch declines the answer and names the reported value. The final result is then compared with the item the question asks for. Only a result that matches is labelled &ldquo;SEC verified&rdquo;; one that could not be compared is labelled &ldquo;Found in the filing, not SEC verified&rdquo;.</p>
@@ -383,10 +385,10 @@
     <table class="abl">
       <tr><th>FinanceBench, 51 numeric questions</th><th class="num">Answers shown</th><th class="num">Correct</th><th class="num">Wrong</th></tr>
       <tr><td>Without the XBRL check</td><td class="num">33</td><td class="num">23</td><td class="num">10</td></tr>
-      <tr class="ours"><td>With the XBRL check (served)</td><td class="num">28</td><td class="num">23</td><td class="num">5</td></tr>
+      <tr class="ours"><td>With the XBRL check</td><td class="num">28</td><td class="num">23</td><td class="num">5</td></tr>
     </table>
   </div>
-  <p class="muted">Every answer the check declined was wrong; no correct answer was declined. The share of shown answers that are correct rose from 70% to 82%.</p>
+  <p class="muted">Every answer the check declined was wrong; no correct answer was declined. The share of shown answers that are correct rose from 70% to 82%. In the latest run, with the current search and the comparison of the final result, 24 answers are shown and 19 are scored correct. Twelve of the 24 are labelled SEC verified: ten are scored correct, and the other two are within 1% of the reference ($381.6 million against $382 million, and $4,625 million against $4.60 billion).</p>
 
   <h2 id="operations">Running it and measuring it</h2>
   <dl>
@@ -424,13 +426,14 @@
       <tr><td>Held-out, 93 unanswerable questions: figure invented</td><td class="num">34</td><td class="num">13</td><td>Fine-tuning taught it to decline (instructions alone raised it to 77)</td></tr>
       <tr><td rowspan="2"><b>Answer checks</b></td><td>Held-out: share of shown answers that are correct</td><td class="num">71%</td><td class="num">86%</td><td>Fine-tuned model with the checks</td></tr>
       <tr><td>FinanceBench, 112 questions (first model): correct answers shown</td><td class="num">9</td><td class="num">14</td><td>Computed figures accepted; uncited figures attributed to the source that holds them</td></tr>
-      <tr><td rowspan="2"><b>End to end</b></td><td>FinanceBench, 51 numeric questions, right page given: correct</td><td class="num">22</td><td class="num">33</td><td>Llama 3.2 3B replaced by the fine-tuned Gemma 4 E2B</td></tr>
+      <tr><td rowspan="3"><b>End to end</b></td><td>FinanceBench, 51 numeric questions, right page given: correct</td><td class="num">22</td><td class="num">33</td><td>Llama 3.2 3B replaced by the fine-tuned Gemma 4 E2B</td></tr>
       <tr><td>Same, with the search: correct / wrong</td><td class="num">14 / 31</td><td class="num">15 / 13</td><td>Same; wrong answers fell by more than half</td></tr>
+      <tr><td>Same, current search and checks: correct / shown answers that are correct</td><td class="num">15</td><td class="num">21 / 19 of 24</td><td>Search redesigned twice; results compared with SEC data</td></tr>
       <tr><td rowspan="2"><b>Speed</b></td><td>Time per new answer on the server</td><td class="num">30&ndash;33 s</td><td class="num">about 21 s</td><td>Model server built for the processor's AVX-512 and AMX units</td></tr>
       <tr><td>Prompt reading speed</td><td class="num">79 tokens/s</td><td class="num">151 tokens/s</td><td>Same</td></tr>
     </table>
   </div>
-  <p class="muted" style="margin-top:8px">The gap between 33 correct with the right page and 15 with the search shows where the next gain lies: finding the right passage. Live figures from the running server are on the <a href="/performance">performance page</a>.</p>
+  <p class="muted" style="margin-top:8px">The gap between 33 correct with the right page and 21 with the search shows where the next gain lies: finding the right passage. Live figures from the running server are on the <a href="/performance">performance page</a>.</p>
 
   <h2 id="studies">Comparative studies and ablations</h2>
   <p>An ablation changes one part of the system and keeps everything else fixed, so that the effect of that part can be measured. All comparisons below use the same questions, prompts and decoding settings; where two results are compared question by question, McNemar's exact test gives the probability <i>p</i> that a difference this large arises by chance.</p>
@@ -473,7 +476,7 @@
       <tr><td>Gemma 4 E4B, twice the size, untrained</td><td class="num">432</td><td class="num">184</td><td class="num">62</td><td class="num">39</td><td class="num">85%</td></tr>
     </table>
   </div>
-  <p class="muted">Fine-tuned versus control: <i>p</i> = 2&times;10<sup>&minus;19</sup>; versus the released model: <i>p</i> = 8&times;10<sup>&minus;8</sup>; versus Gemma 4 E4B: <i>p</i> = 0.85, a tie in accuracy with three times fewer invented figures (<i>p</i> = 3&times;10<sup>&minus;6</sup>).</p>
+  <p class="muted">Fine-tuned versus control: <i>p</i> = 2&times;10<sup>&minus;19</sup>; versus the released model: <i>p</i> = 8&times;10<sup>&minus;8</sup>; versus Gemma 4 E4B: <i>p</i> = 0.85, no significant difference in accuracy, with three times fewer invented figures (<i>p</i> = 3&times;10<sup>&minus;6</sup>).</p>
 
   <div class="card callout" id="why-e2b">
     <p><b>Why Gemma 4 E2B, not Qwen3 4B, although Qwen3 4B scored higher before training.</b></p>
@@ -481,7 +484,7 @@
       <li><b>A weakness that training can fix.</b> Qwen3 4B already calculated well (calculation 78%, multi-step 59%), so a fine-tune would have had little to add. Gemma 4 E2B read single values almost as well (lookup 85% versus 87%) but solved only 16% of multi-step questions. Fine-tuning raised its multi-step score from 48 to 61 of 83.</li>
       <li><b>Speed on a processor.</b> Gemma 4 E2B has about half the effective parameters of Qwen3 4B. Reading the prompt (prefill) is about 70% of the answer time on the server, and its cost grows roughly with model size.</li>
       <li><b>The answer format.</b> The calculator check needs the show-your-work format. Qwen3 4B largely ignored it (416 &rarr; 414 correct); Gemma 4 E2B followed it (317 &rarr; 365).</li>
-      <li><b>The result.</b> Fine-tuned Gemma 4 E2B: 429 correct of 530; untrained Qwen3 4B with its better prompt (plain): 416 (<i>p</i> = 0.25, a tie), with 13 versus 19 invented answers, at the speed of the smaller model.</li>
+      <li><b>The result.</b> Fine-tuned Gemma 4 E2B: 429 correct of 530; untrained Qwen3 4B with its better prompt (plain): 416 (<i>p</i> = 0.25, no significant difference), with 13 versus 19 invented answers, at the speed of the smaller model.</li>
     </ol>
     <p class="muted">Not tested: a fine-tuned Qwen3 4B. It fits the same 8 GB card and might score higher; this is a planned follow-up experiment.</p>
   </div>

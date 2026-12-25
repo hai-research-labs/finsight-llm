@@ -92,17 +92,17 @@
       <tr><th>Test</th><th class="num">Result</th></tr>
       <tr><td>Reading: 530 questions on 40 companies not used in training, with the passage that holds the answer given</td><td class="num">429 correct (81%)</td></tr>
       <tr><td>Declining: 93 questions whose passage does not hold the answer; a figure was invented in</td><td class="num">13 (14%)</td></tr>
-      <tr><td>Search: FinanceBench, 112 questions; passage with the evidence among the four found</td><td class="num">49%</td></tr>
-      <tr><td>End to end: FinanceBench, 51 numeric questions, search included</td><td class="num">25 correct (49%)</td></tr>
-      <tr><td>Same: answers shown after every check, and how many of them are correct</td><td class="num">23 of 28 (82%)</td></tr>
+      <tr><td>Search: 1,431 questions on 42 companies not used in training; every number of the answer among the four passages found</td><td class="num">71%</td></tr>
+      <tr><td>End to end: FinanceBench, 51 numeric questions, search included</td><td class="num">21 correct (41%)</td></tr>
+      <tr><td>Same: answers shown after every check, and how many of them are correct</td><td class="num">19 of 24 (79%)</td></tr>
       <tr><td>Same, with the right page given instead of searched</td><td class="num">33 correct (65%)</td></tr>
     </table>
   </div>
-  <p class="muted" style="margin-top:8px">The gap between the last two rows is why the search is the next part to improve. Details of every test are on <a href="/architecture">Architecture</a>.</p>
+  <p class="muted" style="margin-top:8px">With the right page given, 33 are correct instead of 21, which is why the search is still the main part to improve. Details of every test are on <a href="/architecture">Architecture</a>.</p>
 
   <h2>Reliability</h2>
   <dl>
-    <dt>More than 250 automated tests on every change</dt>
+    <dt>More than 500 automated tests on every change</dt>
     <dd>Code style, type checks and unit tests must pass before a change can be merged.</dd>
     <dt>Verified releases with automatic rollback</dt>
     <dd>Each release is checked on the live server by asking real questions; if a check fails, the server returns to the previous version by itself.</dd>

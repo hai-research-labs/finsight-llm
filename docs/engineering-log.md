@@ -9,6 +9,24 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Descriptive answers after the search change
+
+The local judge (Ragas with Qwen2.5 7B, entry of 2026-12-23, same questions) on run `rag-search-v3`:
+
+| 61 descriptive questions | Shown | Supported by the passages (shown) | Agreement (shown) | Agreement (all) |
+|---|---|---|---|---|
+| Before (`rag-xbrl-label`) | 14 | 0.71 | 0.14 | 0.03 |
+| After the search change | 22 | 0.74 | 0.22 | 0.08 |
+| Same, without the two cut-off answers that are now withheld | 20 | 0.71 | 0.18 | 0.06 |
+
+Better search shows more answers, equally well supported. Agreement with the reference is still low: the model was not trained on such
+questions. The last row describes the app as it is now and is the baseline for the text answers of Phase A. The two withheld answers were
+judged well (1.0 supported) although their text stopped before the result. The sample is small and the judge is fallible.
+
+**Documentation corrected at the same time.** README and site now show the current FinanceBench results (21 of 51, 19 of 24 shown), both
+baselines of the fine-tune (365 as released, 308 built the same way), and "no significant difference" where they said "matches" or "a tie" for
+p = 0.85. `training/README.md` described the Llama fine-tune and now describes the released Gemma one. `docs/story.md`, an old draft, is removed.
+
 ## 2026-12-25 · Three ways to a wrong "SEC verified" label
 
 **Symptom.** Found in the design review of the labels (entry below), minutes after they were merged and before a live release. (1) "Amazon's US net income"
