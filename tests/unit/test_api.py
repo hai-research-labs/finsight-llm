@@ -80,6 +80,7 @@ def test_ask_returns_contract(client: TestClient) -> None:
         "citations",
         "refused",
         "reason",
+        "verification",
         "model",
         "request_id",
         "latency_ms",

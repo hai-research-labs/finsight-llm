@@ -106,6 +106,7 @@ def main() -> None:
                         "prediction": data["answer"],
                         "interpreted": data.get("interpreted"),
                         "reason": data["reason"],
+                        "verification": data.get("verification"),
                         "latency_ms": data["latency_ms"],
                         # For scripts/compare_runs.py.
                         "answer_kind": "number",
@@ -121,10 +122,12 @@ def main() -> None:
     report = {"run_name": args.run_name, "health": health, "wordings": summary}
     (out_dir / "summary.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
     print("\nlost / gained: right only when asked formally / only in this wording")
-    print(f"{'wording':10}{'right':>7}{'wrong':>7}{'declined':>10}{'lost':>6}{'gained':>8}{'p':>8}")
+    print(
+        f"{'wording':10}{'right':>7}{'wrong':>7}{'declined':>10}{'verified':>10}{'lost':>6}{'gained':>8}{'p':>8}"
+    )
     for name, s in summary.items():
         print(
-            f"{name:10}{s['right']:7}{s['wrong']:7}{s['declined']:10}{s['lost']:6}"
+            f"{name:10}{s['right']:7}{s['wrong']:7}{s['declined']:10}{s['verified']:10}{s['lost']:6}"
             f"{s['gained']:8}{s['mcnemar_p']:8.3f}"
         )
 

@@ -313,7 +313,7 @@
       <tr><td>Pasted text, or a document not filed with the SEC</td><td>The pasted passages and the model</td><td>XBRL exists only for SEC filers</td></tr>
     </table>
   </div>
-  <p class="muted" style="margin-top:8px">Retrieval-augmented generation is therefore the general path and the structured figures a shortcut for the questions they cover completely. Next, the two will be combined: when the model reports a standard item for a year, its figure will be compared with the filed XBRL value, which would catch a figure taken from the wrong year's column, the one error the current checks cannot detect.</p>
+  <p class="muted" style="margin-top:8px">Retrieval-augmented generation is therefore the general path and the structured figures a shortcut for the questions they cover completely. The two are also combined: the result of an answer from report text is compared with the filed XBRL value when the question asks for a standard item.</p>
 
   <h3>Why a calculator does the arithmetic</h3>
   <p>A language model produces text one word at a time; it does not calculate, and its arithmetic is unreliable, especially with large numbers. For a ratio or a growth rate the model is therefore asked only to name the figures from the report and the formula. The result is computed by a calculator, and the answer shows all three, so the reasoning can be followed step by step.</p>
@@ -378,7 +378,7 @@
   <p>End to end, with the model: 24 of 51 numeric FinanceBench questions correct with the current search against 18 with the first design. Six questions changed from wrong or declined to correct and none the other way (McNemar p = 0.031). Declined answers fell from 17 to 8; wrong answers rose from 16 to 19, which the next safeguard, a check of each figure against the company's XBRL data, is meant to catch.</p>
 
   <h3>Checking each number against what the company filed</h3>
-  <p>The answer checks prove that every number is printed in the passage it cites, but not that it is the right number: a value from the previous year's column or from a neighbouring row passes. Companies also file every reported value in XBRL, tagged with its line item and period. Before an answer is shown, each standard line item it uses (revenue, net income, payables, cost of goods sold and 11 more) is compared with the value the company reported to the SEC for that fiscal year; a mismatch declines the answer and names the reported value.</p>
+  <p>The answer checks prove that every number is printed in the passage it cites, but not that it is the right number: a value from the previous year's column or from a neighbouring row passes. Companies also file every reported value in XBRL, tagged with its line item and period. Before an answer is shown, each standard line item it uses (revenue, net income, payables, cost of goods sold and 11 more) is compared with the value the company reported to the SEC for that fiscal year; a mismatch declines the answer and names the reported value. The final result is then compared with the item the question asks for. Only a result that matches is labelled &ldquo;SEC verified&rdquo;; one that could not be compared is labelled &ldquo;Found in the filing, not SEC verified&rdquo;.</p>
   <div class="card tbl scroll">
     <table class="abl">
       <tr><th>FinanceBench, 51 numeric questions</th><th class="num">Answers shown</th><th class="num">Correct</th><th class="num">Wrong</th></tr>
@@ -545,7 +545,7 @@
     <dt>The search is the weakest step.</dt>
     <dd>For about half of the FinanceBench questions, the passage with the answer is not among the four found. The question is then declined.</dd>
     <dt>Neighbouring years in a table.</dt>
-    <dd>A 10-K table usually shows three years side by side. The model can occasionally take the figure from the wrong column. That figure does appear in the report, so verification cannot catch it; the source passage is shown so a reader can.</dd>
+    <dd>A 10-K table usually shows three years side by side. The model can occasionally take the figure from the wrong column. For a standard item, the comparison with the company's SEC data catches this. For any other item it cannot, so the answer is labelled &ldquo;Found in the filing, not SEC verified&rdquo; and the source passage is shown.</dd>
     <dt>Figures, not narrative.</dt>
     <dd>The model was trained on figures and calculations. Descriptive questions, such as risk factors, are often declined.</dd>
   </dl>

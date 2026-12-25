@@ -13,6 +13,11 @@ the SEC's company facts for that fiscal year. A figure that matches none of the
 values the company reported for that item and year in any 10-K (the original
 or a later restatement) fails the check, and the answer is not shown.
 
+Every figure can be right and the answer still wrong: the equipment a company owns
+instead of what it spent on equipment, or a ratio upside down. So `check_asked` compares
+the final figure with the item the question asks for (finsight.sec.asked). Only an answer
+that passes this second comparison is labelled "SEC verified".
+
 Figures of other line items, figures without a unit, and companies or years
 without XBRL data are left unchecked: the check can only decline answers,
 never pass one that the earlier checks failed.
@@ -23,10 +28,19 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import product
 from typing import Any
 
-from finsight.checks.calculator import CalculationError, Operand, parse, parse_number
+from finsight.checks.calculator import (
+    CalculationError,
+    Operand,
+    answer_line,
+    parse,
+    parse_number,
+)
 from finsight.sec import totals
+from finsight.sec.asked import Asked, one_year, years_in
+from finsight.sec.facts import COMPUTED, METRICS
 from finsight.sec.totals import Kind, Tags
 
 # Label words -> us-gaap tags. First match wins, so specific phrases come first.
@@ -251,4 +265,123 @@ def explain(result: CrossCheck, company: str) -> str:
         f"{fig.item} in fiscal {fig.year}, but {company} reported {filed} "
         f"to the SEC for that year. The passage I read probably belongs to another "
         f"year or line item."
+    )
+
+
+# ---- the final figure against the item asked for ----------------------------------------
+
+_CITATION = re.compile(r"\[Source[^\]]*\]")
+# "$4,625 million", "$(962) million", "$-1,126 million", "14.2%", "1.73"
+_FINAL = re.compile(
+    r"(?P<sign>[-\u2212(]?\s?)(?P<cur>\$)?\s?(?P<sign2>[-\u2212(]?)(?P<num>\d[\d,]*(?:\.\d+)?)\)?"
+    r"\s*(?P<unit>%|percent\b|thousand\b|million\b|billion\b)?",
+    re.IGNORECASE,
+)
+_FALL = re.compile(r"\bloss|decreas|declin|\bfell\b|\bdown\b|shrank|shrunk", re.IGNORECASE)
+_POINTS = 0.15  # a percentage may differ this much: reports round their inputs differently
+
+
+@dataclass(frozen=True)
+class AskedCheck:
+    """The answer's final figure beside what the company filed for the item asked for."""
+
+    ok: bool
+    asked: Asked
+    year: int
+    stated: str  # "$3,762 million"
+    filed: tuple[float, ...]  # USD, percent or a ratio, by asked.fmt
+
+
+def filed_values(facts: dict[str, Any], key: str, year: int) -> tuple[float, ...]:
+    """The item's value for the year in every 10-K that reports it, the first report first.
+    A ratio is worked out within one 10-K, from the figures printed side by side."""
+    operands = ((key, 0),) if key in METRICS else COMPUTED[key].operands
+    by_report: dict[tuple[str, str], list[tuple[float, ...]]] = {}
+    for metric, offset in operands:
+        for r in totals.annual(facts, METRICS[metric].tags, METRICS[metric].kind):
+            if r.year == year + offset:
+                by_report.setdefault((r.filed, r.accession), []).append(r.accepted)
+    out: list[float] = []
+    for _, values in sorted(by_report.items()):
+        if len(values) < len(operands):
+            continue
+        for combination in product(*values):
+            try:
+                value = combination[0] if key in METRICS else COMPUTED[key].compute(combination)
+            except ZeroDivisionError:
+                continue
+            out.append(value * 1e6 if key in COMPUTED and COMPUTED[key].fmt == "usd_m" else value)
+    return tuple(dict.fromkeys(out))
+
+
+def check_asked(asked: Asked | None, answer: str, facts: dict[str, Any]) -> AskedCheck | None:
+    """Compare the answer's final figure with the item asked for. None when they cannot be
+    compared: the item is not recognized, not filed, or the answer has no single figure."""
+    if asked is None:
+        return None
+    year = asked.year or one_year(years_in(_CITATION.sub("", answer)), asked.key)
+    line = _final_line(answer, year)
+    figures_found = [m for m in _FINAL.finditer(line) if m["cur"] or m["unit"]] if line else []
+    if not figures_found and line and asked.fmt == "ratio":
+        figures_found = list(_FINAL.finditer(line))
+    if year is None or len(figures_found) != 1:
+        return None
+    filed = filed_values(facts, asked.key, year)
+    if not filed:
+        return None
+    stated = figures_found[0]
+    ok = any(_agrees(stated, value, asked.fmt, line) for value in filed)
+    return AskedCheck(ok, asked, year, stated.group(0).strip(" ("), filed)
+
+
+def _final_line(answer: str, year: int | None) -> str:
+    """The text that holds the result: the Answer line of a calculation, or the figure of
+    the one lookup line about the year. Empty when there are several."""
+    final = answer_line(answer)
+    if final is not None:
+        return _CITATION.sub("", final)
+    lines = [
+        (m["label"], m["figure"])
+        for m in _LOOKUP_LINE.finditer(answer)
+        if year is None or not years_in(m["label"]) or year in years_in(m["label"])
+    ]
+    if len(lines) == 1:
+        label, text = lines[0]
+        return f"{text} loss" if _FALL.search(label) else text
+    return "" if lines else _YEAR.sub("", _CITATION.sub("", answer))
+
+
+def _agrees(stated: re.Match[str], filed: float, fmt: str, line: str) -> bool:
+    unit = (stated["unit"] or "").lower()
+    number = float(stated["num"].replace(",", ""))
+    if (fmt == "pct") != (unit in ("%", "percent")):
+        return False
+    negative = bool((stated["sign"] + stated["sign2"]).strip()) or bool(_FALL.search(line))
+    if filed < 0 and not negative:  # a loss shown as a profit, a fall shown as growth
+        return False
+    scale = _SCALE.get(unit, 1.0)
+    floor = _POINTS if fmt == "pct" else 0.005 * abs(filed)
+    return abs(number * scale - abs(filed)) <= max(_tolerance(stated["num"], scale), floor)
+
+
+def _written(value: float, fmt: str) -> str:
+    if fmt == "pct":
+        return f"{value:.1f}%"
+    if fmt == "ratio":
+        return f"{value:.2f}"
+    return f"-{money(-value)}" if value < 0 else money(value)
+
+
+def explain_asked(result: AskedCheck, company: str) -> str:
+    """The message shown instead of an answer that is not the item asked for. It gives the
+    filed value, so the visitor still gets what they asked for."""
+    asked = result.asked
+    value = _written(result.filed[0], asked.fmt)
+    if asked.key in METRICS:
+        filed = f"{company} reported {value} to the SEC"
+    else:
+        filed = f"the figures {company} reported to the SEC give {value}"
+    return (
+        f"I won't show the answer I found ({result.stated}), because it doesn't match the "
+        f"company's own data. For {asked.label} in fiscal {result.year}, {filed}."
     )

@@ -9,6 +9,42 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Each answer says how far it was checked, and wrong items are withheld
+
+**Symptom.** After the search change below, 16 wrong answers of the loose-wording test were still shown, 11 of them to everyday questions.
+Every figure in them was right, but it answered another question: the equipment a company owns instead of the year's spending on it, or
+sales divided by profit instead of profit by sales. The app also called an answer checked when nothing had been compared with SEC data.
+**Cause.** The SEC cross-check compared each figure with the label the model gave it, never the result with what was asked.
+**Fix.** `sec/asked.py` reads which standard item and year a question asks for. It is strict: once the company, the year and filler words are
+removed, only the item's name may be left ("iPhone revenue" is not read as revenue). `check_asked` in `sec/xbrl_check.py` compares the
+final figure with the filed value. A mismatch is withheld, and the message gives the filed value. Each answer now has a label, also over MCP:
+*SEC verified*, *Found in the filing, not SEC verified*, or *Withheld*. If the SEC cannot be reached, the label is never "SEC verified", and
+the answer is not stored, so it is checked again next time. A calculation cut off before its result is withheld too.
+**Also found: the test accepted a loss shown as a profit.** Boeing's operating margin in 2022 was -5.3%. The app answered 5.3%, and the
+scoring ignored the sign, so it counted as right. The scoring now needs the sign. The tables of the entry below become: 326 right before the
+search change and 364 after it, not 331 and 371; 21 and 23 wrong, not 16 and 16. The conclusions there do not change.
+**Result**, the new check applied to the saved answers of `wording-search` and `unseen-after` (the model's text is the same, so it was not run again):
+
+| 87 facts | Right, shown | of them SEC verified | Wrong, shown before | Wrong, shown now |
+|---|---|---|---|---|
+| formal | 66 | 66 | 2 | 0 |
+| short | 64 | 64 | 3 | 0 |
+| ticker | 72 | 72 | 3 | 0 |
+| everyday | 51 | 51 | 12 | 0 |
+| typo | 56 | 46 | 2 | 0 |
+| chatty | 55 | 55 | 1 | 0 |
+| everyday, second set | 25 | 0 | 11 | 11 |
+
+No right answer was lost. **These zeros are not independent evidence:** the test takes its reference values from the same SEC data as the check, and the
+words of the first six rows were known when the check was written. They show that the questions are read correctly.
+**Independent check, FinanceBench** (own reference answers, run `rag-search-v3`): 12 of the 24 number answers shown are SEC verified. Ten are
+scored correct. The other two are correct and lose to the scoring: $381.6 million against $382 million, and $4,625 million against
+$4.60 billion. The two answers that are really wrong are labelled "not SEC verified". One cut-off answer is now withheld: 19 of 24 are scored correct (19 of 25 before).
+**Limit.** The second everyday set was not used to choose words, and none of its phrases is read, so its 11 wrong answers of 36 are still shown, all with the
+label "not SEC verified". Seven of them answer a reasonable reading of the question (the rise in sales in dollars instead of percent, or operating income for
+"how profitable"). The label tells the reader to check; it does not make the answer right.
+**Tests.** `sec/test_asked.py`, `sec/test_xbrl_check.py` (each label, and the SEC out of reach), `checks/test_calculator.py`, `evals/test_wording.py`.
+
 ## 2026-12-24 · Search without the company's name, and in everyday words
 
 **Baseline of the loose-wording test** (`wording-baseline`: 87 facts in six wordings, RTX 2080, after the fix of the SEC totals below):

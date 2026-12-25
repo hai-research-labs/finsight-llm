@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -86,11 +86,21 @@ class Trace(BaseModel):
     total_ms: int
 
 
+# How far an answer was checked, shown as a label beside it:
+#   sec_verified  the final figure equals what the company filed for the item and year asked
+#   in_source     each figure is in the passage it cites, but this item was not compared
+#                 with SEC data (not recognized, not filed, no figure, or SEC unreachable)
+#   withheld      an answer was written, failed a check and is not shown
+Verification = Literal["sec_verified", "in_source", "withheld"]
+
+
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation]
     refused: bool
     reason: str | None
+    # None when no answer was written (question declined, or nothing found).
+    verification: Verification | None = None
     model: str
     request_id: str
     latency_ms: int

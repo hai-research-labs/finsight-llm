@@ -8,8 +8,18 @@ import pytest
 
 from finsight.llm import FakeLLM
 from finsight.schemas import AskRequest, Filters
+from finsight.sec.asked import Asked
 from finsight.sec.series import SeriesLookup
-from finsight.sec.xbrl_check import cross_check, explain, figure, figures, reported
+from finsight.sec.xbrl_check import (
+    check_asked,
+    cross_check,
+    explain,
+    explain_asked,
+    figure,
+    figures,
+    filed_values,
+    reported,
+)
 from finsight.service import AnswerService, Passage
 
 
@@ -44,6 +54,12 @@ FACTS: dict[str, Any] = {
                     ]
                 }
             },
+            "Revenues": {
+                "units": {
+                    "USD": [duration(135_987e6, "2016-12-31"), duration(177_866e6, "2017-12-31")]
+                }
+            },
+            "OperatingIncomeLoss": {"units": {"USD": [duration(-4_106e6, "2017-12-31")]}},
             "PaymentsToAcquirePropertyPlantAndEquipment": {
                 "units": {"USD": [duration(11_955e6, "2017-12-31")]}
             },
@@ -166,7 +182,8 @@ def test_service_shows_a_figure_that_matches() -> None:
     assert not result.refused
     assert result.trace is not None
     detail = {s.name: s.detail for s in result.trace.steps}["SEC cross-check"]
-    assert detail.startswith("1 figure(s) match")
+    assert detail == "$3,033 million matches the net income AMZN filed for fiscal 2017"
+    assert result.verification == "sec_verified"
 
 
 def test_service_keeps_the_answer_when_the_sec_is_unreachable() -> None:
@@ -174,6 +191,102 @@ def test_service_keeps_the_answer_when_the_sec_is_unreachable() -> None:
         AskRequest(question=QUESTION)
     )
     assert not result.refused
+    assert result.verification == "in_source"
+
+
+def test_an_answer_the_sec_could_not_confirm_is_not_stored() -> None:
+    app = service("Net income, FY2017: $3,033 million [Source 1]", Broken)
+    app.cache_size = 8
+    request = AskRequest(question=QUESTION)
+    app.answer(request)
+    assert app.series is not None
+    app.series.edgar = FakeEdgar
+    app.series._client = None
+    again = app.answer(request)
+    assert not again.cached and again.verification == "sec_verified"
+
+
+def test_an_item_not_compared_with_the_sec_is_labelled_so() -> None:
+    result = service("Net income, FY2017: $3,033 million [Source 1]").answer(
+        AskRequest(question="What was Amazon's net income from cloud services in FY2017?")
+    )
+    assert not result.refused and result.verification == "in_source"
+
+
+def test_a_failed_check_is_withheld_and_a_refusal_has_no_label() -> None:
+    wrong = service("Net income, FY2017: $2,371 million [Source 1]")
+    assert wrong.answer(AskRequest(question=QUESTION)).verification == "withheld"
+    nothing = service("Insufficient verified data in the provided sources.")
+    assert nothing.answer(AskRequest(question=QUESTION)).verification is None
+
+
+def test_the_ticker_filter_names_the_company() -> None:
+    result = service("Net income, FY2017: $3,033 million [Source 1]").answer(
+        AskRequest(question="What was net income in FY2017?", filters=Filters(ticker="AMZN"))
+    )
+    assert result.verification == "sec_verified"
+
+
+# ---- the final figure against the item asked for
+
+
+def calc(formula: str, result: str) -> str:
+    return (
+        "Inputs:\nA = Net income, FY2017: $3,033 million [Source 1]\n"
+        "B = Total revenue, FY2017: $177,866 million [Source 1]\n"
+        f"Formula: {formula}\nAnswer: {result} [Source 1]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "answer", "ok"),
+    [
+        ("capex", "Capital expenditure, FY2017: $11,955 million [Source 1]", True),
+        ("capex", "Capital expenditure, FY2017: $(11,955) million [Source 1]", True),
+        ("capex", "Capital expenditure, FY2017: $11.96 billion [Source 1]", True),
+        # The equipment owned instead of the money spent on it.
+        ("capex", "Property and equipment, 2017: $48,866 million [Source 1]", False),
+        ("net_margin", calc("A / B * 100", "1.7%"), True),
+        ("net_margin", calc("B / A * 100", "5,864.4%"), False),  # upside down
+        ("revenue_growth", "Net sales, 2017: $177,866 million [Source 1]", False),
+        ("revenue_growth", "Revenue growth, 2017: 30.8% [Source 1]", True),
+        # A loss must be shown as one.
+        ("operating_income", "Operating income, 2017: $4,106 million [Source 1]", False),
+        ("operating_income", "Operating loss, 2017: $4,106 million [Source 1]", True),
+        ("operating_margin", "Operating margin, 2017: 2.3% [Source 1]", False),
+        ("operating_margin", "Operating margin, 2017: -2.3% [Source 1]", True),
+        # Not comparable: no unit, two results, or nothing filed.
+        ("capex", "Capital expenditure, FY2017: 11,955 [Source 1]", None),
+        ("capex", "Net income: $3,033 million [Source 1]\nCapex: $11,955 million [Source 1]", None),
+        ("inventory", "Inventory, FY2017: $16,047 million [Source 1]", None),
+    ],
+)
+def test_the_result_is_compared_with_the_item_asked_for(
+    key: str, answer: str, ok: bool | None
+) -> None:
+    result = check_asked(Asked(key, 2017), answer, FACTS)
+    assert (result.ok if result else None) is ok
+
+
+def test_the_year_of_the_answer_counts_when_the_question_has_none() -> None:
+    asked = Asked("revenue", None)
+    result = check_asked(asked, "Total revenue, FY2016: $135,987 million [Source 1]", FACTS)
+    assert result is not None and result.ok and result.year == 2016
+    assert check_asked(asked, "Total revenue: $135,987 million [Source 1]", FACTS) is None
+
+
+def test_the_message_gives_the_filed_value() -> None:
+    wrong = check_asked(Asked("capex", 2017), "PP&E, 2017: $48,866 million [Source 1]", FACTS)
+    assert wrong is not None
+    message = explain_asked(wrong, "Amazon")
+    assert "($48,866 million)" in message
+    assert "capital expenditure in fiscal 2017, Amazon reported $11,955 million" in message
+    ratio = check_asked(Asked("net_margin", 2017), calc("B / A * 100", "5,864.4%"), FACTS)
+    assert ratio is not None and "give 1.7%" in explain_asked(ratio, "Amazon")
+
+
+def test_a_restated_value_comes_after_the_first() -> None:
+    assert filed_values(FACTS, "net_income", 2017) == (3_033e6, 3_100e6)
 
 
 def test_item_ignores_period_words_the_model_writes() -> None:

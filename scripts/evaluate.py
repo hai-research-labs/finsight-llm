@@ -129,6 +129,7 @@ def main() -> None:
                 "answer_kind": answer_kind(ex.answer),
                 "prediction": res.answer,
                 "reason": res.reason,
+                "verification": res.verification,
                 "latency_ms": res.latency_ms,
                 **{k: v for k, v in row.__dict__.items() if k not in {"id", "group"}},
             }

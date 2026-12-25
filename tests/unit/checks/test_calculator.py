@@ -201,3 +201,11 @@ def test_other_formulas_keep_their_scale(formula: str, answer: str, a: str, expe
     assert checked is not None
     assert checked.answer == expected
     assert f"Formula: {formula}\n" in rewrite(text, checked)
+
+
+def test_a_calculation_cut_off_before_its_result_is_not_an_answer() -> None:
+    # Walmart's three-year EBITDA margin on FinanceBench: the model ran out of room.
+    cut = "Inputs:\nOperating income, FY2020: $20,568 million [Source 1]\n\nEBITDA, FY20"
+    with pytest.raises(CalculationError, match="not finished"):
+        parse(cut)
+    assert parse("Inputs:\nNet income: $5 million [Source 1]\nAnswer: $5 million") is None

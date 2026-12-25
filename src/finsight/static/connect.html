@@ -44,11 +44,11 @@
 
 <main class="wrap narrow">
   <h1>Integrations: MCP for AI assistants and agents</h1>
-  <p class="lead">MCP, the Model Context Protocol, is an open standard through which AI applications call outside tools. {{product}} provides its search and its verified answers as an MCP server. Any assistant or agent that supports MCP can then look a figure up in the company's 10-K, with the source passage, instead of answering from memory.</p>
+  <p class="lead">MCP, the Model Context Protocol, is an open standard through which AI applications call outside tools. {{product}} provides its search and its checked answers as an MCP server. Any assistant or agent that supports MCP can then look a figure up in the company's 10-K, with the source passage, instead of answering from memory.</p>
 
   <h2>Tools</h2>
   <div class="tools">
-    <div class="card"><code>ask_10k</code><p>A verified answer to a question, with its source passages, or the reason it was declined.</p><div class="args">question, ticker?, year?</div></div>
+    <div class="card"><code>ask_10k</code><p>An answer with its source passages and a label: SEC verified, found in the filing but not SEC verified, or withheld with the reason.</p><div class="args">question, ticker?, year?</div></div>
     <div class="card"><code>search_filings</code><p>The best-matching passages from a company's 10-K, for the assistant to read itself.</p><div class="args">query, ticker?, year?, k?</div></div>
     <div class="card"><code>list_library</code><p>The companies and fiscal years available.</p><div class="args">no input</div></div>
   </div>

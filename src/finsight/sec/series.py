@@ -213,9 +213,12 @@ class SeriesLookup:
             self._cache.move_to_end(cik)
             return cik, hit[1]
 
-    def company(self, question: str) -> tuple[str, str] | None:
-        """(ticker, name) when the question names exactly one company the app knows."""
+    def company(self, question: str, ticker: str | None = None) -> tuple[str, str] | None:
+        """(ticker, name) when the request picks a company the app knows (`ticker`), or the
+        question names exactly one."""
         known = self.companies()
+        if ticker is not None:
+            return (ticker, known[ticker]) if ticker in known else None
         tickers = detect_tickers(question, known)
         return (tickers[0], known[tickers[0]]) if len(tickers) == 1 else None
 

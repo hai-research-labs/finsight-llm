@@ -107,6 +107,16 @@ def test_percentages() -> None:
     assert not states("Answer: 13%", amazon)
 
 
+def test_a_loss_stated_as_a_profit_is_not_the_value() -> None:
+    margin = Fact("BA", 2022, "operating_margin", -5.3)
+    assert not states("Answer: 5.3% [Source 2]", margin)
+    assert states("Answer: -5.3% [Source 2]", margin)
+    assert states("Operating loss as a share of sales, 2022: 5.3% [Source 2]", margin)
+    income = Fact("BA", 2022, "net_income", -4_935e6)
+    assert states("Net income, 2022: $(4,935) million [Source 2]", income)
+    assert not states("Net income, 2022: $4,935 million [Source 2]", income)
+
+
 def test_outcomes() -> None:
     good = "Total revenue, FY2021: $195,929 million [Source 1]"
     assert outcome({"refused": False, "answer": good}, REVENUE) == "right"
