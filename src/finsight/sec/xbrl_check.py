@@ -40,9 +40,10 @@ from finsight.checks.calculator import (
 )
 from finsight.checks.units import says_negative
 from finsight.sec import totals
-from finsight.sec.asked import Asked, one_year, years_in
+from finsight.sec.asked import Asked, one_year
 from finsight.sec.facts import COMPUTED, GROWTH, METRICS, OUTFLOWS
 from finsight.sec.totals import Kind, Tags
+from finsight.sec.years import years_in
 
 # Label words -> us-gaap tags. First match wins, so specific phrases come first.
 # finsight.sec.totals decides which of an item's tags hold the company's total.

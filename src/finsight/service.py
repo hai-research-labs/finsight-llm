@@ -378,7 +378,7 @@ class AnswerService:
         verification: Verification | None = "in_source"
         sec_reached = True
         from_sec = False
-        from finsight.sec.asked import other_years
+        from finsight.sec.years import other_years
 
         other = other_years(req.question, text) if out.ok else None
         if other is not None:
@@ -386,6 +386,10 @@ class AnswerService:
                 t.ok = False
                 t.detail = "Failed: the answer is not about the years asked for"
             message, out = _years_message(*other), Verdict(False, Reason.OTHER_YEAR)
+            if self._can_ask_sec(req):
+                check = self._filed_value(req, tracer)
+                sec_reached = check.sec_reached
+                message, from_sec = check.message or message, check.message is not None
         elif out.ok and self._can_ask_sec(req):
             check = self._cross_check(req, text, tracer)
             sec_reached = check.sec_reached
@@ -400,7 +404,8 @@ class AnswerService:
         if out.ok:
             text = in_asked_unit(req.question, text)
         else:
-            verification = None if out.reason is Reason.MODEL_REFUSED else "withheld"
+            nothing_held_back = out.reason is Reason.MODEL_REFUSED or from_sec
+            verification = None if nothing_held_back else "withheld"
         if not out.ok and self.enforce_output_checks:
             result = respond(message, passages, out, calculation, verification)
             result = result.model_copy(update={"from_sec": from_sec})
@@ -518,7 +523,9 @@ class SecCheck:
 
 
 def _years_message(missing: Sequence[int], given: Sequence[int]) -> str:
-    asked, found = (" and ".join(map(str, years)) for years in (missing, given))
+    from finsight.sec.years import listed
+
+    asked, found = (listed(years) for years in (missing, given))
     return (
         f"I found no figure for {asked} in the reports, only for {found}, "
         "so I won't show an answer. Please ask for one year at a time."
