@@ -21,10 +21,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
-from finsight.rag.edgar import EdgarError, FilingRef
 from finsight.rag.filings import filing_chunks
 from finsight.rag.index import Chunk, Embedder, Hit, HybridIndex
 from finsight.rag.parse import html_to_text
+from finsight.sec.edgar import EdgarError, FilingRef
 
 log = logging.getLogger("finsight")
 

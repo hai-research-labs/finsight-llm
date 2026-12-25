@@ -126,7 +126,7 @@ def check_template(tokenizer: Any, rows: Dataset, cfg: dict[str, Any], n: int = 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="LoRA SFT of Gemma 4 for finsight-llm")
-    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_e2b_sw.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_gemma4.yaml")
     parser.add_argument("--smoke", action="store_true", help="20 steps on 64 examples")
     parser.add_argument("--check-template", action="store_true", help="compare with Ollama, exit")
     args = parser.parse_args()

@@ -1,4 +1,4 @@
-"""Ask the running app the same facts in formal and loose wording (finsight.wording).
+"""Ask the running app the same facts in formal and loose wording (finsight.evals.wording).
 
     # terminal 1: the app as in scripts/user_tests.py (Ollama on the GPU, the production
     # prompt settings), with FINSIGHT_RATE_LIMIT_PER_MINUTE=1000
@@ -29,10 +29,7 @@ from typing import Any
 
 import httpx
 
-from finsight.data.sft_v2 import select_facts
-from finsight.paths import DATA_DIR
-from finsight.rag.edgar import EdgarClient, EdgarError
-from finsight.wording import (
+from finsight.evals.wording import (
     ALL_WORDINGS,
     WORDINGS,
     Fact,
@@ -42,6 +39,9 @@ from finsight.wording import (
     question,
     summarize,
 )
+from finsight.paths import DATA_DIR
+from finsight.sec.edgar import EdgarClient, EdgarError
+from finsight.sec.facts import select_facts
 
 FACTS_FILE = DATA_DIR / "eval" / "wording" / "facts.json"
 

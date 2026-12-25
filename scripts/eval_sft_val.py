@@ -26,7 +26,7 @@ from typing import Any
 
 import httpx
 
-from finsight.evaluation import number_match, token_f1
+from finsight.evals.scoring import number_match, token_f1
 from finsight.paths import DATA_DIR
 
 REFUSAL = "insufficient verified data"

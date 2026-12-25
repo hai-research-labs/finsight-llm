@@ -76,7 +76,7 @@ def write_modelfile(path: Path, weights: Path, settings: list[str]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Merge Gemma 4 LoRA, write Ollama Modelfiles")
-    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_e2b_sw.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_gemma4.yaml")
     parser.add_argument("--base-16bit", type=Path, default=ROOT / "models/hf/gemma-4-E2B-it")
     parser.add_argument("--quant", default="Q4_K_M")
     args = parser.parse_args()

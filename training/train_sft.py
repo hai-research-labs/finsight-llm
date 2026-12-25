@@ -73,7 +73,7 @@ def check_template(tokenizer: Any, messages: list[dict[str, str]]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="QLoRA SFT for finsight-llm")
-    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_llama.yaml")
     parser.add_argument("--smoke", action="store_true", help="20 steps on 64 examples")
     args = parser.parse_args()
 

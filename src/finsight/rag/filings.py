@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from finsight.rag.edgar import FilingRef
 from finsight.rag.index import Chunk
 from finsight.rag.parse import chunk_text, split_sections
+from finsight.sec.edgar import FilingRef
 
 
 def filing_chunks(ref: FilingRef, text: str, max_words: int = 300) -> list[Chunk]:

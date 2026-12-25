@@ -1,0 +1,114 @@
+"""Minimal SEC EDGAR client: ticker -> CIK -> 10-K filing -> HTML.
+
+SEC rules: identify yourself in the User-Agent and stay under 10 requests/second.
+https://www.sec.gov/os/accessing-edgar-data
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from finsight.sec.fiscal import fiscal_year_of
+
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+EXTRA_URL = "https://data.sec.gov/submissions/{name}"
+ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{document}"
+FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+
+
+@dataclass(frozen=True)
+class FilingRef:
+    ticker: str
+    company: str
+    cik: int
+    accession: str  # "0000320193-23-000106"
+    primary_document: str
+    report_date: str  # period of report, "2023-09-30"
+    fiscal_year: int
+
+    @property
+    def url(self) -> str:
+        return ARCHIVE_URL.format(
+            cik=self.cik, accession=self.accession.replace("-", ""), document=self.primary_document
+        )
+
+
+class EdgarError(RuntimeError):
+    pass
+
+
+class EdgarClient:
+    def __init__(
+        self, user_agent: str, client: httpx.Client | None = None, min_interval_s: float = 0.15
+    ) -> None:
+        if not user_agent or "@" not in user_agent:
+            raise EdgarError(
+                "SEC requires a User-Agent with a contact email (SEC_EDGAR_USER_AGENT)"
+            )
+        self._http = client or httpx.Client(timeout=30.0, follow_redirects=True)
+        self._headers = {"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"}
+        self._min_interval_s = min_interval_s
+        self._last = 0.0
+        self._tickers: dict[str, tuple[int, str]] | None = None
+
+    def _get(self, url: str) -> httpx.Response:
+        wait = self._min_interval_s - (time.monotonic() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        self._last = time.monotonic()
+        resp = self._http.get(url, headers=self._headers)
+        if resp.status_code != 200:
+            raise EdgarError(f"GET {url} -> HTTP {resp.status_code}")
+        return resp
+
+    def lookup(self, ticker: str) -> tuple[int, str]:
+        """Ticker -> (CIK, company name)."""
+        if self._tickers is None:
+            data: dict[str, dict[str, Any]] = self._get(TICKERS_URL).json()
+            self._tickers = {
+                str(v["ticker"]).upper(): (int(v["cik_str"]), str(v["title"]))
+                for v in data.values()
+            }
+        key = ticker.upper().replace(".", "-")
+        if key not in self._tickers:
+            raise EdgarError(f"Unknown ticker: {ticker}")
+        return self._tickers[key]
+
+    def find_10k(self, ticker: str, fiscal_year: int | None = None) -> FilingRef:
+        """Latest 10-K, or the one for `fiscal_year` (finsight.sec.fiscal).
+        Older filings live in extra pages listed under filings.files."""
+        cik, company = self.lookup(ticker)
+        submissions = self._get(SUBMISSIONS_URL.format(cik=cik)).json()
+        pages = [submissions["filings"]["recent"]]
+        extra = [f["name"] for f in submissions["filings"].get("files", [])]
+
+        while pages:
+            page = pages.pop(0)
+            for form, acc, doc, period in zip(
+                page["form"],
+                page["accessionNumber"],
+                page["primaryDocument"],
+                page["reportDate"],
+                strict=False,
+            ):
+                if form != "10-K" or not period:
+                    continue
+                year = fiscal_year_of(period)
+                if fiscal_year is None or year == fiscal_year:
+                    return FilingRef(ticker.upper(), company, cik, acc, doc, period, year)
+            if not pages and extra and fiscal_year is not None:
+                pages.append(self._get(EXTRA_URL.format(name=extra.pop(0))).json())
+        raise EdgarError(f"No 10-K found for {ticker} (fiscal year {fiscal_year})")
+
+    def fetch_html(self, ref: FilingRef) -> str:
+        return self._get(ref.url).text
+
+    def company_facts(self, cik: int) -> dict[str, Any]:
+        """All XBRL facts the company has reported (every 10-K/10-Q), as JSON."""
+        facts: dict[str, Any] = self._get(FACTS_URL.format(cik=cik)).json()
+        return facts

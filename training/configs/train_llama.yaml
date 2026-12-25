@@ -1,0 +1,34 @@
+# QLoRA fine-tune of Llama 3.2 3B, the earlier model (last run: v3.1 in docs/engineering-log.md).
+run_name: qlora-r16-v31
+base_model: unsloth/Llama-3.2-3B-Instruct-bnb-4bit
+chat_template: llama-3.1
+max_seq_length: 3072          # prompts: 4 retrieved chunks (~1,800-2,600 tokens)
+
+lora:
+  r: 16
+  alpha: 16
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+train:
+  epochs: 1
+  max_steps: -1               # -1 = use epochs; --smoke overrides to 20
+  per_device_batch_size: 1
+  gradient_accumulation_steps: 8   # effective batch 8 (batch 1: longer prompts, 8 GB GPU)
+  learning_rate: 2.0e-4
+  warmup_ratio: 0.03
+  lr_scheduler: cosine
+  weight_decay: 0.01
+  optim: adamw_8bit
+  fp16: true                  # RTX 2080 (Turing) has no bf16
+  logging_steps: 10
+  eval_steps: 50
+  seed: 42
+
+data:
+  train_file: data/processed/sft_v31_train.jsonl
+  val_file: data/processed/sft_v31_val.jsonl
+  max_train_examples: null    # e.g. 3000 to train faster
+  max_val_examples: 200
+
+output_dir: models/runs       # adapter saved to models/runs/<run_name>/adapter

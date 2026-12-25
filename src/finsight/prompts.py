@@ -20,7 +20,7 @@ SYSTEM_PROMPT = (
 )
 
 
-# "show_work": the model picks the inputs and the formula; finsight.calculator
+# "show_work": the model picks the inputs and the formula; finsight.checks.calculator
 # does the arithmetic and checks each input against the source it cites.
 SHOW_WORK_PROMPT = (
     "You are a financial analyst assistant. Answer the question using only the "

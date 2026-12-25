@@ -4,6 +4,11 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+Paths in an entry are those of its date. On 2026-12-24 the modules moved into `sec/`, `checks/`, `ops/` and `evals/`
+(for example `sec_items.py` became `sec/totals.py`), and version numbers left the file names: `sft_v2.py` is now `data/questions.py`,
+`build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
+`build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
+
 ## 2026-12-24 · Search without the company's name, and in everyday words
 
 **Baseline of the loose-wording test** (`wording-baseline`: 87 facts in six wordings, RTX 2080, after the fix of the SEC totals below):
@@ -64,7 +69,7 @@ decides, and FinanceBench's drop is reported as it is.
 `FINSIGHT_SEARCH_PROFILE=v2` from an earlier comparison, so the old search was tested again. Identical results in all 634 answers gave
 it away. A switch between old and new code is a second version to maintain; it is now gone.
 **Tried and dropped.** Weighting repeated query words in Qdrant as the in-memory search does: no gain on the same 110 questions.
-**Tests.** `test_rag.py`.
+**Tests.** `rag/test_query.py` and `rag/test_retriever.py`.
 
 ## 2026-12-24 · Wrong totals in the multi-year SEC tables
 

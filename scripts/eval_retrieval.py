@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
 from finsight.data.companies import FINANCEBENCH_TICKERS
-from finsight.evaluation import first_hit_rank
+from finsight.evals.scoring import first_hit_rank
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.index import FastEmbedder, HybridIndex
 from finsight.rag.retriever import LibraryRetriever, detect_tickers, make_reranker

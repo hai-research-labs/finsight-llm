@@ -13,7 +13,7 @@ from finsight.llm import FakeLLM
 from finsight.rag.index import HybridIndex
 from finsight.rag.retriever import LibraryRetriever
 from finsight.service import AnswerService
-from tests.unit.test_rag import CHUNKS, HashEmbedder
+from tests.helpers import CHUNKS, HashEmbedder
 
 
 @pytest.fixture(autouse=True)

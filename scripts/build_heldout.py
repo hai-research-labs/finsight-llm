@@ -1,4 +1,4 @@
-"""Build the held-out test set (finsight.data.heldout) from companies nobody trained on.
+"""Build the held-out test set (finsight.evals.heldout) from companies nobody trained on.
 
     $env:SEC_EDGAR_USER_AGENT="Your Name you@example.com"
     uv run python scripts/build_heldout.py                  # download, index, build
@@ -25,14 +25,15 @@ from finsight.data.companies import (
     VAL_TICKERS,
 )
 from finsight.data.corpus import download_corpus, load_facts
-from finsight.data.heldout import gold_text, heldout_question, question_kind
-from finsight.data.sft_v2 import answer_for, items_for, select_facts
+from finsight.data.questions import answer_for, items_for
+from finsight.evals.heldout import gold_text, heldout_question, question_kind
 from finsight.paths import DATA_DIR, PROCESSED_DIR
 from finsight.prompts import REFUSAL
-from finsight.rag.edgar import EdgarClient
 from finsight.rag.index import FastEmbedder, HybridIndex
 from finsight.rag.retriever import LibraryRetriever, _short_name
 from finsight.schemas import Filters
+from finsight.sec.edgar import EdgarClient
+from finsight.sec.facts import select_facts
 
 WORK_DIR = DATA_DIR / "heldout"
 OUT_DIR = DATA_DIR / "eval" / "heldout"

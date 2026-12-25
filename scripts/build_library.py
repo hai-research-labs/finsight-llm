@@ -18,10 +18,10 @@ import re
 from finsight.data import load_financebench
 from finsight.data.companies import FINANCEBENCH_TICKERS
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
-from finsight.rag.edgar import EdgarClient, EdgarError, FilingRef
 from finsight.rag.filings import filing_chunks as text_chunks
 from finsight.rag.index import Chunk, FastEmbedder, HybridIndex
 from finsight.rag.parse import html_to_text
+from finsight.sec.edgar import EdgarClient, EdgarError, FilingRef
 
 DEMO_TICKERS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "JNJ", "WMT", "KO"]
 LIBRARY_DIR = DATA_DIR / "library"

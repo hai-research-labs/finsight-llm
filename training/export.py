@@ -71,7 +71,7 @@ def rel(path: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Merge LoRA adapter for Ollama/GGUF")
-    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "training/configs/train_llama.yaml")
     parser.add_argument("--run-name", help="defaults to run_name in the config")
     args = parser.parse_args()
 

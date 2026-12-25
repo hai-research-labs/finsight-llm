@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     # 0 forces CPU-only generation, to compare latency the way the Space serves.
     ollama_num_gpu: int | None = None
     # "plain": the model writes the answer. "show_work": for calculations it
-    # writes inputs + formula and finsight.calculator computes the result.
+    # writes inputs + formula and finsight.checks.calculator computes the result.
     answer_format: Literal["plain", "show_work"] = "plain"
     gguf_path: Path = MODELS_DIR / "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
     finetuned_ollama_model: str = "finsight-qlora-r16-v3"
@@ -113,14 +113,14 @@ class Settings(BaseSettings):
     # ~20 s; decoding is greedy (temperature 0), so a repeat gets the same answer.
     answer_cache_size: int = 256
     # Check each standard figure of an answer against the company's SEC XBRL
-    # data before showing it (finsight.xbrl_check; needs the SEC User-Agent).
+    # data before showing it (finsight.sec.xbrl_check; needs the SEC User-Agent).
     xbrl_check: bool = True
     # Public MCP endpoint at /mcp (finsight.mcp_http), same limits as /ask.
     mcp_http: bool = True
     # All-time question counts for the Performance page ("All visitors"), kept on
     # a volume so they survive releases. Empty: counted since start only.
     metrics_file: Path | None = None
-    # Database of what belongs to visitors (finsight.storage): today, the meter of
+    # Database of what belongs to visitors (finsight.ops.storage): today, the meter of
     # each request. The secret that signs visitor ids is kept beside it. Empty: in
     # memory, so both are lost on restart.
     database_file: Path | None = None
