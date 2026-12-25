@@ -20,6 +20,9 @@ only on the Performance page. It is about five weeks: traces older than 30 days 
 service settings from the live release.
 (7) On a phone, the diagram of the Architecture page and a table on the Integrations page made the whole page wider than the screen; they now scroll inside
 their box. The other pages fit.
+(8) The longer examples and hint left the answers 79 px of height on an iPhone 13 (145 before), found by asking a question on staging; until then only the
+width had been measured. The examples now disappear after the first question, the conversation has its own height on small screens (412 px there), and a
+long answer is shown from its start instead of its end, also when the page is reloaded.
 **Open.** Tables in the quoted passages, and a link from each passage to its 10-K.
 **Tests.** `test_brand.py`.
 

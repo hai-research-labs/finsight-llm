@@ -36,6 +36,7 @@
   .empty b { display:block; color:var(--fg); font-size:15px; margin-bottom:4px; }
   .composer { border-top:1px solid var(--line); padding:12px 14px; }
   .examples { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .examples[hidden] { display:none; }
   .chip { font:inherit; font-size:12.5px; padding:5px 11px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
   .chip:hover { border-color:var(--accent); color:var(--accent); }
   .row { display:flex; gap:8px; }
@@ -133,7 +134,9 @@
     .app { grid-template-columns:minmax(0, 1fr); }
     .side { height:auto; }
     #companies { flex:none; max-height:280px; }
-    .chat { height:clamp(440px, 75vh, 640px); }
+    /* The form takes most of a small screen, so the conversation gets its own height. */
+    .chat { height:auto; }
+    #log { flex:none; max-height:max(300px, 62vh); }
   }
   @media (max-width:600px) {
     .intro h1 { font-size:21px; }
@@ -398,11 +401,17 @@
     document.getElementById("tyear"), document.getElementById("addbtn"), document.getElementById("addstatus"));
 
   // ---- chat -----------------------------------------------------------------
+  // Down to the newest message, but a long one is read from its start.
+  function showNewest(behavior) {
+    log.scrollTo({ top: log.lastElementChild.offsetTop - log.offsetTop - 12, behavior });
+  }
+
   function addMsg(div) {
     const empty = document.getElementById("empty");
     if (empty) empty.remove();
+    document.getElementById("examples").hidden = true;  // the answers need the space
     log.appendChild(div);
-    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+    showNewest("smooth");
     return div;
   }
 
@@ -855,7 +864,7 @@
       else bubble(item.text, item.cls, item.label || undefined);
     }
     replaying = false;
-    log.scrollTop = log.scrollHeight;
+    showNewest("instant");
   }
   if (chat.pending) ask(chat.pending.question, chat.pending.context, chat.pending.since);
 </script>
