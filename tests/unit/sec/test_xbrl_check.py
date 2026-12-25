@@ -268,6 +268,9 @@ def calc(formula: str, result: str) -> str:
         ("net_income", "Net loss, FY2017: $3,033 million [Source 1]", False),
         ("net_income", "Net income, FY2017: $(3,033) million [Source 1]", False),
         ("net_income", "Net income (loss), FY2017: $3,033 million [Source 1]", True),
+        # A smaller profit is still a profit: a fall makes only growth negative.
+        ("net_income", "Net income decreased to $3,033 million in 2017 [Source 1]", True),
+        ("net_income", "$3,033 million in 2017, down from the prior year [Source 1]", True),
         ("revenue_growth", "Revenue growth, 2017: -30.8% [Source 1]", False),
         ("revenue_growth", "Revenue decreased 30.8% in 2017 [Source 1].", False),
         # The answer says it is about another year.

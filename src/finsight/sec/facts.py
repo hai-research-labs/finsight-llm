@@ -108,6 +108,7 @@ METRICS: dict[str, Metric] = {
     ),
 }  # fmt: skip
 
+GROWTH = "revenue_growth"  # the one item that is itself a change
 # Money paid out. Reports print it in brackets and answers do not, so its sign says nothing.
 OUTFLOWS = frozenset({"capex", "dividends", "rnd", "cogs", "income_tax"})
 

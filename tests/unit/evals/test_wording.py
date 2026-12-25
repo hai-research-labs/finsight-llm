@@ -121,6 +121,7 @@ def test_a_profit_stated_as_a_loss_is_not_the_value() -> None:
     income = Fact("AMZN", 2017, "net_income", 3_033e6)
     assert not states("Net loss, 2017: $3,033 million [Source 1]", income)
     assert states("Net income (loss), 2017: $3,033 million [Source 1]", income)
+    assert states("Net income decreased to $3,033 million in 2017 [Source 1]", income)
     spending = Fact("AMZN", 2017, "capex", 11_955e6)
     assert states("Capital expenditure, 2017: $(11,955) million [Source 1]", spending)
 

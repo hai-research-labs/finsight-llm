@@ -38,10 +38,10 @@ from finsight.checks.calculator import (
     parse,
     parse_number,
 )
-from finsight.checks.units import says_loss_or_fall
+from finsight.checks.units import says_negative
 from finsight.sec import totals
 from finsight.sec.asked import Asked, one_year, years_in
-from finsight.sec.facts import COMPUTED, METRICS, OUTFLOWS
+from finsight.sec.facts import COMPUTED, GROWTH, METRICS, OUTFLOWS
 from finsight.sec.totals import Kind, Tags
 
 # Label words -> us-gaap tags. First match wins, so specific phrases come first.
@@ -323,7 +323,7 @@ def check_asked(asked: Asked | None, answer: str, facts: dict[str, Any]) -> Aske
     year = asked.year or one_year(written, asked.key)
     if written and year not in written:  # the answer says it is about another year
         return None
-    line = _final_line(answer, year)
+    line = _final_line(answer, year, growth=asked.key == GROWTH)
     figures_found = [m for m in _FINAL.finditer(line) if m["cur"] or m["unit"]] if line else []
     if not figures_found and line and asked.fmt == "ratio":
         figures_found = list(_FINAL.finditer(line))
@@ -337,7 +337,7 @@ def check_asked(asked: Asked | None, answer: str, facts: dict[str, Any]) -> Aske
     return AskedCheck(ok, asked, year, stated.group(0).strip(" ("), filed)
 
 
-def _final_line(answer: str, year: int | None) -> str:
+def _final_line(answer: str, year: int | None, *, growth: bool) -> str:
     """The text that holds the result: the Answer line of a calculation, or the figure of
     the one lookup line about the year. Empty when there are several."""
     final = answer_line(answer)
@@ -350,7 +350,7 @@ def _final_line(answer: str, year: int | None) -> str:
     ]
     if len(lines) == 1:
         label, text = lines[0]
-        return f"{text} loss" if says_loss_or_fall(label) else text
+        return f"{text} loss" if says_negative(label, growth=growth) else text
     return "" if lines else _YEAR.sub("", _CITATION.sub("", answer))
 
 
@@ -360,7 +360,8 @@ def _agrees(stated: re.Match[str], filed: float, asked: Asked, line: str) -> boo
     percent = asked.fmt == "pct"
     if percent != (unit in ("%", "percent")):
         return False
-    negative = bool((stated["sign"] + stated["sign2"]).strip()) or says_loss_or_fall(line)
+    minus = bool((stated["sign"] + stated["sign2"]).strip())
+    negative = minus or says_negative(line, growth=asked.key == GROWTH)
     # A loss shown as a profit, or growth as a fall, and the reverse.
     if asked.key not in OUTFLOWS and (filed < 0) != negative and number:
         return False
