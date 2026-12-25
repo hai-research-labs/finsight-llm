@@ -38,9 +38,10 @@ from finsight.checks.calculator import (
     parse,
     parse_number,
 )
+from finsight.checks.units import says_loss_or_fall
 from finsight.sec import totals
 from finsight.sec.asked import Asked, one_year, years_in
-from finsight.sec.facts import COMPUTED, METRICS
+from finsight.sec.facts import COMPUTED, METRICS, OUTFLOWS
 from finsight.sec.totals import Kind, Tags
 
 # Label words -> us-gaap tags. First match wins, so specific phrases come first.
@@ -277,7 +278,6 @@ _FINAL = re.compile(
     r"\s*(?P<unit>%|percent\b|thousand\b|million\b|billion\b)?",
     re.IGNORECASE,
 )
-_FALL = re.compile(r"\bloss|decreas|declin|\bfell\b|\bdown\b|shrank|shrunk", re.IGNORECASE)
 _POINTS = 0.15  # a percentage may differ this much: reports round their inputs differently
 
 
@@ -319,7 +319,10 @@ def check_asked(asked: Asked | None, answer: str, facts: dict[str, Any]) -> Aske
     compared: the item is not recognized, not filed, or the answer has no single figure."""
     if asked is None:
         return None
-    year = asked.year or one_year(years_in(_CITATION.sub("", answer)), asked.key)
+    written = years_in(_CITATION.sub("", answer))
+    year = asked.year or one_year(written, asked.key)
+    if written and year not in written:  # the answer says it is about another year
+        return None
     line = _final_line(answer, year)
     figures_found = [m for m in _FINAL.finditer(line) if m["cur"] or m["unit"]] if line else []
     if not figures_found and line and asked.fmt == "ratio":
@@ -330,7 +333,7 @@ def check_asked(asked: Asked | None, answer: str, facts: dict[str, Any]) -> Aske
     if not filed:
         return None
     stated = figures_found[0]
-    ok = any(_agrees(stated, value, asked.fmt, line) for value in filed)
+    ok = any(_agrees(stated, value, asked, line) for value in filed)
     return AskedCheck(ok, asked, year, stated.group(0).strip(" ("), filed)
 
 
@@ -347,20 +350,22 @@ def _final_line(answer: str, year: int | None) -> str:
     ]
     if len(lines) == 1:
         label, text = lines[0]
-        return f"{text} loss" if _FALL.search(label) else text
+        return f"{text} loss" if says_loss_or_fall(label) else text
     return "" if lines else _YEAR.sub("", _CITATION.sub("", answer))
 
 
-def _agrees(stated: re.Match[str], filed: float, fmt: str, line: str) -> bool:
+def _agrees(stated: re.Match[str], filed: float, asked: Asked, line: str) -> bool:
     unit = (stated["unit"] or "").lower()
     number = float(stated["num"].replace(",", ""))
-    if (fmt == "pct") != (unit in ("%", "percent")):
+    percent = asked.fmt == "pct"
+    if percent != (unit in ("%", "percent")):
         return False
-    negative = bool((stated["sign"] + stated["sign2"]).strip()) or bool(_FALL.search(line))
-    if filed < 0 and not negative:  # a loss shown as a profit, a fall shown as growth
+    negative = bool((stated["sign"] + stated["sign2"]).strip()) or says_loss_or_fall(line)
+    # A loss shown as a profit, or growth as a fall, and the reverse.
+    if asked.key not in OUTFLOWS and (filed < 0) != negative and number:
         return False
     scale = _SCALE.get(unit, 1.0)
-    floor = _POINTS if fmt == "pct" else 0.005 * abs(filed)
+    floor = _POINTS if percent else 0.005 * abs(filed)
     return abs(number * scale - abs(filed)) <= max(_tolerance(stated["num"], scale), floor)
 
 

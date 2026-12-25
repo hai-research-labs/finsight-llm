@@ -108,6 +108,9 @@ METRICS: dict[str, Metric] = {
     ),
 }  # fmt: skip
 
+# Money paid out. Reports print it in brackets and answers do not, so its sign says nothing.
+OUTFLOWS = frozenset({"capex", "dividends", "rnd", "cogs", "income_tax"})
+
 Facts = dict[tuple[str, int], float]  # (metric key, fiscal year) -> USD
 
 

@@ -18,11 +18,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from finsight.checks.units import SCALES
+from finsight.checks.units import SCALES, says_loss_or_fall
 from finsight.data.companies import FINANCEBENCH_TICKERS, TRAIN_TICKERS
 from finsight.evals.scoring import mcnemar_p
 from finsight.evals.search import EVERYDAY, EVERYDAY_UNSEEN, label_of, misspell
-from finsight.sec.facts import COMPUTED, METRICS, Facts
+from finsight.sec.facts import COMPUTED, METRICS, OUTFLOWS, Facts
 
 Wording = Literal["formal", "short", "ticker", "everyday", "typo", "chatty", "everyday2"]
 WORDINGS: tuple[Wording, ...] = ("formal", "short", "ticker", "everyday", "typo", "chatty")
@@ -117,20 +117,21 @@ _AMOUNT = re.compile(
     r"(?P<unit>%|percent\b|thousand|million|billion)?",
     re.IGNORECASE,
 )
-_FALL = re.compile(r"\bloss|\bfell\b|\bdown\b|decreas|declin|shrank|shrunk|negative", re.I)
 
 
 def states(answer: str, fact: Fact) -> bool:
     """The answer gives the fact's value: within 1% for an amount, 0.15 points for a
     percentage, or half a point when the answer rounds to a whole number ("12%"), as reports
     do. The unit counts: "$195,929" for 195,929 million is not the value. So does a loss or a
-    fall: "5.3%" is not a margin of -5.3%, while "-5.3%" and "fell by 5.3%" are."""
+    fall: "5.3%" is not a margin of -5.3%, while "-5.3%" and "fell by 5.3%" are.
+    The sign of money paid out, such as dividends, does not count."""
     line = _ANSWER_LINE.findall(answer)
     text = _SOURCE.sub("", line[-1] if line else answer)
     for m in _AMOUNT.finditer(text):
-        if fact.value < 0 and not (m["minus"] or m["minus2"] or _FALL.search(answer)):
-            continue
         number = float(m["num"].replace(",", ""))
+        negative = bool(m["minus"] or m["minus2"]) or says_loss_or_fall(answer)
+        if fact.key not in OUTFLOWS and (fact.value < 0) != negative and number:
+            continue
         unit = (m["unit"] or "").lower()
         if unit in ("%", "percent"):
             tolerance = 0.15 if "." in m["num"] else 0.5

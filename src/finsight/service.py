@@ -13,7 +13,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 from finsight.checks import calculator
@@ -378,6 +378,8 @@ class AnswerService:
                 )
                 return SecCheck(problem=explain(inputs, name))
             asked = asked_item(req.question, ticker, {ticker: company[1]})
+            if asked is not None and asked.year is None and req.filters:
+                asked = replace(asked, year=req.filters.year)
             result = check_asked(asked, text, facts)
             if result is not None:
                 t.ok = result.ok

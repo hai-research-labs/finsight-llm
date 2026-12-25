@@ -27,6 +27,16 @@ _AMOUNT = re.compile(
 )
 
 
+# "Net income (loss)" is the name of the line, not a statement that there was a loss.
+_LINE_NAME = re.compile(r"\((?:loss|losses|decrease)\)", re.IGNORECASE)
+_FALL = re.compile(r"\bloss|decreas|declin|\bfell\b|\bdown\b|shrank|shrunk|negative", re.IGNORECASE)
+
+
+def says_loss_or_fall(text: str) -> bool:
+    """The words give a figure a negative meaning: "net loss of $5 million", "fell by 5%"."""
+    return bool(_FALL.search(_LINE_NAME.sub(" ", text)))
+
+
 def asked_unit(question: str) -> str | None:
     """'What was revenue in USD billions?' -> 'billion'."""
     m = _ASKED.search(question)

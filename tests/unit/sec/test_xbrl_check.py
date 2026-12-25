@@ -227,6 +227,15 @@ def test_the_ticker_filter_names_the_company() -> None:
     assert result.verification == "sec_verified"
 
 
+def test_the_year_filter_counts_as_the_year_asked() -> None:
+    app = service("Net income, FY2017: $3,033 million [Source 1]")
+    question = "What was Amazon's net income?"
+    other = app.answer(AskRequest(question=question, filters=Filters(year=2016)))
+    assert other.verification == "in_source"
+    same = app.answer(AskRequest(question=question, filters=Filters(year=2017)))
+    assert same.verification == "sec_verified"
+
+
 # ---- the final figure against the item asked for
 
 
@@ -255,6 +264,14 @@ def calc(formula: str, result: str) -> str:
         ("operating_income", "Operating loss, 2017: $4,106 million [Source 1]", True),
         ("operating_margin", "Operating margin, 2017: 2.3% [Source 1]", False),
         ("operating_margin", "Operating margin, 2017: -2.3% [Source 1]", True),
+        # And a profit or a rise must not be shown as a loss or a fall.
+        ("net_income", "Net loss, FY2017: $3,033 million [Source 1]", False),
+        ("net_income", "Net income, FY2017: $(3,033) million [Source 1]", False),
+        ("net_income", "Net income (loss), FY2017: $3,033 million [Source 1]", True),
+        ("revenue_growth", "Revenue growth, 2017: -30.8% [Source 1]", False),
+        ("revenue_growth", "Revenue decreased 30.8% in 2017 [Source 1].", False),
+        # The answer says it is about another year.
+        ("revenue", "Total revenue, FY2016: $177,866 million [Source 1]", None),
         # Not comparable: no unit, two results, or nothing filed.
         ("capex", "Capital expenditure, FY2017: 11,955 [Source 1]", None),
         ("capex", "Net income: $3,033 million [Source 1]\nCapex: $11,955 million [Source 1]", None),

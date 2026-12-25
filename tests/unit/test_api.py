@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -119,6 +120,38 @@ def test_a_timed_out_answer_keeps_its_slot_until_the_model_is_done() -> None:
         # The slot is free again, and the late answer was stored.
         late = c.post("/ask", json=first)
         assert late.status_code == 200 and late.json()["cached"]
+
+
+class FailsLate(StuckLLM):
+    """Fails the first time, after the request has timed out, then answers."""
+
+    def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
+        answer = super().generate(messages, params)
+        if self.entered == 1:
+            raise ConnectionError("model server down")
+        return answer
+
+
+def test_work_that_fails_after_the_timeout_frees_the_slot() -> None:
+    llm = FailsLate()
+    settings = Settings(
+        backend="fake",
+        request_timeout_s=0.5,
+        max_concurrent_generations=1,
+        max_queued_requests=0,
+        rate_limit_per_minute=200,
+    )
+    app = create_app(settings, llm=llm, retriever=NoRetriever())
+    ask = {"question": "What were net sales in 2023?", "context": CTX}
+    with TestClient(app) as c:
+        assert c.post("/ask", json=ask).status_code == 504
+        assert c.post("/ask", json=ask).status_code == 503  # the only place is still taken
+        llm.finish.set()
+        for _ in range(100):
+            if (status := c.post("/ask", json=ask).status_code) != 503:
+                break
+            time.sleep(0.02)
+        assert status == 200
 
 
 def test_ask_returns_contract(client: TestClient) -> None:
