@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from finsight.sec.years import other_years, several_years
+from finsight.sec.years import other_years, several_years, years_left_out
 
 
 @pytest.mark.parametrize(
@@ -49,6 +49,16 @@ MGM = (
 CALCULATED = "Income, FY2020: $20 million\nIncome, FY2019: $21 million\n\nAnswer: 20.5"
 ENDS_ONLY = "Income, FY2018: $20 million\nIncome, FY2020: $22 million\n\nFormula: B - A\nAnswer: 2"
 ADDED_UP = "Income, FY2018: $20 million\nIncome, FY2020: $22 million\n\nFormula: A + B\nAnswer: 42"
+# As the model writes a calculation (finsight.checks.calculator).
+INPUTS = """Inputs:
+A = Total revenue, 2022: $66,608 million [Source 1]
+B = Total revenue, FY2021: $62,286 million [Source 1]
+C = Total revenue, FY2020: $58,158 million [Source 1]
+Formula: (A + B + C) / 3
+Answer: $62,350.67 million [Source 1]"""
+PICKED = INPUTS.replace("Formula: (A + B + C) / 3\nAnswer: $62,350.67 million", "Answer: 2022")
+HIGHEST = "Boeing's revenue the highest"
+GROWTH = INPUTS.replace("(A + B + C) / 3", "(A - B) / B")
 
 
 @pytest.mark.parametrize(
@@ -76,6 +86,21 @@ ADDED_UP = "Income, FY2018: $20 million\nIncome, FY2020: $22 million\n\nFormula:
         ("Three year average income 2018 to 2020?", ENDS_ONLY, ([2019], [2018, 2020])),
         ("Total income from 2018 to 2020?", ADDED_UP, ([2019], [2018, 2020])),
         ("Change in total income from 2018 to 2020?", ENDS_ONLY, None),
+        # The inputs of a calculation have a name before the label.
+        ("Average revenue from 2018 to 2022?", INPUTS, ([2018, 2019], [2020, 2021, 2022])),
+        ("Average revenue from 2020 to 2022?", INPUTS, None),
+        ("Revenue growth in 2022?", GROWTH, None),
+        ("Change in revenue from 2021 to 2022?", GROWTH, None),
+        # The highest of five years is not known from three, nor from one.
+        (
+            f"In which year from 2018 to 2022 was {HIGHEST}?",
+            PICKED,
+            ([2018, 2019], [2020, 2021, 2022]),
+        ),
+        (f"In which year from 2020 to 2022 was {HIGHEST}?", PICKED, None),
+        ("Highest revenue from 2021 to 2022?", "Revenue, 2022: $5", ([2021], [2022])),
+        ("Lowest revenue in 2022?", "Revenue, 2022: $5", None),
+        ("Best Buy's casino revenue from 2018 to 2022?", MGM, None),
         # The year of the report is not a year asked for.
         ("According to the 2022 10-K, average income in 2020 and 2019?", CALCULATED, None),
         ("Income in the 2020 annual report?", "Income, 2019: $21", ([2020], [2019])),
@@ -91,3 +116,24 @@ def test_figures_of_another_year_than_asked(
     question: str, answer: str, expected: tuple[list[int], list[int]] | None
 ) -> None:
     assert other_years(question, answer) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "expected"),
+    [
+        ("MGM's casino revenue from 2018 to 2022", MGM, [2018, 2019, 2020]),
+        ("MGM's casino revenue in 2021 and 2022", MGM, []),
+        ("MGM's casino revenue in 2022", MGM, []),
+        ("Casino revenue from 2020 to 2022", MGM + "\nThe report has nothing for 2020.", []),
+        ("How did the strategy change from 2018 to 2022?", "It moved to online sales.", []),
+        # A change needs only the years it names.
+        ("How did income change from 2018 to 2020?", ENDS_ONLY, []),
+        ("How did casino revenue change from 2018 to 2022?", MGM, [2018]),
+        # The year ended January 2, 2022 is fiscal 2021.
+        ("Sales in 2021 and 2020?", "Sales, year ended January 2, 2022: $5\nSales, 2020: $4", []),
+    ],
+)
+def test_the_years_that_an_answer_leaves_out(
+    question: str, answer: str, expected: list[int]
+) -> None:
+    assert years_left_out(question, answer) == expected

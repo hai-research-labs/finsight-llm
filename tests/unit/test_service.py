@@ -291,3 +291,17 @@ def test_an_answer_for_another_year_than_asked_is_withheld() -> None:
     assert "no figure for 2001" in result.answer and "9,680" not in result.answer
     right = AskRequest(question="What was total revenue in 2021 and 2022?", context=context)
     assert not AnswerService(llm).answer(right).refused
+
+
+def test_an_answer_names_the_years_it_leaves_out() -> None:
+    context = "Casino revenue | 2022: 5,734 | 2021: 5,362 (in millions)"
+    llm = FakeLLM(
+        "Casino revenue, 2022: $5,734 million [Source 1]\n"
+        "Casino revenue, 2021: $5,362 million [Source 1]"
+    )
+    asked = AskRequest(question="Casino revenue from 2019 to 2022?", context=context)
+    result = AnswerService(llm).answer(asked)
+    assert not result.refused
+    assert result.answer.endswith("I found no figure for 2019 and 2020 in the reports I read.")
+    covered = AskRequest(question="Casino revenue in 2021 and 2022?", context=context)
+    assert "no figure" not in AnswerService(llm).answer(covered).answer

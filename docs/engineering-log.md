@@ -9,6 +9,21 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · An average of five years was made from three
+
+**Symptom.** "What was Boeing's average revenue from 2018 to 2022?" was answered with $62,351 million, the average of 2020 to 2022. The average of all
+five years is about $72,948 million. Found in a review of the live v0.5.4 ([#101](https://github.com/hai-research-labs/finwren/issues/101)).
+**Cause.** The year check reads the years from lines such as "Total revenue, FY2021: $62,286 million". The inputs of a calculation start with a name
+("A = Total revenue, ..."), and those lines were skipped. The tests used a format that the model does not write, so they passed.
+**Fix.** The check reads the inputs too, and the new tests use the model's format.
+**Same fault.** "In which year from 2018 to 2022 was Boeing's revenue the highest?" was answered with 2022, the highest of the last three years.
+The right year is 2018. Questions for the highest, the lowest or "which year" now need every year of the range, like an average.
+**Also.** A list of figures over several years now says which years it has no figure for ([#99](https://github.com/hai-research-labs/finwren/issues/99)).
+**Effect.** Of 3,521 saved answers of the fine-tuned models and the live system, 1,033 with a calculation, the check now withholds five instead of
+three. All five are wrong. The two new ones are averages of two years made from one.
+**Limit.** In 30 of these calculations an input has no year ("Net income, fiscal year"), and the check cannot judge those.
+**Tests.** `test_years.py`, `test_service.py`, and three questions in `scripts/user_tests.py`.
+
 ## 2026-12-25 · A table over several years could show another item than asked
 
 **Symptom.** Found while testing the change below. "MGM's casino revenue from 2018 to 2022" gave MGM's total revenue, and "Apple's cost of sales from

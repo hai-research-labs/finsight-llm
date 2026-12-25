@@ -378,7 +378,7 @@ class AnswerService:
         verification: Verification | None = "in_source"
         sec_reached = True
         from_sec = False
-        from finsight.sec.years import other_years
+        from finsight.sec.years import listed, other_years, years_left_out
 
         other = other_years(req.question, text) if out.ok else None
         if other is not None:
@@ -403,6 +403,9 @@ class AnswerService:
             message, from_sec = check.message or message, check.message is not None
         if out.ok:
             text = in_asked_unit(req.question, text)
+            left_out = [] if calculation else years_left_out(req.question, text)
+            if left_out and self.enforce_output_checks:
+                text += f"\n\nI found no figure for {listed(left_out)} in the reports I read."
         else:
             nothing_held_back = out.reason is Reason.MODEL_REFUSED or from_sec
             verification = None if nothing_held_back else "withheld"
