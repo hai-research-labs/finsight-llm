@@ -138,7 +138,7 @@ def without_names(question: str, tickers: Iterable[str], companies: dict[str, st
     for ticker in tickers:
         if ticker in companies:
             out = _mention(ticker, companies[ticker]).sub(" ", out)
-    return out if re.search(r"[A-Za-z]{2}", out) else question
+    return out if re.search(r"[A-Za-z]{2}|[A-Za-z]&[A-Za-z]", out) else question
 
 
 def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:

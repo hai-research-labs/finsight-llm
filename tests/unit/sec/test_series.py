@@ -9,7 +9,7 @@ import pytest
 from finsight.llm import FakeLLM
 from finsight.schemas import AskRequest
 from finsight.sec.facts import METRICS
-from finsight.sec.series import SeriesLookup, annual_values, detect_metric, parse_years
+from finsight.sec.series import SeriesLookup, annual_values, item_over_years, parse_years
 from finsight.service import AnswerService
 
 
@@ -72,20 +72,33 @@ def test_parse_years(question: str, expected: tuple[int, ...] | None) -> None:
 @pytest.mark.parametrize(
     ("question", "key"),
     [
-        ("total revenue from 2018 to 2026", "revenue"),
-        ("net sales", "revenue"),
-        ("profit over the years", "net_income"),
-        ("gross profit", "gross_profit"),
-        ("operating income", "operating_income"),
-        ("total current assets", "current_assets"),
-        ("cash from operating activities", "operating_cash_flow"),
-        ("gross margin", None),  # a ratio, left to the model
-        ("revenue growth", None),
-        ("risk factors", None),
+        ("Walmart's total revenue from 2018 to 2026", "revenue"),
+        ("walmart net sales 2018 to 2022", "revenue"),
+        ("walmart profit over the years 2018 to 2022", "net_income"),
+        ("walmart gross profit 2018 and 2022", "gross_profit"),
+        ("total current assets of Walmart, 2018 to 2022", "current_assets"),
+        ("walmart cash from operating activities 2018-2022", "operating_cash_flow"),
+        ("walmart cost of sales 2018 to 2022", "cogs"),  # was read as sales
+        ("walmart R&D 2018 to 2022", "rnd"),
+        ("walmart dividends 2018 to 2022", "dividends"),
+        ("show me how walmart revenue developed from 2018 to 2022", "revenue"),
+        ("plot walmart capex for each year between 2018 and 2022", "capex"),
+        ("can u explain revenue of walmart in 2018", "revenue"),
+        # A part of the company, or another item: not the company's total.
+        ("walmart e-commerce sales 2018 to 2022", None),
+        ("walmart revenue in China 2018 to 2022", None),
+        ("walmart US net income 2018 to 2022", None),
+        ("walmart deferred revenue 2018 to 2022", None),
+        ("walmart total debt and cash 2018 to 2022", None),
+        ("walmart dividends per share 2018 to 2022", None),
+        ("why did walmart revenue fall from 2018 to 2019", None),
+        ("walmart gross margin 2018 to 2022", None),  # a ratio, left to the model
+        ("walmart revenue growth 2018 to 2022", None),
+        ("walmart risk factors 2018 to 2022", None),
     ],
 )
-def test_detect_metric(question: str, key: str | None) -> None:
-    assert detect_metric(question) == key
+def test_item_over_years(question: str, key: str | None) -> None:
+    assert item_over_years(question, "WMT", {"WMT": "Walmart Inc."}) == key
 
 
 def test_annual_values_original_report_tag_switch_and_gaps() -> None:

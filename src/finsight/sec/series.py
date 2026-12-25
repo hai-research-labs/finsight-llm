@@ -22,13 +22,14 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from finsight.rag.retriever import detect_tickers
 from finsight.schemas import SeriesInfo, SeriesPoint
 from finsight.sec import totals
+from finsight.sec.asked import asked_item
 from finsight.sec.facts import METRICS, Metric
 
 log = logging.getLogger(__name__)
@@ -46,30 +47,14 @@ _RANGE = re.compile(
 # typed ("2001 ans 2022").
 _LIST = re.compile(rf"\b{_YEAR}(?:[\s,&/]+(?:[a-z]{{1,6}}\s+)?{_YEAR})+", re.IGNORECASE)
 _FIRST_YEAR = 2009  # about when companies began to file their figures as data
-# Ratios and per-share figures are not single XBRL items: leave them to the model.
-_NOT_A_SERIES = re.compile(
-    r"\b(margin|ratio|growth|grew|change|per share|percentage|percent|average|turnover)\b|%",
+# Words that ask for a table or for a look over time, not for another item.
+_PRESENTATION = re.compile(
+    r"\bhow(?=\b.*\b(?:develop|evolve))|\b(?:u|pls|plot|chart|graph|draw|list|table|trend|history"
+    r"|explain|develop(?:ed)?|evolved?|compare|each|every|per year|yearly|annually|over time"
+    r"|over the years)\b",
     re.IGNORECASE,
 )
-# First match wins, so the more specific phrases come first.
-_METRIC_WORDS: tuple[tuple[str, str], ...] = (
-    (
-        r"operating cash flow|cash (?:flow )?from operati|operating activities",
-        "operating_cash_flow",
-    ),
-    (r"capital expenditure|\bcapex\b", "capex"),
-    (r"dividend", "dividends"),
-    (r"research and development|\br&d\b", "rnd"),
-    (r"gross profit", "gross_profit"),
-    (r"operating income|operating profit|income from operations", "operating_income"),
-    (r"net income|net earnings|net profit|\bprofit\b|\bearnings\b|bottom line", "net_income"),
-    (r"current assets", "current_assets"),
-    (r"current liabilities", "current_liabilities"),
-    (r"total assets|\bassets\b", "total_assets"),
-    (r"\bcash\b", "cash"),
-    (r"inventor", "inventory"),
-    (r"revenue|net sales|\bsales\b|top line", "revenue"),
-)
+_DIVIDENDS = re.compile(r"\bdividends\b(?!\s+paid)", re.IGNORECASE)
 _ONE_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 MAX_YEARS = 25
 
@@ -98,14 +83,12 @@ def parse_years(question: str) -> tuple[int, ...] | None:
     return years if 2 <= len(years) <= MAX_YEARS else None
 
 
-def detect_metric(question: str) -> str | None:
-    if _NOT_A_SERIES.search(question):
-        return None
-    lowered = question.lower()
-    for pattern, key in _METRIC_WORDS:
-        if re.search(pattern, lowered):
-            return key
-    return None
+def item_over_years(question: str, ticker: str, companies: Mapping[str, str]) -> str | None:
+    """The standard item the question asks for, read as strictly as for the cross-check:
+    "casino revenue" or "revenue in China" is not the company's total revenue."""
+    text = _PRESENTATION.sub(" ", _LIST.sub(" ", _RANGE.sub(" ", question)))
+    asked = asked_item(_DIVIDENDS.sub("dividends paid", text), ticker, companies)
+    return asked.key if asked is not None and asked.key in METRICS else None
 
 
 def annual_values(facts: dict[str, Any], metric: Metric, years: Iterable[int]) -> list[SeriesPoint]:
@@ -193,8 +176,7 @@ class SeriesLookup:
         and either a range or list of years, or one year that no 10-K held
         for that company covers (a 10-K reports its own year and the year before)."""
         years = parse_years(question) or self._missing_year(question)
-        key = detect_metric(question) if years else None
-        if years is None or key is None:
+        if years is None:
             return None
         known = self.companies()
         tickers = detect_tickers(question, known)
@@ -202,7 +184,8 @@ class SeriesLookup:
             return None
         if len(years) == 1 and self._covered(tickers[0], years[0]):
             return None
-        return SeriesQuery(tickers[0], known[tickers[0]], key, years)
+        key = item_over_years(question, tickers[0], known)
+        return SeriesQuery(tickers[0], known[tickers[0]], key, years) if key else None
 
     def _missing_year(self, question: str) -> tuple[int, ...] | None:
         found = {int(y) for y in _ONE_YEAR.findall(question)}
