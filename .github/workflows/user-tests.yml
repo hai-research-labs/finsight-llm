@@ -1,0 +1,32 @@
+name: User tests
+
+# Run by hand on staging before a release: Actions > User tests > Run workflow. It asks the
+# site what users really type and checks what they would see (scripts/user_tests.py). The
+# result of each question is on the page of the run. Tag a release only after a green run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Which site to test
+        type: choice
+        options: [staging, live]
+        default: staging
+
+permissions:
+  contents: read
+
+concurrency: user-tests # one at a time: the server answers one question at a time
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ask as a user would
+        env:
+          STAGING: ${{ vars.STAGING_URL || 'https://staging.finwren.yogasuhas.com' }}
+          LIVE: ${{ vars.SITE_URL || 'https://finwren.yogasuhas.com' }}
+          SITE: ${{ inputs.site }}
+        run: python3 scripts/user_tests.py --url "$([ "$SITE" = live ] && echo "$LIVE" || echo "$STAGING")"
