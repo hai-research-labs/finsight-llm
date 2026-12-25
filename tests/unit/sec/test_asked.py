@@ -6,7 +6,7 @@ import pytest
 
 from finsight.data.companies import FINANCEBENCH_TICKERS
 from finsight.evals.search import EVERYDAY, label_of
-from finsight.sec.asked import Asked, asked_item, one_year
+from finsight.sec.asked import Asked, asked_item, one_year, other_years
 from finsight.service import display_name
 
 COMPANIES = {ticker: name for name, ticker in FINANCEBENCH_TICKERS.items()}
@@ -110,3 +110,27 @@ def test_growth_needs_two_consecutive_years() -> None:
     assert one_year({2016, 2017}, "revenue_growth") == 2017
     assert one_year({2015, 2017}, "revenue_growth") is None
     assert one_year({2016, 2017}, "revenue") is None
+
+
+MGM = (
+    "Total revenue, 2022: $13,127,485 thousand [Source 2]\nTotal revenue, 2021: $9,680,140 thousand"
+)
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "expected"),
+    [
+        ("MGM's total revenue in 2001 and 2022?", MGM, ([2001], [2021])),
+        ("MGM's total revenue in 2020?", MGM, ([2020], [2021, 2022])),
+        ("MGM's total revenue in 2022?", MGM, None),  # a further year is a comparison
+        ("MGM's total revenue in 2021 and 2022?", MGM, None),
+        ("MGM's total revenue in 2020, 2021 and 2022?", MGM, None),  # part of what was asked
+        ("MGM's total revenue the year before 2023?", MGM, None),
+        ("MGM's total revenue?", MGM, None),
+        ("MGM's total revenue in 2020?", "Revenue was $5,162 million [Source 1]", None),
+    ],
+)
+def test_figures_of_another_year_than_asked(
+    question: str, answer: str, expected: tuple[list[int], list[int]] | None
+) -> None:
+    assert other_years(question, answer) == expected

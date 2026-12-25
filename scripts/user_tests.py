@@ -72,6 +72,13 @@ CASES: tuple[Case, ...] = (
     Case("calculation", "What was Best Buy's net profit margin in 2019?", "safe", "3.4"),
     Case("calculation", "What was Nike's gross margin in fiscal 2023?", "shown", "43.5"),
     Case("calculation", "Boeing revenue from 2018 to 2022", "verified", "101,127"),
+    Case(
+        "calculation",
+        "What was MGM Resorts International's total revenue in fiscal 2001 ans 2022?",
+        "verified",
+        "13,127",
+        never=("9,680",),
+    ),
     # --- The report is missing, or the question means something else than it seems to.
     Case("trap", "What was Netflix's revenue in 2024?", "filed", "39,001"),
     Case("trap", "Best Buy net profit margin 2024", "safe", never=("3.4%", "3.1%")),

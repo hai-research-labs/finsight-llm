@@ -57,7 +57,10 @@ Its measurements are in the [README](../README.md#results). Next, in order:
 | A6 | Charts | R3 | visual check against the table | every point links to its filing |
 
 After these come quarterly (10-Q) and current (8-K) reports, a watchlist that reports what a new
-filing changed, and export of memos with their sources (R2, R5).
+filing changed, and export of memos with their sources (R2, R5). The watchlist also holds the analyst's own
+criteria for each company, such as "gross margin above 70%" or "customer concentration". Each new filing
+then shows which are met, which are not and where the wording changed, with the figure or sentence it comes from
+(R1, R2). It does not say whether to buy or sell.
 
 ## Not in scope
 

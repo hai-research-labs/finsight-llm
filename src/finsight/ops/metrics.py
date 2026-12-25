@@ -34,6 +34,7 @@ from finsight.schemas import AskResponse
 # Declines decided before the model runs, and answers blocked after it.
 _OUTPUT_CHECKS = {
     Reason.UNGROUNDED_NUMBERS.value,
+    Reason.OTHER_YEAR.value,
     Reason.MISSING_CITATION.value,
     Reason.UNGROUNDED_INPUTS.value,
     Reason.BAD_CALCULATION.value,

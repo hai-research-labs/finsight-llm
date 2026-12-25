@@ -57,9 +57,7 @@ class SeriesInfo(BaseModel):
     ticker: str
     company: str
     metric: str  # "total revenue"
-    start: int
-    end: int
-    points: list[SeriesPoint]
+    points: list[SeriesPoint]  # one for each year asked, in order
     source_url: str  # the SEC company-facts document
 
 

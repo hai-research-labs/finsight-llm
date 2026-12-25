@@ -9,7 +9,7 @@ import pytest
 from finsight.llm import FakeLLM
 from finsight.schemas import AskRequest
 from finsight.sec.facts import METRICS
-from finsight.sec.series import SeriesLookup, annual_values, detect_metric, parse_range
+from finsight.sec.series import SeriesLookup, annual_values, detect_metric, parse_years
 from finsight.service import AnswerService
 
 
@@ -50,16 +50,23 @@ FACTS: dict[str, Any] = {
 @pytest.mark.parametrize(
     ("question", "expected"),
     [
-        ("What was Walmart's total revenue from 2018 to 2026?", (2018, 2026)),
-        ("Net income between FY2015 and FY2020", (2015, 2020)),
-        ("revenue 2026-2018", (2018, 2026)),
-        ("Total revenue from 2020 to 2022", (2020, 2022)),
+        ("What was Walmart's total revenue from 2018 to 2026?", tuple(range(2018, 2027))),
+        ("Net income between FY2015 and FY2020", (2015, 2016, 2017, 2018, 2019, 2020)),
+        ("revenue 2022-2020", (2020, 2021, 2022)),
+        ("Total revenue from 2020 to 2022", (2020, 2021, 2022)),
+        # A list asks for its own years, not for those between them.
+        ("Total revenue in fiscal 2001 ans 2022?", (2001, 2022)),
+        ("Revenue in 2018 and 2022", (2018, 2022)),
+        ("Revenue in FY2022, FY2018 and fiscal year 2020", (2018, 2020, 2022)),
+        ("Revenue 2021 vs 2022", (2021, 2022)),
+        ("Revenue in 2018 for the parent and in 2022", None),
+        ("Revenue from 1950 to 2022", None),  # too many years
         ("Revenue in 2026 and 2026", None),  # one year is not a range
         ("What was revenue in fiscal 2026?", None),
     ],
 )
-def test_parse_range(question: str, expected: tuple[int, int] | None) -> None:
-    assert parse_range(question) == expected
+def test_parse_years(question: str, expected: tuple[int, ...] | None) -> None:
+    assert parse_years(question) == expected
 
 
 @pytest.mark.parametrize(
@@ -82,7 +89,7 @@ def test_detect_metric(question: str, key: str | None) -> None:
 
 
 def test_annual_values_original_report_tag_switch_and_gaps() -> None:
-    points = annual_values(FACTS, METRICS["revenue"], 2018, 2021)
+    points = annual_values(FACTS, METRICS["revenue"], range(2018, 2022))
     assert [p.value_usd for p in points] == [500e9, 514e9, 524e9, None]
     assert points[0].filing_url == (
         "https://www.sec.gov/Archives/edgar/data/104169/000010416918000028/"
@@ -113,12 +120,8 @@ def lookup(edgar: type[FakeEdgar] = FakeEdgar) -> SeriesLookup:
 def test_match_needs_one_known_company() -> None:
     s = lookup()
     q = s.match("What was Walmart's total revenue from 2018 to 2021?")
-    assert q is not None and (q.ticker, q.metric_key, q.start, q.end) == (
-        "WMT",
-        "revenue",
-        2018,
-        2021,
-    )
+    assert q is not None
+    assert (q.ticker, q.metric_key, q.years) == ("WMT", "revenue", (2018, 2019, 2020, 2021))
     assert s.match("Revenue of Walmart and Apple from 2018 to 2021") is None
     assert s.match("Revenue of Nike from 2018 to 2021") is None
 
@@ -127,7 +130,7 @@ def test_one_year_not_held_is_answered_from_sec_figures() -> None:
     held = {"WMT": {2026}, "AAPL": {2026}}
     s = SeriesLookup(FakeEdgar, lambda: {"WMT": "Walmart Inc.", "AAPL": "Apple Inc."}, lambda: held)
     q = s.match("apple revenue in 2017")
-    assert q is not None and (q.ticker, q.start, q.end) == ("AAPL", 2017, 2017)
+    assert q is not None and (q.ticker, q.years) == ("AAPL", (2017,))
     # The FY2026 report covers 2026 and 2025: those go to the report, as before.
     assert s.match("apple revenue in 2025") is None
     assert s.match("apple revenue in 2026") is None
@@ -156,6 +159,16 @@ def test_service_answers_a_range_without_the_model() -> None:
     assert "FY2021: not reported in a 10-K" in result.answer
     assert result.trace is not None
     assert [s.name for s in result.trace.steps] == ["input checks", "SEC figures"]
+
+
+def test_a_list_of_years_gives_those_years_and_says_which_are_missing() -> None:
+    service = AnswerService(FakeLLM(reply="should not be called"), series=lookup())
+    result = service.answer(AskRequest(question="Walmart's total revenue in fiscal 2001 ans 2020?"))
+    assert result.series is not None
+    assert [p.fiscal_year for p in result.series.points] == [2001, 2020]
+    assert "fiscal 2001 and 2020" in result.answer
+    assert "FY2001: not available: the SEC's figure data starts around 2009" in result.answer
+    assert "FY2020: $524,000 million" in result.answer
 
 
 def test_service_falls_back_when_the_sec_is_unreachable() -> None:

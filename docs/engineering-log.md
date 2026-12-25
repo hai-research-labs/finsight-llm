@@ -9,6 +9,21 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Figures of a year nobody asked about
+
+**Symptom.** "What was MGM Resorts International's total revenue in fiscal 2001 ans 2022?", asked on staging, was answered with 2022 and 2021.
+Nothing said that 2001 was missing.
+**Cause.** The library has no MGM report for 2001, and the SEC's figure data starts around 2009. The 2022 report shows 2022, 2021 and 2020 side by side,
+and the model took the nearest column. The checks confirmed that each figure is in its passage, but not that its year was asked for. A second fault was
+next to it: "in 2001 and 2022", spelled right, was read as a range and would have shown all 22 years.
+**Fix.** Several years named in a question are now read as a list, also with a misspelt word between them, and answered from the SEC data: one row for
+each year asked, and "not available" where there is no figure. "2018 to 2022" and "between 2018 and 2022" stay ranges. A new check withholds an
+answer from the report text when a year that was asked for is missing and another year is given instead.
+**Effect of the check.** On the 1,116 answers shown in nine saved test runs it withholds the answers to one FinanceBench question, which were wrong
+(143.7% instead of 6.2%). No right answer is lost.
+**Also.** "explian" is corrected, like "describe" and "compare". It did not change the answer, but the question shown back looked careless.
+**Tests.** `test_asked.py`, `test_series.py`, `test_normalize.py`, and the MGM question in `scripts/user_tests.py`.
+
 ## 2026-12-25 · A user test before every release
 
 **Why.** Several faults were found by typing as a user does: cut-off names, wrong years, vague questions. The check after a deployment asks only two

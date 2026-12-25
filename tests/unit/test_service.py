@@ -276,3 +276,18 @@ def test_display_name_puts_edgar_names_in_normal_case() -> None:
     assert display_name("3M CO") == "3M Co"
     assert display_name("MICROSOFT CORP /WA/") == "Microsoft Corp"
     assert display_name("Walmart Inc.") == "Walmart Inc."
+
+
+def test_an_answer_for_another_year_than_asked_is_withheld() -> None:
+    context = "Total revenue | 2022: 13,127 | 2021: 9,680 (in millions)"
+    llm = FakeLLM(
+        "Total revenue, 2022: $13,127 million [Source 1]\n"
+        "Total revenue, 2021: $9,680 million [Source 1]"
+    )
+    asked = AskRequest(question="What was total revenue in 2001 and 2022?", context=context)
+    result = AnswerService(llm).answer(asked)
+    assert (result.refused, result.reason) == (True, "other_year")
+    assert result.verification == "withheld"
+    assert "no figure for 2001" in result.answer and "9,680" not in result.answer
+    right = AskRequest(question="What was total revenue in 2021 and 2022?", context=context)
+    assert not AnswerService(llm).answer(right).refused

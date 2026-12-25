@@ -65,7 +65,7 @@ def test_the_total_is_chosen(tags: Any, report: dict[str, Any], total: float) ->
 
 
 def test_every_reader_of_sec_figures_agrees() -> None:
-    [point] = annual_values(GENERAL_MILLS, METRICS["revenue"], 2022, 2022)
+    [point] = annual_values(GENERAL_MILLS, METRICS["revenue"], [2022])
     assert point.value_usd == 18_992.8e6
     assert select_facts(GENERAL_MILLS, "a-1")[("revenue", 2022)] == 18_992.8e6
     assert reported(GENERAL_MILLS, "total revenue", 2022) == (18_992.8e6,)

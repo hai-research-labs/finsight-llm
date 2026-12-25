@@ -140,6 +140,25 @@ def one_year(years: set[int], key: str) -> int | None:
     return None
 
 
+# "Total revenue, FY2021: $9,680 million": the years a line of an answer is about.
+_ANSWER_LINE = re.compile(r"^([^\n:=]*):\s*[-($]*\d", re.MULTILINE)
+
+
+# "the year before 2022" asks for a year it does not name.
+_OTHER_YEAR = re.compile(r"\b(?:before|after|prior|previous|following|next)\b", re.IGNORECASE)
+
+
+def other_years(question: str, answer: str) -> tuple[list[int], list[int]] | None:
+    """(years asked for but not given, years given instead), when the answer has figures of
+    another year in place of one that was asked for. A further year next to all those
+    asked, as in a comparison, is fine."""
+    asked = years_in(question)
+    given = {y for label in _ANSWER_LINE.findall(answer) for y in years_in(label)}
+    if not given or asked <= given or given <= asked or _OTHER_YEAR.search(question):
+        return None
+    return sorted(asked - given), sorted(given - asked)
+
+
 def _consecutive(years: set[int]) -> bool:
     return max(years) - min(years) == 1
 
