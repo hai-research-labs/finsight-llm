@@ -259,35 +259,12 @@ class AnswerService:
                     }
                 )
 
-        query = (
-            self.series.match(req.question)
-            if self.series and self.series_answers and not req.context
-            else None
-        )
-        if query is not None and self.series is not None:
-            step("search", "Looking up the company's SEC filings")
-            info = None
-            with tracer.step("SEC figures", kind="TOOL") as t:
-                try:
-                    info = self.series.fetch(query)
-                except Exception as e:  # SEC unreachable: fall back to the normal path
-                    log.warning("SEC figures for %s failed: %s", query.ticker, e)
-                    t.ok = False
-                    t.detail = "The SEC figures could not be fetched; searching the reports"
-                else:
-                    found = sum(p.value_usd is not None for p in info.points)
-                    t.ok = found > 0
-                    t.detail = (
-                        f"{query.metric.label.capitalize()} of {query.ticker} for "
-                        f"{found} of {len(info.points)} fiscal years, from the SEC's XBRL data"
-                    )
-                    t.attributes["input.value"] = req.question
-                    t.attributes["output.value"] = info.source_url
-            if info is not None and any(p.value_usd is not None for p in info.points):
-                from finsight.sec.series import series_text
-
-                return respond(series_text(info), [], Verdict(True)).model_copy(
-                    update={"series": info, "verification": "sec_verified"}
+        if self.series and self.series_answers and not req.context:
+            answered = self._from_sec_data(req, tracer, step)
+            if answered is not None:
+                text, update = answered
+                return respond(text, [], Verdict(True)).model_copy(
+                    update={**update, "verification": "sec_verified"}
                 )
 
         # Pasted context wins; otherwise search the 10-K library.
@@ -423,6 +400,61 @@ class AnswerService:
                 while len(self._cache) > self.cache_size:
                     self._cache.popitem(last=False)
         return result
+
+    def _from_sec_data(
+        self, req: AskRequest, tracer: Tracer, step: Callable[[str, str], None]
+    ) -> tuple[str, dict[str, Any]] | None:
+        """The answer without the model, when the question asks for a standard item over
+        several years or for a ratio of standard items: its text and the fields of the
+        response that show it. None: read the report instead."""
+        from finsight.sec.ratios import calculation_info, calculation_text, table_info
+        from finsight.sec.series import series_text
+
+        assert self.series is not None
+        table = self.series.match(req.question)
+        ticker = req.filters.ticker if req.filters else None
+        formula = None if table else self.series.match_formula(req.question, ticker)
+        query = table or formula
+        if query is None:
+            return None
+        step("search", "Looking up the company's SEC filings")
+        with tracer.step("SEC figures", kind="TOOL") as t:
+            t.attributes["input.value"] = req.question
+            try:
+                if table is not None:
+                    info = self.series.fetch(table)
+                    label = table.metric.label
+                else:
+                    assert formula is not None
+                    label = formula.label
+                    result, cik, source_url = self.series.calculate(formula)
+                    if result is None:
+                        t.ok = False
+                        t.detail = f"{query.ticker} files no figures for this; reading the reports"
+                        return None
+                    calculation = calculation_info(result, req.question, cik)
+                    if calculation is not None:
+                        t.ok = True
+                        t.detail = (
+                            f"{len(calculation.inputs)} figures {query.ticker} filed with the "
+                            f"SEC (XBRL data); {label} calculated from them"
+                        )
+                        t.attributes["output.value"] = calculation.result
+                        return calculation_text(result, calculation), {"calculation": calculation}
+                    info = table_info(result, cik, source_url)
+            except Exception as e:  # SEC unreachable: fall back to the normal path
+                log.warning("SEC figures for %s failed: %s", query.ticker, e)
+                t.ok = False
+                t.detail = "The SEC figures could not be fetched; searching the reports"
+                return None
+            found = sum(p.known for p in info.points)
+            t.ok = found > 0
+            t.detail = (
+                f"{label[0].upper()}{label[1:]} of {query.ticker} for "
+                f"{found} of {len(info.points)} fiscal years, from the SEC's XBRL data"
+            )
+            t.attributes["output.value"] = info.source_url
+        return (series_text(info), {"series": info}) if found else None
 
     def _can_ask_sec(self, req: AskRequest) -> bool:
         return self.xbrl_check and self.series is not None and not req.context

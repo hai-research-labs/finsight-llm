@@ -42,7 +42,9 @@ def listed(years: Sequence[int]) -> str:
     return " and ".join(filter(None, [", ".join(map(str, years[:-1])), str(years[-1])]))
 
 
-def _in_full(question: str) -> str:
+def in_full(question: str) -> str:
+    """ "FY18" and "2018-22" with years of four digits."""
+
     def end(m: re.Match[str]) -> str:
         return f"{m[1]}{m[2]}{m[3]}{m[1]}{m[4]}" if int(m[4]) > int(m[2]) else m[0]
 
@@ -52,7 +54,7 @@ def _in_full(question: str) -> str:
 def several_years(question: str) -> tuple[tuple[int, ...], str] | None:
     """The years of a question about more than one year, in order, and the question without
     them. None for one year, or when it is not certain which years are meant."""
-    question = _in_full(question)
+    question = in_full(question)
     years: set[int] = set()
     rest = question
     for m in _RANGE.finditer(question):
@@ -140,7 +142,7 @@ def years_left_out(question: str, answer: str) -> list[int]:
     several, given = several_years(question), _given(answer)
     if several is None or not given:
         return []
-    asked = years_in(_in_full(question)) if _CHANGE.search(question) else set(several[0])
+    asked = years_in(in_full(question)) if _CHANGE.search(question) else set(several[0])
     return sorted(asked - given - years_in(answer))
 
 
@@ -154,7 +156,7 @@ def other_years(question: str, answer: str) -> tuple[list[int], list[int]] | Non
     if years_in(without_report := _REPORT.sub(" ", question)):
         question = without_report
     calculated = _CALCULATION.search(answer) is not None
-    asked = years_in(_in_full(question))
+    asked = years_in(in_full(question))
     one_of = _ONE_OF.search(question) is not None and several_years(question) is not None
     over_all = one_of or not calculated or _OVER_ALL.search(question) or _ADDS_UP.search(answer)
     if over_all and (several := several_years(question)):

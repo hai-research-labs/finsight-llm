@@ -27,7 +27,7 @@ from finsight.data.questions import answer_for, items_for, to_messages
 from finsight.paths import DATA_DIR, PROCESSED_DIR
 from finsight.prompts import REFUSAL
 from finsight.rag.index import FastEmbedder, HybridIndex
-from finsight.rag.retriever import LibraryRetriever, _short_name
+from finsight.rag.retriever import LibraryRetriever, short_name
 from finsight.schemas import Filters
 from finsight.sec.edgar import EdgarClient
 from finsight.sec.facts import select_facts
@@ -45,7 +45,7 @@ def build_examples(seed: int) -> tuple[list[dict[str, Any]], Counter[str]]:
         facts = select_facts(
             json.loads((WORK_DIR / "facts" / f"{ticker}.json").read_text("utf-8")), f["accession"]
         )
-        company = _short_name(f["company"]).rstrip(" &").title()  # "ELI LILLY & Co" -> "Eli Lilly"
+        company = short_name(f["company"]).rstrip(" &").title()  # "ELI LILLY & Co" -> "Eli Lilly"
         fy = int(f["fiscal_year"])
         for year in (fy, fy - 1):  # a 10-K reports the prior year too
             for item in items_for(company, facts, year):

@@ -31,12 +31,13 @@ from finsight.schemas import SeriesInfo, SeriesPoint
 from finsight.sec import totals
 from finsight.sec.asked import asked_item
 from finsight.sec.facts import METRICS, Metric
+from finsight.sec.formulas import Query, read
+from finsight.sec.ratios import Result, calculate, filing_url
 from finsight.sec.years import listed, several_years, years_in
 
 log = logging.getLogger(__name__)
 
 FACTS_SOURCE = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
-FILING_FOLDER = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
 
 _FIRST_YEAR = 2009  # about when companies began to file their figures as data
 # Words that ask for a table or for a look over time, not for another item.
@@ -83,16 +84,13 @@ def annual_values(facts: dict[str, Any], metric: Metric, years: Iterable[int]) -
         if best is None:
             points.append(SeriesPoint(fiscal_year=year, value_usd=None))
             continue
-        folder = best.accession.replace("-", "")
         points.append(
             SeriesPoint(
                 fiscal_year=year,
                 value_usd=best.value,
                 period_end=best.period_end,
                 filed=best.filed,
-                filing_url=FILING_FOLDER.format(cik=cik, accession=folder)
-                if folder and cik
-                else None,
+                filing_url=filing_url(cik, best.accession),
             )
         )
     return points
@@ -116,6 +114,14 @@ def _why_missing(year: int) -> str:
     return "not reported in a 10-K"
 
 
+def _point_text(point: SeriesPoint, unit: str) -> str:
+    if point.ratio is not None:
+        return f"{point.ratio:,.1f}%" if unit == "pct" else f"{point.ratio:,.2f}"
+    if point.value_usd is None:
+        return _why_missing(point.fiscal_year)
+    return money(point.value_usd)
+
+
 def series_text(info: SeriesInfo) -> str:
     """Plain-text answer (MCP clients, logs); the chat page shows a table."""
     lines = [
@@ -123,8 +129,7 @@ def series_text(info: SeriesInfo) -> str:
         "as first reported in each year's 10-K (SEC XBRL data):"
     ]
     for p in info.points:
-        value = money(p.value_usd) if p.value_usd is not None else _why_missing(p.fiscal_year)
-        lines.append(f"FY{p.fiscal_year}: {value}")
+        lines.append(f"FY{p.fiscal_year}: {_point_text(p, info.unit)}")
     return "\n".join(lines)
 
 
@@ -166,6 +171,16 @@ class SeriesLookup:
             return None
         key = item_over_years(text, tickers[0], known)
         return SeriesQuery(tickers[0], known[tickers[0]], key, years) if key else None
+
+    def match_formula(self, question: str, ticker: str | None = None) -> Query | None:
+        """A ratio, growth rate or average of one company the app knows. No network."""
+        company = self.company(question, ticker)
+        return read(question, company[0], self.companies()) if company else None
+
+    def calculate(self, query: Query) -> tuple[Result | None, int, str]:
+        """The result, None when a figure is missing, with the CIK and the SEC document."""
+        cik, facts = self.facts(query.ticker)
+        return calculate(query, facts), cik, FACTS_SOURCE.format(cik=cik)
 
     def _covered(self, ticker: str, year: int) -> bool:
         held = self.years().get(ticker, set()) if self.years else set()

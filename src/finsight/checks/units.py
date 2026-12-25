@@ -27,6 +27,9 @@ _AMOUNT = re.compile(
 )
 
 
+_WRITTEN = re.compile(r"\d\)?\s*(thousand|million|billion)s?\b", re.IGNORECASE)
+_SHORT = re.compile(r"\d\)?\s*(?:trillions?|[kmbt]|mm|[mbt]n)\b", re.IGNORECASE)
+
 # "Net income (loss)" is the name of the line, not a statement that there was a loss.
 _LINE_NAME = re.compile(r"\((?:loss|losses|decrease)\)", re.IGNORECASE)
 _LOSS = re.compile(r"\bloss|negative", re.IGNORECASE)
@@ -38,6 +41,17 @@ def says_negative(text: str, *, growth: bool) -> bool:
     growth ("sales fell by 5%"): "net income decreased to $5 million" is still a profit."""
     text = _LINE_NAME.sub(" ", text)
     return bool(_LOSS.search(text) or (growth and _FALL.search(text)))
+
+
+def written_unit(amount: str) -> str | None:
+    """'$1.2 billion' -> 'billion', '$(56) million' -> 'million'."""
+    m = _WRITTEN.search(amount)
+    return m.group(1).lower() if m else None
+
+
+def has_other_unit(amount: str) -> bool:
+    """'$1.2B', '300 mn' and '$1.2 trillion' have a unit that is not read as one of SCALES."""
+    return bool(_SHORT.search(amount))
 
 
 def asked_unit(question: str) -> str | None:

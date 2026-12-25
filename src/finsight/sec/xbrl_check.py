@@ -63,13 +63,7 @@ _ITEMS: tuple[tuple[str, str, Tags, Kind], ...] = (
     (
         r"depreciation|\bd&a\b",
         "depreciation and amortization",
-        (
-            (
-                "DepreciationDepletionAndAmortization",
-                "DepreciationAndAmortization",
-                "DepreciationAmortizationAndAccretionNet",
-            ),
-        ),
+        totals.DEPRECIATION,
         "duration",
     ),
     (
@@ -96,10 +90,10 @@ _ITEMS: tuple[tuple[str, str, Tags, Kind], ...] = (
     (
         r"accounts receivable|receivables, net",
         "accounts receivable",
-        (("AccountsReceivableNetCurrent",),),
+        totals.RECEIVABLES,
         "instant",
     ),
-    (r"inventor", "inventory", (("InventoryNet",),), "instant"),
+    (r"inventor", "inventory", totals.INVENTORY, "instant"),
     (r"total current assets", "total current assets", (("AssetsCurrent",),), "instant"),
     (
         r"total current liabilities",

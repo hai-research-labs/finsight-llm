@@ -1,6 +1,6 @@
 [project]
 name = "finsight-llm"
-version = "0.5.5"
+version = "0.5.6"
 description = "Questions about SEC 10-K filings, answered with cited and checked figures by a fine-tuned Gemma 4 E2B."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

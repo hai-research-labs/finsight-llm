@@ -26,6 +26,7 @@ def ut(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 ANSWER = {"answer": "Net income: $820 million [Source 1]", "refused": False, "citations": ["x"]}
 REFUSAL = {"answer": "Not found in the report.", "refused": True, "reason": "model_refused"}
 FILED = {**REFUSAL, "answer": "The company reported $820 million to the SEC.", "from_sec": True}
+MISMATCH = {**REFUSAL, "reason": "xbrl_mismatch"}
 SERIES = {
     "answer": "Net income by year",
     "refused": False,
@@ -37,6 +38,9 @@ SERIES = {
     ("expect", "reply", "wrong"),
     [
         ("shown", ANSWER, ""),
+        ("filed", {**MISMATCH, "answer": "Not $9 million. X reported -$820 million."}, ""),
+        ("filed", {**MISMATCH, "answer": "Not $820 million. X reported $9 million."}, "no 820"),
+        ("shown", {**MISMATCH, "answer": "X reported $820 million."}, "refused: xbrl_mismatch"),
         ("shown", {**ANSWER, "answer": "Net income: $920 million [Source 1]"}, "no 820"),
         ("shown", {**ANSWER, "citations": []}, "an answer without a source"),
         ("shown", {**ANSWER, "answer": ""}, "empty answer"),

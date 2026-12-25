@@ -48,7 +48,7 @@
 
 <main class="wrap narrow">
   <h1>Performance</h1>
-  <p class="lead">Live counts from this server, followed by the results of the accuracy tests. Only the outcome, timing and model use of each question are counted, under an anonymous id kept in a cookie; the counts hold no question text. Diagnostic traces, which include the question, may be kept for up to 30 days to find errors.</p>
+  <p class="lead">Live counts from this server, followed by the results of the accuracy tests. Only the outcome, timing and model use of each question are counted, under an anonymous id kept in a cookie; the counts hold no question text. Diagnostic traces, which include the question and any pasted text, may be kept for about five weeks to find errors.</p>
   <p><span class="live" id="live">Loading&hellip;</span></p>
 
   <h2>All visitors</h2>
@@ -155,7 +155,7 @@
     $("t-stored").textContent = A.stored_answers ? `${num(A.stored_answers)} asked before` : "";
     $("t-answered").textContent = num(A.answered);
     const decided = A.answered + A.declined;
-    $("t-answered-x").textContent = decided ? `${Math.round(100 * A.answered / decided)}% of questions` : "";
+    $("t-answered-x").textContent = decided ? `${Math.round(100 * A.answered / decided)}% of ${num(decided)} answered or declined` : "";
     $("t-declined").textContent = num(A.declined);
     $("t-failed").textContent = num(A.failed);
     if (A.since) {

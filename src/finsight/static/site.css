@@ -20,6 +20,7 @@ a { color:var(--accent); }
 .top .wrap { display:flex; align-items:center; justify-content:space-between; height:54px; gap:12px; }
 .logo { white-space:nowrap; font-weight:800; font-size:18px; letter-spacing:-.01em; color:var(--fg); text-decoration:none; }
 .logo span { color:var(--accent); }
+.logo .label { margin-left:8px; padding:2px 8px; border-radius:999px; background:var(--accent); color:var(--bg); font-size:11px; font-weight:700; vertical-align:middle; }
 nav { display:flex; gap:4px; }
 nav a { text-decoration:none; color:var(--muted); font-size:14px; font-weight:500; padding:6px 10px; border-radius:8px; white-space:nowrap; }
 nav a:hover { color:var(--fg); background:var(--bg); }

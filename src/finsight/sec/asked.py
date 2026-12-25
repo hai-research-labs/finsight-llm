@@ -26,7 +26,7 @@ _FILLER_TEXT = """
     amount level figure value usd dollar dollars million millions billion billions thousand
     thousands percents all over
 """
-_WITHOUT_MEANING = frozenset(_FILLER_TEXT.split())
+WITHOUT_MEANING = frozenset(_FILLER_TEXT.split())
 _SALES = r"(?:net )?(?:revenues?|sales)"
 _OPERATING = r"operating (?:income|profit|earnings|loss)"
 _NET = r"net (?:income|profit|earnings|loss)"
@@ -109,7 +109,7 @@ _FRAMING_TEXT = """
     income statement statements balance sheet cash flow flows operations financial position
     p&l profit loss best abilities approach asked utilizing utilize percents here's here percent
 """
-_FRAMING = frozenset(_FRAMING_TEXT.split())
+FRAMING = frozenset(_FRAMING_TEXT.split())
 # A question with its own definition may mean something else than the usual item.
 _OWN_DEFINITION = re.compile(r"\bdefin|\bexclud|\badjusted\b|\bsegment", re.IGNORECASE)
 
@@ -145,7 +145,7 @@ def _left(text: str) -> list[str]:
     if _HOW_MUCH.search(text):
         text = _MAKE.sub(" ", _HOW_MUCH.sub(" ", text))
     words = _WORD.findall(YEAR.sub(" ", text).replace("%", " percent ").lower())
-    return [w for w in words if w not in _WITHOUT_MEANING]
+    return [w for w in words if w not in WITHOUT_MEANING]
 
 
 def _item(words: list[str]) -> str | None:
@@ -162,7 +162,7 @@ def asked_item(question: str, ticker: str, companies: Mapping[str, str]) -> Aske
     items = [_item(words) for words in parts]
     found = {key for key in items if key}
     around = {w for words, key in zip(parts, items, strict=True) if not key for w in words}
-    if len(found) != 1 or not around <= _FRAMING:
+    if len(found) != 1 or not around <= FRAMING:
         return None
     key = found.pop()
     years = years_in(question)

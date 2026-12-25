@@ -74,7 +74,7 @@ METRICS: dict[str, Metric] = {
         "balance sheet", ("cash and cash equivalents",),
     ),
     "inventory": Metric(
-        "inventory", (("InventoryNet",),), "instant", "balance sheet", ("inventor",)
+        "inventory", totals.INVENTORY, "instant", "balance sheet", ("inventor",)
     ),
     # Operands of the multi-step metrics below (v3.1), not asked directly.
     "ppe": Metric(
@@ -91,7 +91,7 @@ METRICS: dict[str, Metric] = {
         ("payable",), direct=False,
     ),
     "accounts_receivable": Metric(
-        "accounts receivable", (("AccountsReceivableNetCurrent",),), "instant", "balance sheet",
+        "accounts receivable", totals.RECEIVABLES, "instant", "balance sheet",
         ("receivable",), direct=False,
     ),
     "income_tax": Metric(
@@ -106,11 +106,15 @@ METRICS: dict[str, Metric] = {
         ),),
         "duration", "income statement", ("before income taxes", "before taxes"), direct=False,
     ),
+    "depreciation": Metric(
+        "depreciation and amortization", totals.DEPRECIATION, "duration", "cash flow statement",
+        ("depreciation",), direct=False,
+    ),
 }  # fmt: skip
 
 GROWTH = "revenue_growth"  # the one item that is itself a change
 # Money paid out. Reports print it in brackets and answers do not, so its sign says nothing.
-OUTFLOWS = frozenset({"capex", "dividends", "rnd", "cogs", "income_tax"})
+OUTFLOWS = frozenset({"capex", "dividends", "rnd", "cogs", "income_tax", "depreciation"})
 
 Facts = dict[tuple[str, int], float]  # (metric key, fiscal year) -> USD
 

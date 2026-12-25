@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     site_url: str = "https://finwren.yogasuhas.com"
     repo_url: str = "https://github.com/hai-research-labs/finwren"
     experiments_url: str = "https://huggingface.co/datasets/yogasuhas/finwren-experiments"
+    # Shown beside the name with the version, so that staging is not mistaken for the site.
+    site_label: str = ""
 
     # ---- model backend -------------------------------------------------------
     # "ollama" for local development (uses your GPU through Ollama),

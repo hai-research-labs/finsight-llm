@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from html import escape
 
+from finsight import __version__
 from finsight.config import Settings
 
 
@@ -26,10 +27,17 @@ def logo(name: str) -> str:
     return f"{escape(parts[1])}<span>{escape(parts[2])}</span>" if parts else escape(name)
 
 
+def label(settings: Settings) -> str:
+    """ "Staging 0.5.6" beside the name; nothing on the site itself."""
+    if not settings.site_label:
+        return ""
+    return f'<span class="label">{escape(settings.site_label)} {__version__}</span>'
+
+
 def render(page: str, settings: Settings) -> str:
     values = {
         "product": escape(settings.product_name),
-        "logo": logo(settings.product_name),
+        "logo": logo(settings.product_name) + label(settings),
         "product_id": product_id(settings),
         "site_url": escape(settings.site_url),
         "repo_url": escape(settings.repo_url),

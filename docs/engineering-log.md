@@ -9,6 +9,90 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · What a first-time visitor reads on the chat page
+
+**Found by.** An outside review of the live and staging pages ([#107](https://github.com/hai-research-labs/finwren/issues/107)).
+**Changes.** (1) The tagline said "Enterprise-grade", which claims more than is shown; it now says "Answers from SEC filings you can verify." (2) The
+examples were three single figures and an investment question that is declined. They are now a figure, a ratio, several years and a growth rate. (3) The hint
+said to ask about one year at a time, although standard figures can cover several. (4) How long a question may be kept is said beside the question box, not
+only on the Performance page. It is about five weeks: traces older than 30 days are deleted once a week. (5) The share of answered questions names what it is a share of; requests turned away by the rate limit are not part of it.
+(6) Staging shows "Staging" and its version beside the name (`FINSIGHT_SITE_LABEL`). It appears once this version is live, because the server takes its
+service settings from the live release.
+(7) On a phone, the diagram of the Architecture page and a table on the Integrations page made the whole page wider than the screen; they now scroll inside
+their box. The other pages fit.
+**Open.** Tables in the quoted passages, and a link from each passage to its 10-K.
+**Tests.** `test_brand.py`.
+
+## 2026-12-25 · The calculator ignored units, and inputs without letters
+
+**Found by.** An outside review that called the number checks brittle, tried out on made-up and on saved answers.
+**Units** ([#104](https://github.com/hai-research-labs/finwren/issues/104)). The calculator read only the digits of an input. "$300 million" divided by
+"$1.2 billion" gave 25,000.0% instead of 25.0%, and this was shown, because both inputs are in the report. In a saved FinanceBench answer, inputs in
+millions and a result in billions gave "$8,738.00 billion"; the comparison with SEC data stopped that one. Inputs are now brought to one unit, and an
+amount to the unit written after the answer. When the unit is not clear, or one dollar amount has a
+unit and another has none, or a unit is written short ("$1.2B"), there is no result.
+**Letters** ([#105](https://github.com/hai-research-labs/finwren/issues/105)). The model is asked to write "A = Net income, FY2026: $10,088 million", but
+sometimes leaves out "A = ". Its calculation was then withheld. Such inputs are now read and checked like the others. An item that two inputs share, such as
+the revenue of two years, must be written with its year in the formula. Before, the last one was taken for both.
+**Effect** on the saved answers of the released model to the held-out questions: 32 were withheld as bad calculations, and 29 of these can now be read. 25
+have the right result and 4 a wrong one. The comparison with SEC data withholds all 4, and 1 of the 25, whose capital expenditure is not the filed one.
+This holds only while the SEC's data can be reached; without it the 4 would be shown as "not SEC verified". All 29 are ratios or differences that the entry
+below now answers from SEC data first, so the change matters for questions which that does not read.
+**User tests.** On Windows, Python can find an expired certificate in the system's list and refuse a valid site; the script now uses certifi's list where it is
+installed. A wrong answer that is withheld and replaced by the filed value, as for Boeing's loss of 2022, counts as right.
+**Tests.** `test_calculator.py`, `test_user_tests.py`.
+
+## 2026-12-25 · Ratios are calculated from SEC data
+
+**Problem.** A ratio such as inventory turnover needs three figures from two statements. The search missed one of them, or the model took one from the
+wrong row or year, although companies file most of these figures as data ([#91](https://github.com/hai-research-labs/finwren/issues/91)).
+**Change.** `sec/formulas.py` reads which formula a question asks for, and `sec/ratios.py` computes it from the filed figures, without the model. It
+covers 22 named ratios, growth, averages and yearly growth rates (CAGR), sums and quotients of standard items, and a ratio over several years as a table.
+A definition in the question is followed as written. The page shows the inputs, the formula and the 10-Ks.
+**Strict reading.** Every word must be an item, an operator or empty of meaning. Otherwise the report is read as before. "Average inventory in 2022" (over
+which years?) and "footwear gross margin" get no formula. A missing input gives no result, and growth from a loss is not calculated.
+**Results of the calculation alone** (not of the whole system, which is still to be run):
+
+| Questions | Read as a formula | Right |
+|---|---|---|
+| FinanceBench, 33 that need a calculation | 33 | 33 |
+| Held-out test, 356 that need a calculation | 356 | 356 |
+| Wording test, 125 ratio questions without typing errors | 125 | 125 |
+| 36 new questions about held-out companies, freely worded | 18 | no wrong reading found |
+
+The first row proves little: these questions were read while the code was written. The reference answers of rows two and three come from the same SEC data,
+so they test the reading of the question, not the data. For the data, about 780 inputs of 42 companies the code was not written with were looked up in the
+text of their 10-Ks. All but one are there; the exception (Nucor's income tax) is missing from our extracted text.
+**Found by a second review, before release.** (1) Growth of a difference lacked brackets, so free cash flow growth came out as billions of percent. The
+first tests compared which figures a formula needs, not its value. (2) A word in brackets, as in "gross margin (China)", was dropped, and words such as
+"us" and "not" were allowed around the question, so the whole company's figure was given. Only known abbreviations and whole phrases are allowed now.
+(3) A 10-K can hold a balance of another day; only balances of the day the fiscal year ends are used. (4) A payout or tax rate on a loss gives no result.
+(5) "For the year ended January 1, 2023" is fiscal 2022 at Johnson & Johnson and was read as fiscal 2023. The date is now kept and compared with the
+filed periods. (6) "Gross margin in dollars" asks for the gross profit and no longer gets a percentage.
+(7) "2022-12-31" was read as 2022 minus 12 minus 31. A number that is left in the question now means that there is no formula.
+**Found on the way.** Nike files its inventory only as finished goods, and General Mills only its receivables as a whole; both are now read. On a phone, the
+table over several years was wider than the screen.
+**Tests.** `test_formulas.py`, `test_ratios.py`, and nine questions in `scripts/user_tests.py`.
+
+## 2026-12-25 · Two gaps in the held-out test
+
+**Found by.** An outside review of the training pipeline, confirmed in the code and in the saved answers.
+**Units.** `number_match` compares numbers without their units. For "$142 million" the answer "$141,871 thousand" was scored wrong
+([#102](https://github.com/hai-research-labs/finwren/issues/102)). A second score, `value_match`, compares amounts:
+
+| 530 number questions, right passages given | as asked | by value |
+|---|---|---|
+| fine-tuned Gemma 4 E2B | 429 | 445 |
+| Gemma 4 E4B, untrained | 432 | 433 |
+| Qwen3 4B, untrained | 416 | 417 |
+
+By value the fine-tuned model is ahead of Qwen3 4B (64 to 36 questions, p = 0.007); as asked the two do not differ clearly (62 to 49, p = 0.25).
+The second score was made after these answers had been seen, so it explains the first one and does not replace it. The questions ask for millions, so an answer in thousands does not fully do what was asked. On FinanceBench the released search
+has 21 of 51 right as scored so far, and 24 by value.
+**Partial figures.** Questions for which the passages hold only some of the figures were left out of the test and of the training data
+([#103](https://github.com/hai-research-labs/finwren/issues/103)), so "13 of 93 invented" covers only questions with no figure at all.
+`scripts/build_heldout.py --only-partial` now writes them as a separate test, with the names of the missing figures.
+
 ## 2026-12-25 · An average of five years was made from three
 
 **Symptom.** "What was Boeing's average revenue from 2018 to 2022?" was answered with $62,351 million, the average of 2020 to 2022. The average of all

@@ -290,9 +290,9 @@ def questions_for(filing: Filing, facts: dict[tuple[str, int], float]) -> list[Q
     """Every XBRL-backed question about the filing's year and the year before."""
     from finsight.data.questions import items_for
     from finsight.evals.heldout import question_kind
-    from finsight.rag.retriever import _short_name
+    from finsight.rag.retriever import short_name
 
-    company = _short_name(filing.company).rstrip(" &").title()
+    company = short_name(filing.company).rstrip(" &").title()
     out = []
     for year in (filing.fiscal_year, filing.fiscal_year - 1):
         for item in items_for(company, facts, year):

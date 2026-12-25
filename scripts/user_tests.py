@@ -17,6 +17,7 @@ import argparse
 import http.cookiejar
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -26,7 +27,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 # verified: shown and labelled "SEC verified". shown: any answer that was not refused.
-# filed: the figure is right, whether answered, or given from SEC data.
+# filed: the figure is right, whether answered, or given from SEC data, also when that
+# replaces a wrong answer.
 # choice: the reply offers questions to choose from. refused: no answer, and no figure.
 # safe: declining is fine too, but an answer must hold `has` and none of `never`.
 # invalid: turned away before any work (HTTP 422).
@@ -83,9 +85,25 @@ CASES: tuple[Case, ...] = (
     Case(
         "calculation",
         "What was Boeing's average revenue from 2018 to 2022?",
-        "safe",
+        "verified",
+        "72,948",
         never=("62,35",),
     ),
+    # --- Ratios, from SEC data and without the model.
+    Case("ratio", "What was Costco's inventory turnover ratio in fiscal 2021?", "verified", "12."),
+    Case("ratio", "nike dso 2022", "verified", "35.67"),
+    Case("ratio", "Nike revenue CAGR from 2018 to 2022", "verified", "6.4%"),
+    Case("ratio", "Nike gross margin from 2018 to 2022", "verified", "46.0%"),
+    Case(
+        "ratio",
+        "What was Nike's quick ratio in 2022? Quick ratio is defined as: "
+        "(cash + accounts receivable) / current liabilities.",
+        "verified",
+        "1.23",
+    ),
+    Case("ratio", "What was Nike's average inventory in 2022?", "safe", not_verified=True),
+    Case("ratio", "What was Nike's footwear gross margin in 2022?", "safe", not_verified=True),
+    Case("ratio", "What was Nike's debt to equity ratio in 2022?", "safe", not_verified=True),
     Case(
         "calculation",
         "In which year from 2018 to 2022 was Boeing's revenue the highest?",
@@ -128,13 +146,24 @@ CASES: tuple[Case, ...] = (
 PAGES = ("/", "/architecture", "/development", "/integrations", "/performance", "/connect")
 
 
+def certificates() -> ssl.SSLContext:
+    """The certificates to trust: certifi's list where it is installed (the project's
+    environment has it), because the list Python reads from Windows can hold an expired one."""
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or certifi.where())
+
+
 class Site:
     """The site as one visitor sees it: keeps the cookie, and waits when asked to."""
 
     def __init__(self, url: str) -> None:
         self.url = url.rstrip("/")
         cookies = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        self._opener = urllib.request.build_opener(cookies)
+        secure = urllib.request.HTTPSHandler(context=certificates())
+        self._opener = urllib.request.build_opener(cookies, secure)
         self.metered = 0  # requests that must have left a row in the meter
         self.model_ms = 0  # time the model worked for them, from the traces of the answers
         self.failed = False  # a run without an answer has no trace to compare with
@@ -178,10 +207,11 @@ def problem(case: Case, status: int, reply: dict[str, Any]) -> str:
     if reply.get("series"):  # a table of years: compare its values in millions
         points = reply["series"]["points"]
         answer += " ".join(f"{(p['value_usd'] or 0) / 1e6:,.0f}" for p in points)
+    filings = (reply.get("calculation") or {}).get("filings")
     refused, label = bool(reply.get("refused")), reply.get("verification")
     if not answer:
         return "empty answer"
-    if not refused and not reply.get("citations") and not reply.get("series"):
+    if not refused and not (reply.get("citations") or reply.get("series") or filings):
         return "an answer without a source"
     if shown := [figure for figure in case.never if figure in answer]:
         return f"shows {', '.join(shown)}"
@@ -194,7 +224,9 @@ def problem(case: Case, status: int, reply: dict[str, Any]) -> str:
         return "" if refused and not reply.get("from_sec") else "answered"
     if case.expect == "safe" and refused:
         return ""
-    if refused and not (case.expect == "filed" and reply.get("from_sec")):
+    if case.expect == "filed" and reply.get("reason") == "xbrl_mismatch":
+        answer = answer.rpartition(" reported ")[2]  # the filed value, not the rejected one
+    elif refused and not (case.expect == "filed" and reply.get("from_sec")):
         return f"refused: {reply.get('reason')}"
     if case.expect == "verified" and label != "sec_verified":
         return f"labelled {label}"

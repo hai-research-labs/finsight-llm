@@ -28,8 +28,10 @@ It runs on a 2-core CPU server without a GPU.
      **Withheld** with the reason. When the passages do not hold a standard figure, the filed
      value is given instead, named as SEC data. Requests for investment advice and attempts to change the
      instructions are refused.
-4. **Answers ranges from filed data.** A question about several years of a standard item is
-   answered from the SEC's XBRL company facts, without the model, each year linked to its 10-K.
+4. **Answers ranges and ratios from filed data.** A question about several years of a standard item, or
+   for a ratio, growth rate or average of standard items, is answered from the SEC's XBRL company
+   facts, without the model. The page shows the inputs, the formula and a link to each 10-K. A
+   definition in the question ("DPO is defined as ...") is followed as written.
 
 | Component | Choice |
 |---|---|
@@ -53,7 +55,7 @@ All test companies are absent from the training data.
 | Search, 1,431 questions on 42 companies: all numbers of the answer in the 4 passages found | **71.4%** formal, **81.8%** casual wording (first search design 54.9% and 39.8%) |
 | 87 facts, each asked in six wordings, end to end: correct of 522 | **364** (326 before the latest search change) |
 | FinanceBench, 51 number questions, end to end with search: correct | **21** (24 before the latest search change, 18 with the first search design; 33 with the right page given) |
-| Same: answers shown after every check that are correct | **19 of 24** (79%); 12 of the 24 are labelled SEC verified |
+| Same: answers shown after every check that are correct | **19 of 24** (79%), with 27 of the 51 questions declined or withheld; 12 of the 24 are labelled SEC verified |
 | FinanceBench, 61 descriptive questions: answers shown / supported by the passages (local judge) | **20** / 0.71; agreement with the reference answer 0.18 |
 | Time per answer on the 2-vCPU server | about 21 s |
 
@@ -168,7 +170,7 @@ image and the published model and index keep that name.
 |---|---|
 | `src/finsight/` | the app: answer pipeline (`service.py`), API and pages (`api.py`, `static/`), MCP (`mcp_server.py`, `mcp_http.py`), settings (`config.py`) |
 | `src/finsight/rag/` | search: splitting reports into passages, the index, and which passages a question gets |
-| `src/finsight/sec/` | SEC data: downloads, reported totals, multi-year tables and the figure check |
+| `src/finsight/sec/` | SEC data: downloads, reported totals, multi-year tables, ratios and the figure check |
 | `src/finsight/checks/` | checks around an answer: guardrails, recomputed arithmetic, units |
 | `src/finsight/ops/` | running the service: limits, metering, storage, traces |
 | `src/finsight/evals/` | test sets, scoring and comparisons; not used by the running app |

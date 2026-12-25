@@ -7,8 +7,9 @@ Works on runs from scripts/evaluate.py (FinanceBench; only the plain-number
 questions count) and scripts/eval_heldout.py. Prints correct / refused / wrong
 for each run, how many questions only one of them gets right, and the exact
 McNemar p-value: below 0.05, the difference in accuracy is unlikely to be luck.
-Also prints, per run, the answers a visitor would see (those that pass every check)
-and how many of them are right.
+Both are given for the score as asked and for the score by value, which accepts
+"$141,871 thousand" for "$142 million". Also prints, per run, the answers a visitor
+would see (those that pass every check) and how many of them are right.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import argparse
 import json
 from typing import Any
 
+from finsight.evals.comparison import right_by_value
 from finsight.evals.scoring import mcnemar_p
 from finsight.paths import DATA_DIR
 
@@ -51,10 +53,15 @@ def main() -> None:
                 f"{name:28} shown {len(shown):4}  shown correct {good:4}  shown wrong "
                 f"{len(shown) - good:4}"
             )
-    only_a = sum(bool(a[i]["number_match"]) and not b[i]["number_match"] for i in ids)
-    only_b = sum(bool(b[i]["number_match"]) and not a[i]["number_match"] for i in ids)
-    print(f"questions: {len(ids)}   only {args.run_a}: {only_a}   only {args.run_b}: {only_b}")
-    print(f"McNemar p = {mcnemar_p(only_a, only_b):.3f}")
+    for title, right in (
+        ("as asked", lambda r: bool(r["number_match"])),
+        ("by value, whatever the unit", right_by_value),
+    ):
+        good_a, good_b = ({i for i in ids if right(run[i])} for run in (a, b))
+        only_a, only_b = len(good_a - good_b), len(good_b - good_a)
+        print(f"\nScored {title}: {len(good_a)} and {len(good_b)} of {len(ids)} correct")
+        print(f"only {args.run_a}: {only_a}   only {args.run_b}: {only_b}")
+        print(f"McNemar p = {mcnemar_p(only_a, only_b):.3f}")
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@
           .twocol { grid-template-columns:1fr; }
     .bar { grid-template-columns:1fr; gap:2px; }
     .scroll { overflow-x:auto; }
-    .diagram .scroll { overflow-x:auto; }
+    .diagram, .card:has(> table) { overflow-x:auto; }
     .diagram svg { min-width:760px; }
   }
 </style>
@@ -300,7 +300,7 @@
       <path class="ln dash" d="M285 125 H52 V609 H98" marker-end="url(#ar3)"/>
       <text class="s lab" x="279.0" y="119" text-anchor="end">fails</text>
     </svg>
-    <figcaption>Most questions follow the report text on the left. A standard item asked over a range of years is answered from the figures filed with the SEC on the right. Any question that fails a check is declined with the reason.</figcaption>
+    <figcaption>Most questions follow the report text on the left. A standard item asked over a range of years, or a ratio of standard items, is answered from the figures filed with the SEC on the right. Any question that fails a check is declined with the reason.</figcaption>
   </figure>
   <p class="muted">The search combines keyword matching with matching by meaning, so that &ldquo;sales&rdquo; also finds &ldquo;revenue&rdquo;.</p>
   <h3 id="routing">Two sources: filed figures and report text</h3>
@@ -309,7 +309,8 @@
     <table>
       <tr><th>Question</th><th>Answered from</th><th>Why</th></tr>
       <tr><td>A standard item over a range of years, e.g. &ldquo;Walmart's total revenue from 2018 to 2026&rdquo;</td><td>SEC XBRL figures, one row per year, each linked to its 10-K</td><td>One report covers only three years, and the model tends to add the years up; the filed figures are exact and available in about a second, without the model</td></tr>
-      <tr><td>One figure, a ratio or a growth rate</td><td>Report passages, the fine-tuned model and the calculator</td><td>The answer is shown with the passage it comes from, and the calculation is visible</td></tr>
+      <tr><td>A ratio, growth rate or average of standard items, e.g. &ldquo;Costco's inventory turnover ratio in 2021&rdquo;</td><td>SEC XBRL figures and a formula computed by the program; inputs, formula and 10-Ks are shown</td><td>The search can miss one of the inputs, and the model can take one from the wrong row or year; the filed figures have neither problem</td></tr>
+      <tr><td>One figure, or a ratio with an item that is not standard</td><td>Report passages, the fine-tuned model and the calculator</td><td>The answer is shown with the passage it comes from, and the calculation is visible</td></tr>
       <tr><td>Explanations, risks, strategy, segments, company-specific measures (e.g. Apple's Services net sales, Netflix memberships), footnotes</td><td>Report passages and the model</td><td>None of this is in the standard XBRL items; most of a 10-K is text</td></tr>
       <tr><td>Pasted text, or a document not filed with the SEC</td><td>The pasted passages and the model</td><td>XBRL exists only for SEC filers</td></tr>
     </table>

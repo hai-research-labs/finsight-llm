@@ -26,7 +26,7 @@ from finsight.data.show_work import show_work_answer, to_messages
 from finsight.evals.heldout import question_kind
 from finsight.paths import DATA_DIR, PROCESSED_DIR
 from finsight.rag.index import FastEmbedder, HybridIndex
-from finsight.rag.retriever import LibraryRetriever, _short_name
+from finsight.rag.retriever import LibraryRetriever, short_name
 from finsight.schemas import Filters
 from finsight.sec.facts import select_facts
 
@@ -45,7 +45,7 @@ def build_rows() -> tuple[list[dict[str, Any]], Counter[str]]:
         facts = select_facts(
             json.loads((WORK_DIR / "facts" / f"{ticker}.json").read_text("utf-8")), f["accession"]
         )
-        company = _short_name(f["company"]).rstrip(" &").title()
+        company = short_name(f["company"]).rstrip(" &").title()
         fy = int(f["fiscal_year"])
         for year in (fy, fy - 1):  # a 10-K reports the prior year too
             for item in items_for(company, facts, year):

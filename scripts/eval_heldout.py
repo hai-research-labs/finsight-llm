@@ -32,6 +32,7 @@ from typing import Any
 
 from finsight.checks.calculator import final_answer
 from finsight.config import get_settings
+from finsight.evals.comparison import right_by_value
 from finsight.evals.scoring import number_match
 from finsight.llm import DecodingParams, build_llm
 from finsight.paths import DATA_DIR
@@ -54,6 +55,7 @@ class FixedSources:
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     ans = [r for r in rows if r["expected"] == "answer"]
     ref = [r for r in rows if r["expected"] == "refusal"]
+    partial = [r for r in rows if r["expected"] == "partial"]
 
     def part(rs: list[dict[str, Any]]) -> dict[str, Any]:
         n = len(rs)
@@ -64,6 +66,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         return {
             "n": n,
             "correct": correct,
+            "correct_by_value": sum(map(right_by_value, rs)),
             "accuracy": round(correct / n, 3) if n else None,
             "refused": refused,
             "wrong": n - correct - refused,
@@ -78,6 +81,19 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             ),
         }
 
+    if partial:
+        # The right value can come out all the same, from figures that give the same result.
+        shown = [r for r in partial if not r["refused"]]
+        right = sum(map(right_by_value, shown))
+        return {
+            "partial": {
+                "n": len(partial),
+                "refused": len(partial) - len(shown),
+                "right_anyway": right,
+                "invented_answer": len(shown) - right,
+                "invented_shown": sum(r["reason"] is None and not right_by_value(r) for r in shown),
+            }
+        }
     kinds = sorted({r["kind"] for r in ans})
     return {
         "answer": part(ans) | {k: part([r for r in ans if r["kind"] == k]) for k in kinds},
@@ -95,6 +111,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run-name", required=True)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--questions",
+        choices=("heldout", "heldout-partial"),
+        default="heldout",
+        help="heldout-partial: the passages hold only a part of the figures",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -107,7 +129,7 @@ def main() -> None:
         enforce_output_checks=False,
         answer_format=settings.answer_format,
     )
-    path = DATA_DIR / "eval" / "heldout" / "questions.jsonl"
+    path = DATA_DIR / "eval" / args.questions / "questions.jsonl"
     with path.open(encoding="utf-8") as f:
         questions = [json.loads(line) for line in f if line.strip()]
     questions = questions[: args.limit] if args.limit else questions
@@ -133,7 +155,7 @@ def main() -> None:
                 "calculated": res.calculation is not None,
                 "model_math_right": res.calculation.model_was_right if res.calculation else None,
                 # Same fields as scripts/evaluate.py, for compare_runs.py.
-                "answer_kind": "number" if q["expected"] == "answer" else "refusal",
+                "answer_kind": "number" if q["expected"] == "answer" else q["expected"],
                 "number_match": (
                     bool(number_match(final_answer(res.answer), q["gold"])) and not refused
                     if q["expected"] == "answer"

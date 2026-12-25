@@ -45,7 +45,7 @@
   button.send { font:inherit; font-weight:600; padding:9px 20px; border:0; border-radius:9px; background:var(--accent); color:#fff; cursor:pointer; white-space:nowrap; }
   button.send:disabled { opacity:.5; cursor:default; }
   button.send.small { padding:7px 13px; font-size:13.5px; }
-  .formfoot { display:flex; justify-content:space-between; gap:10px; margin-top:7px; font-size:12px; color:var(--muted); }
+  .formfoot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-top:7px; font-size:12px; color:var(--muted); }
   .linkbtn { font:inherit; font-size:12px; background:none; border:0; color:var(--accent); cursor:pointer; padding:0; text-decoration:underline; }
   #ctxwrap[hidden] { display:none; }
 
@@ -74,15 +74,16 @@
   .calc tr.sum code { font-family:var(--mono); font-size:13px; color:var(--muted); }
   .calc tr.sum td.v { font-weight:600; }
   details.sources mark { background:var(--accent-soft); color:var(--fg); border-radius:3px; padding:0 2px; }
-  .series { margin-top:8px; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13.5px; }
+  .series { margin-top:8px; border:1px solid var(--line); border-radius:10px; overflow-x:auto; font-size:13.5px; }
   .series table { width:100%; border-collapse:collapse; }
   .series th, .series td { padding:6px 10px; border-top:1px solid var(--line); text-align:left; }
   .series th { border-top:0; font-size:12px; color:var(--muted); font-weight:600; background:var(--bg); }
   .series td.v { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:600; }
   .series td.bar { width:34%; }
   .series td.bar span { display:block; height:10px; border-radius:0 3px 3px 0; background:var(--accent); opacity:.55; }
+  @media (max-width:480px) { .series td.bar, .series th:nth-child(3) { display:none; } }
   .series td.src { font-size:12.5px; white-space:nowrap; }
-  .series .note { padding:6px 10px; background:var(--bg); color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); }
+  .series .note, .calc .note { padding:6px 10px; background:var(--bg); color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); }
   details.sources { margin-top:10px; font-size:13px; }
   details.sources summary { cursor:pointer; color:var(--accent); }
   details.sources .src { margin:6px 0; padding:8px 10px; background:var(--bg); border-radius:8px; white-space:pre-wrap; }
@@ -129,7 +130,7 @@
   .addstatus.bad { color:var(--warn); }
 
   @media (max-width:900px) {
-    .app { grid-template-columns:1fr; }
+    .app { grid-template-columns:minmax(0, 1fr); }
     .side { height:auto; }
     #companies { flex:none; max-height:280px; }
     .chat { height:clamp(440px, 75vh, 640px); }
@@ -157,7 +158,7 @@
 <main class="wrap">
   <section class="intro">
     <h1>{{product}}</h1>
-    <p class="tagline">Enterprise-grade answers from SEC filings, cited, checked and clearly labelled.</p>
+    <p class="tagline">Answers from SEC filings you can verify.</p>
     <p>Ask about any US public company's annual report (Form 10-K, filed with the SEC).</p>
     <ul class="features" aria-label="What {{product}} offers">
       <li><b>Source quoted</b>Each answer shows the passage of the 10-K it was read from.</li>
@@ -174,14 +175,14 @@
         <h2>Your questions</h2>
       </div>
       <div id="log" aria-live="polite">
-        <div class="empty" id="empty"><b>Try an example below</b>or type your own question. The list on the right shows which companies you can ask about.</div>
+        <div class="empty" id="empty"><b>Try an example below</b>or type your own question. The company list shows which companies you can ask about.</div>
       </div>
       <form id="ask-form" class="composer">
         <div class="examples" id="examples">
           <button type="button" class="chip">What was Apple's total net sales in fiscal 2026?</button>
-          <button type="button" class="chip">What was Microsoft's operating income in fiscal 2026?</button>
-          <button type="button" class="chip">What was Apple's gross margin percentage in fiscal 2026?</button>
-          <button type="button" class="chip">Should I buy Apple stock?</button>
+          <button type="button" class="chip">What was Microsoft's operating margin in fiscal 2026?</button>
+          <button type="button" class="chip">Walmart's net income from 2018 to 2026</button>
+          <button type="button" class="chip">What was Costco's revenue growth from 2020 to 2021?</button>
         </div>
         <div class="row">
           <input id="question" maxlength="1000" placeholder="e.g. What was Walmart's net income in fiscal 2026?" required autocomplete="off" aria-label="Your question">
@@ -191,7 +192,7 @@
           <textarea id="context" maxlength="12000" placeholder="Paste a section of an annual report (up to 12,000 characters). The answer will use only this text."></textarea>
         </div>
         <div class="formfoot">
-          <span>Ask about one company and one year at a time.</span>
+          <span>Ask about one company at a time. Standard figures, such as revenue, can cover several years. Questions and pasted text may be kept for about five weeks to find errors, so leave out private information.</span>
           <button type="button" class="linkbtn" id="ctxtoggle">Paste report text instead</button>
         </div>
       </form>
@@ -508,6 +509,17 @@
     return "Tip: " + tips.join(", and ") + ".";
   }
 
+  const UNIT_HEADS = { pct: "Percent", ratio: "Ratio" };
+
+  // A link to a 10-K on sec.gov; no link when the address is anything else.
+  function filingLink(url, filed) {
+    if (!url || !url.startsWith("https://www.sec.gov/")) return null;
+    const a = document.createElement("a");
+    a.href = url; a.target = "_blank"; a.rel = "noopener";
+    a.textContent = "10-K filed " + filed;
+    return a;
+  }
+
   // Multi-year answer: one row per fiscal year, each linked to the 10-K it was filed in.
   function seriesBlock(s) {
     const wrap = document.createDocumentFragment();
@@ -520,27 +532,28 @@
     const box = el("div", "series");
     const table = document.createElement("table");
     const head = document.createElement("tr");
-    for (const h of ["Fiscal year", "USD millions", "", "Source"]) head.appendChild(el("th", "", h));
+    for (const h of ["Fiscal year", UNIT_HEADS[s.unit] || "USD millions", "", "Source"]) head.appendChild(el("th", "", h));
     table.appendChild(head);
-    const max = Math.max(...s.points.map((p) => Math.abs(p.value_usd || 0)), 1);
+    const valueOf = (p) => p.value_usd ?? p.ratio ?? null;
+    const written = (v) => s.unit === "pct" ? v.toFixed(1) + "%" : s.unit === "ratio" ? v.toFixed(2)
+      : Math.round(v / 1e6).toLocaleString("en-US");
+    const max = Math.max(...s.points.map((p) => Math.abs(valueOf(p) || 0))) || 1;
     for (const p of s.points) {
       const tr = document.createElement("tr");
       tr.appendChild(el("td", "", "FY" + p.fiscal_year));
-      const has = p.value_usd !== null;
-      tr.appendChild(el("td", "v", has ? Math.round(p.value_usd / 1e6).toLocaleString("en-US") : "\u2013"));
+      const value = valueOf(p), has = value !== null;
+      tr.appendChild(el("td", "v", has ? written(value) : "\u2013"));
       const bar = el("td", "bar");
       if (has) {
         const b = document.createElement("span");
-        b.style.width = (100 * Math.abs(p.value_usd) / max).toFixed(1) + "%";
+        b.style.width = (100 * Math.abs(value) / max).toFixed(1) + "%";
         bar.appendChild(b);
       }
       tr.appendChild(bar);
       const src = el("td", "src");
-      if (has && p.filing_url && p.filing_url.startsWith("https://www.sec.gov/")) {
-        const a = document.createElement("a");
-        a.href = p.filing_url; a.target = "_blank"; a.rel = "noopener";
-        a.textContent = "10-K filed " + p.filed;
-        src.appendChild(a);
+      const link = has ? filingLink(p.filing_url, p.filed) : null;
+      if (link) {
+        src.appendChild(link);
       } else if (!has) {
         src.textContent = p.fiscal_year < 2009 ? "not available: SEC data starts around 2009" : "not reported in a 10-K";
       }
@@ -548,7 +561,7 @@
       table.appendChild(tr);
     }
     box.appendChild(table);
-    box.appendChild(el("div", "note", "Figures as first reported in each year's annual report, from the data companies file with the SEC (XBRL). Later reports may restate them."));
+    box.appendChild(el("div", "note", (s.unit && s.unit !== "usd" ? "Calculated from the figures" : "Figures") + " as first reported in each year's annual report, from the data companies file with the SEC (XBRL). Later reports may restate them."));
     wrap.appendChild(box);
     return wrap;
   }
@@ -613,6 +626,14 @@
     tr.appendChild(el("td", "v", "= " + calc.result));
     table.appendChild(tr);
     box.appendChild(table);
+    if (calc.filings && calc.filings.length) {
+      const note = el("div", "note", "Inputs from the data filed with the SEC (XBRL): ");
+      calc.filings.forEach((f, i) => {
+        if (i) note.appendChild(document.createTextNode(", "));
+        note.appendChild(filingLink(f.url, f.filed) || document.createTextNode("10-K filed " + f.filed));
+      });
+      box.appendChild(note);
+    }
     return box;
   }
 
@@ -694,11 +715,17 @@
     box.appendChild(el("b", "", verified ? "SEC verified"
       : "Found in " + (hadContext ? "your text" : "the filing") + ", not SEC verified"));
     box.appendChild(el("span", "", verified
-      ? (data.series ? "These are the figures the company filed with the SEC." : "The result matches the figures the company filed with the SEC.")
+      ? (fromFilings(data) ? "Calculated by the program, without the language model, from the figures the company filed with the SEC."
+        : data.series ? "These are the figures the company filed with the SEC." : "The result matches the figures the company filed with the SEC.")
       : /\d/.test(stripTags(data.answer))
         ? "Each figure is in the passage it cites, but the result was not compared with SEC data. Please check the source passage."
         : "The answer cites the source passage. Text cannot be compared with SEC data, so please read the passage."));
     return box;
+  }
+
+  function fromFilings(data) {
+    return Boolean((data.calculation && data.calculation.filings && data.calculation.filings.length)
+      || (data.series && data.series.unit && data.series.unit !== "usd"));
   }
 
   function showAnswer(data, question, hadContext) {
@@ -707,7 +734,7 @@
     const div = el("div", "msg " + (refused ? "refused" : "a"));
     div.appendChild(el("div", "label", refused
       ? (data.from_sec ? "Value from SEC data" : REASONS[data.reason] || "Not answered")
-      : (data.series ? "Answer \u00b7 from SEC filings" : data.calculation ? "Answer \u00b7 calculated" : "Answer")));
+      : (data.series ? "Answer \u00b7 from SEC filings" : fromFilings(data) ? "Answer \u00b7 calculated from SEC filings" : data.calculation ? "Answer \u00b7 calculated" : "Answer")));
     if (data.interpreted) div.appendChild(el("div", "interp", "Interpreted as: \u201c" + data.interpreted + "\u201d"));
     if (refused) {
       div.appendChild(el("div", "text", refusalText(data, question, hadContext)));
@@ -730,6 +757,8 @@
         div.appendChild(seriesBlock(data.series));
       } else if (head) {
         div.appendChild(el("div", "text headline", head));
+        // "Inventory turnover ratio of Costco, fiscal 2019, calculated from ...:"
+        if (fromFilings(data)) div.appendChild(el("div", "text", data.answer.split("\n")[0].replace(/:$/, ".")));
         div.appendChild(calcBlock(data.calculation));
       } else {
         div.appendChild(el("div", "text", stripTags(data.answer)));

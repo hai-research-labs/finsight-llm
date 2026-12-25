@@ -6,6 +6,8 @@
 
 Writes data/eval/heldout/questions.jsonl (one row per question: the question,
 its 4 source chunks, the expected outcome and gold answer) and stats.json.
+data/eval/heldout-partial/questions.jsonl holds the calculations for which the chunks show
+only some of the figures, with the names of the missing ones.
 Evaluate a model on it with scripts/eval_heldout.py.
 """
 
@@ -16,6 +18,7 @@ import json
 import os
 import random
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 from finsight.data.companies import (
@@ -25,18 +28,19 @@ from finsight.data.companies import (
     VAL_TICKERS,
 )
 from finsight.data.corpus import download_corpus, load_facts
-from finsight.data.questions import answer_for, items_for
+from finsight.data.questions import answer_for, items_for, missing_operands
 from finsight.evals.heldout import gold_text, heldout_question, question_kind
 from finsight.paths import DATA_DIR, PROCESSED_DIR
 from finsight.prompts import REFUSAL
 from finsight.rag.index import FastEmbedder, HybridIndex
-from finsight.rag.retriever import LibraryRetriever, _short_name
+from finsight.rag.retriever import LibraryRetriever, short_name
 from finsight.schemas import Filters
 from finsight.sec.edgar import EdgarClient
 from finsight.sec.facts import select_facts
 
 WORK_DIR = DATA_DIR / "heldout"
 OUT_DIR = DATA_DIR / "eval" / "heldout"
+PARTIAL_DIR = DATA_DIR / "eval" / "heldout-partial"
 
 
 def excluded_tickers() -> set[str]:
@@ -50,15 +54,19 @@ def excluded_tickers() -> set[str]:
     return {t for t in seen if t}
 
 
-def build(max_lookups: int, refusal_share: float, seed: int) -> list[dict[str, Any]]:
+def build(
+    max_lookups: int, refusal_share: float, seed: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The test, and the calculations for which the chunks hold only a part of the figures."""
     filings: dict[str, Any] = json.loads((WORK_DIR / "filings.json").read_text("utf-8"))
     retriever = LibraryRetriever(HybridIndex.load(WORK_DIR / "index", FastEmbedder()), k=4)
     rng = random.Random(seed)
     answers: list[dict[str, Any]] = []
     refusals: list[dict[str, Any]] = []
+    partial: list[dict[str, Any]] = []
     for ticker, f in filings.items():
         facts = select_facts(load_facts(WORK_DIR, ticker), f["accession"])
-        company = _short_name(f["company"]).rstrip(" &").title()
+        company = short_name(f["company"]).rstrip(" &").title()
         fy = int(f["fiscal_year"])
         rows = []
         for year in (fy, fy - 1):
@@ -67,22 +75,22 @@ def build(max_lookups: int, refusal_share: float, seed: int) -> list[dict[str, A
                 hits = retriever.search(question, Filters(ticker=ticker, year=fy))
                 chunks = [h.chunk.text for h in hits]
                 expected = answer_for(item, chunks)  # gold text, REFUSAL, or None (partial)
-                if expected is None:
-                    continue
-                rows.append(
-                    {
-                        "id": f"{ticker}-{year}-{item.key}",
-                        "ticker": ticker,
-                        "company": company,
-                        "year": year,
-                        "key": item.key,
-                        "kind": question_kind(item.key),
-                        "question": question,
-                        "chunks": chunks,
-                        "expected": "refusal" if expected == REFUSAL else "answer",
-                        "gold": gold_text(item.key, item.values),
-                    }
-                )
+                row = {
+                    "id": f"{ticker}-{year}-{item.key}",
+                    "ticker": ticker,
+                    "company": company,
+                    "year": year,
+                    "key": item.key,
+                    "kind": question_kind(item.key),
+                    "question": question,
+                    "chunks": chunks,
+                    "expected": "refusal" if expected == REFUSAL else "answer",
+                    "gold": gold_text(item.key, item.values),
+                }
+                if expected is not None:
+                    rows.append(row)
+                elif missing := missing_operands(item, year, chunks):
+                    partial.append({**row, "expected": "partial", "missing": missing})
         rng.shuffle(rows)
         # Keep every calculation; cap lookups (the easy, plentiful kind) per company.
         lookups = [r for r in rows if r["expected"] == "answer" and r["kind"] == "lookup"]
@@ -91,7 +99,14 @@ def build(max_lookups: int, refusal_share: float, seed: int) -> list[dict[str, A
         refusals += [r for r in rows if r["expected"] == "refusal"]
     n_ref = int(refusal_share * len(answers) / (1 - refusal_share))
     rng.shuffle(refusals)
-    return sorted(answers + refusals[:n_ref], key=lambda r: r["id"])
+    return sorted(answers + refusals[:n_ref], key=lambda r: r["id"]), partial
+
+
+def write(folder: Path, rows: list[dict[str, Any]]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "questions.jsonl").open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
 def main() -> None:
@@ -101,6 +116,9 @@ def main() -> None:
     parser.add_argument("--max-lookups", type=int, default=6, help="per company")
     parser.add_argument("--refusal-share", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--only-partial", action="store_true", help="leave the existing 623 questions as they are"
+    )
     args = parser.parse_args()
 
     if not args.skip_download:
@@ -111,11 +129,13 @@ def main() -> None:
         client = EdgarClient(os.environ.get("SEC_EDGAR_USER_AGENT", ""))
         download_corpus(client, tickers, args.max_words, WORK_DIR)
 
-    rows = build(args.max_lookups, args.refusal_share, args.seed)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    with (OUT_DIR / "questions.jsonl").open("w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    rows, partial = build(args.max_lookups, args.refusal_share, args.seed)
+    if args.only_partial:
+        write(PARTIAL_DIR, partial)
+        print(f"{len(partial)} questions in {PARTIAL_DIR}")
+        return
+    write(OUT_DIR, rows)
+    write(PARTIAL_DIR, partial)
     stats = {
         "questions": len(rows),
         "companies": len({r["ticker"] for r in rows}),

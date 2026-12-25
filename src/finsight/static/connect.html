@@ -20,6 +20,7 @@
   ol li { margin:6px 0; }
   code { font-family:var(--mono); font-size:13px; }
   pre { margin:8px 0; padding:12px 14px; background:var(--card); border:1px solid var(--line); border-radius:10px; font:13px/1.5 var(--mono); overflow:auto; }
+  .scroll { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; font-size:14px; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { font-size:12.5px; color:var(--muted); font-weight:600; }
@@ -58,14 +59,14 @@
   <p>The server is public and needs no sign-in or installation. Its address:</p>
   <pre>{{site_url}}/mcp</pre>
   <div class="card" style="padding:4px 6px">
-    <table>
+    <div class="scroll"><table>
       <tr><th>Client</th><th>How to add it</th></tr>
       <tr><td>Claude (web, desktop)</td><td>Settings &rarr; Connectors &rarr; Add custom connector; paste the address</td></tr>
       <tr><td>Claude Code</td><td><code>claude mcp add --transport http {{product_id}} {{site_url}}/mcp</code></td></tr>
       <tr><td>Cursor</td><td><code>.cursor/mcp.json</code>: <code>{"mcpServers": {"{{product_id}}": {"url": "{{site_url}}/mcp"}}}</code></td></tr>
       <tr><td>VS Code (Copilot agent mode)</td><td><code>.vscode/mcp.json</code>: <code>{"servers": {"{{product_id}}": {"type": "http", "url": "{{site_url}}/mcp"}}}</code></td></tr>
       <tr><td>Other MCP clients</td><td>Add a remote server of type &ldquo;Streamable HTTP&rdquo; with the address above.</td></tr>
-    </table>
+    </table></div>
   </div>
   <p style="margin-top:10px">Then ask, for example, &ldquo;Using {{product}}, what was Apple's total net sales in fiscal 2026?&rdquo;.</p>
   <p class="muted">The same limits as the chat page apply: each address can ask a few questions a minute, and questions are answered one at a time, about 20 seconds each, so an assistant may wait while others are answered.</p>

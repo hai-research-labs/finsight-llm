@@ -15,6 +15,7 @@ from finsight.evals.scoring import (
     parse_numbers,
     summarize,
     token_f1,
+    value_match,
 )
 
 
@@ -41,6 +42,36 @@ def test_parse_numbers_ignores_citations() -> None:
 )
 def test_number_match(pred: str, gold: str, expected: bool | None) -> None:
     assert number_match(pred, gold) is expected
+
+
+MILLIONS = "What was capex in FY2022? Answer in USD millions."
+RATIO = "What is the FY2017 return on assets? Round to two decimal places."
+
+
+@pytest.mark.parametrize(
+    ("question", "pred", "gold", "expected"),
+    [
+        (MILLIONS, "Capex, FY2025: $141,871 thousand [Source 2]", "$142 million", True),
+        (MILLIONS, "Capex was $1,577 [Source 2]", "$1577.00", True),
+        (MILLIONS, "Capex was $1.58 billion", "$1577.00", True),
+        (MILLIONS, "Capex was $1,577 thousand", "$1577.00", False),
+        ("Capex in FY2022?", "$4 million", "$4 billion", False),
+        ("Capex in FY2022?", "$4,625 million", "$4.60 billion", True),
+        ("Capex in FY2022?", "$381.6 million", "$382 million", True),
+        (RATIO, "Answer: 1.42%", "0.01", True),
+        (RATIO, "Answer: 0.01%", "0.01", False),
+        (RATIO, "Answer: 1.42", "0.01", False),
+        ("What is the margin in percent?", "Answer: 6.2%", "6.2", True),
+        ("What is the margin?", "Answer: 6.2%", "6.2%", True),
+        ("What is the margin?", "$6.2 million", "6.2%", False),
+        ("Net income in USD millions?", "$-315 million", "$315 million", False),
+        ("Net income in USD millions?", "-$315 million", "$-315.00", True),
+        ("Capex in USD millions?", "In 2022 I found nothing", "$2022.00", False),
+        ("Did it improve?", "Yes", "Yes, compared with FY2021", None),
+    ],
+)
+def test_value_match(question: str, pred: str, gold: str, expected: bool | None) -> None:
+    assert value_match(pred, gold, question) is expected
 
 
 def test_normalize_and_token_f1() -> None:

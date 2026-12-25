@@ -33,22 +33,36 @@ class Citation(BaseModel):
     source: str  # "pasted context" or, with RAG, "AAPL 10-K 2023, Item 7"
 
 
+class Filing(BaseModel):
+    """A 10-K on sec.gov."""
+
+    filed: str  # date
+    url: str | None  # its folder
+
+
 class CalculationInfo(BaseModel):
-    """Set when the answer was computed by finsight.checks.calculator."""
+    """Set when code computed the answer: from the model's formula (finsight.checks.calculator)
+    or from SEC data, without the model (finsight.sec.ratios)."""
 
     inputs: dict[str, str]  # {"A": "$391,035 million [Source 1]"}
     formula: str  # "(A - B) / B * 100"
     result: str  # recomputed, e.g. "2.0%"
     model_answer: str | None  # what the model wrote on its Answer line
     model_was_right: bool
+    filings: list[Filing] = []  # the 10-Ks, when the inputs are SEC data
 
 
 class SeriesPoint(BaseModel):
     fiscal_year: int
-    value_usd: float | None  # None: no 10-K reports this item for that year
+    value_usd: float | None  # None: no 10-K reports this item for that year, or a ratio
+    ratio: float | None = None  # a percentage or ratio, by the `unit` of the series
     period_end: str | None = None  # "2026-01-31"
     filed: str | None = None  # date of the 10-K the value comes from
     filing_url: str | None = None  # folder of that 10-K on sec.gov
+
+    @property
+    def known(self) -> bool:
+        return self.value_usd is not None or self.ratio is not None
 
 
 class SeriesInfo(BaseModel):
@@ -59,6 +73,7 @@ class SeriesInfo(BaseModel):
     metric: str  # "total revenue"
     points: list[SeriesPoint]  # one for each year asked, in order
     source_url: str  # the SEC company-facts document
+    unit: Literal["usd", "pct", "ratio"] = "usd"
 
 
 class TraceStep(BaseModel):
