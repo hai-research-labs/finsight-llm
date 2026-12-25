@@ -1,0 +1,250 @@
+# The experiments that decided how the model, the prompt and the search work, also the ones
+# that failed. scripts/build_experiments.py collects them with the answer to every question
+# for publication. Counts are computed from those answers, not written here.
+#
+# suite: what the runs measure (see SUITES in src/finsight/evals/experiments.py).
+# compare: pairs of runs, [before, after], that are compared question by question.
+
+[[experiment]]
+id = "base-models"
+title = "Which small model to start from"
+date = "2026-12-21"
+question = "Is there a better starting model than Llama 3.2 3B, which came with the first prototype?"
+result = "Yes. Gemma 4 E4B and Qwen3.5 4B, without any training, beat our fine-tuned Llama. Llama was also the worst at inventing numbers. Qwen3 4B gave the most correct answers."
+decision = "Gemma 4 E2B: it reads single figures well, fits the training on an 8 GB laptop GPU, and lacks mainly one skill, calculation, that training can add."
+kept = true
+suite = "heldout"
+script = "scripts/eval_heldout.py"
+runs = [
+  "llama32-3b-heldout",
+  "gemma4-e2b-heldout",
+  "gemma4-e4b-heldout",
+  "qwen3-4b-heldout",
+  "qwen35-4b-heldout",
+  "phi4-mini-heldout",
+  "ministral3-3b-heldout",
+  "granite41-3b-heldout",
+]
+compare = [
+  ["llama32-3b-heldout", "gemma4-e2b-heldout"],
+  ["llama32-3b-heldout", "gemma4-e4b-heldout"],
+  ["llama32-3b-heldout", "qwen3-4b-heldout"],
+  ["llama32-3b-heldout", "qwen35-4b-heldout"],
+  ["llama32-3b-heldout", "phi4-mini-heldout"],
+  ["llama32-3b-heldout", "ministral3-3b-heldout"],
+  ["llama32-3b-heldout", "granite41-3b-heldout"],
+]
+
+[[experiment]]
+id = "base-models-financebench"
+title = "The same models on FinanceBench"
+date = "2026-12-21"
+question = "Does the order of the models hold on questions written by people?"
+result = "With the right pages given, Gemma 4 E4B is ahead. With our search, all three get about 30% right, so the search was the weakest part."
+decision = "Improve the search next, after the model."
+kept = true
+suite = "financebench"
+script = "scripts/evaluate.py"
+runs = [
+  "llama32-3b-fb-oracle",
+  "gemma4-e4b-fb-oracle",
+  "qwen35-4b-fb-oracle",
+  "llama32-3b-fb-rag",
+  "gemma4-e4b-fb-rag",
+  "qwen35-4b-fb-rag",
+]
+compare = [
+  ["llama32-3b-fb-oracle", "gemma4-e4b-fb-oracle"],
+  ["llama32-3b-fb-oracle", "qwen35-4b-fb-oracle"],
+  ["llama32-3b-fb-rag", "gemma4-e4b-fb-rag"],
+  ["llama32-3b-fb-rag", "qwen35-4b-fb-rag"],
+]
+
+[[experiment]]
+id = "llama-fine-tunes"
+title = "Four fine-tunes of Llama 3.2 3B"
+date = "2026-12-20"
+question = "Does fine-tuning Llama 3.2 3B make its answers more accurate?"
+result = "No. Versions 1 and 2 were clearly worse, because their training data did not look like the real task. Version 3 came close and version 3.1 tied, with fewer wrong and fewer invented numbers."
+decision = "Not used. The starting model was the limit, which led to the comparison of base models."
+kept = false
+suite = "financebench"
+script = "scripts/evaluate.py"
+training = ["qlora-r16-v1", "qlora-r16-v2", "qlora-r16-v3", "qlora-r16-v31"]
+note = "The prompt template was corrected between version 3 and 3.1. The runs named tpl and v31 use the corrected one."
+runs = [
+  "base-llama32-3b",
+  "ft-v1-oracle",
+  "ft-v2-oracle",
+  "ft-v3-oracle",
+  "base-tpl-oracle",
+  "ft-v3-tpl-oracle",
+  "ft-v31-oracle",
+  "rag-base-v1",
+  "ft-v1-rag",
+  "ft-v2-rag",
+  "ft-v3-rag",
+  "base-tpl-rag",
+  "ft-v3-tpl-rag",
+  "ft-v31-rag",
+]
+compare = [
+  ["base-llama32-3b", "ft-v1-oracle"],
+  ["base-llama32-3b", "ft-v2-oracle"],
+  ["base-llama32-3b", "ft-v3-oracle"],
+  ["base-tpl-oracle", "ft-v3-tpl-oracle"],
+  ["base-tpl-oracle", "ft-v31-oracle"],
+  ["rag-base-v1", "ft-v1-rag"],
+  ["rag-base-v1", "ft-v2-rag"],
+  ["rag-base-v1", "ft-v3-rag"],
+  ["base-tpl-rag", "ft-v3-tpl-rag"],
+  ["base-tpl-rag", "ft-v31-rag"],
+]
+
+[[experiment]]
+id = "llama-fine-tune-heldout"
+title = "The last Llama fine-tune on a larger test"
+date = "2026-12-20"
+question = "FinanceBench has only 51 plain number questions. Does version 3.1 differ from the original on 623?"
+result = "The same accuracy within chance, and less than half as many invented numbers."
+decision = "Not used, but it showed that training can teach a model to decline."
+kept = false
+suite = "heldout"
+script = "scripts/eval_heldout.py"
+runs = ["heldout-base", "heldout-v31"]
+compare = [
+  ["heldout-base", "heldout-v31"],
+]
+
+[[experiment]]
+id = "show-your-work"
+title = "Show your work, and let code calculate"
+date = "2026-12-21"
+question = "Does it help if the model writes its inputs and a formula, and a calculator computes the result?"
+result = "For both Gemma models, yes: many more calculations are right. Gemma 4 E2B also invented more numbers. Qwen3 4B did not follow the format and gained nothing."
+decision = "Used. The rise in invented numbers became a target of the fine-tune."
+kept = true
+suite = "heldout"
+script = "scripts/eval_heldout.py"
+runs = [
+  "gemma4-e2b-heldout",
+  "gemma4-e2b-sw-heldout",
+  "gemma4-e4b-heldout",
+  "gemma4-e4b-sw-heldout",
+  "qwen3-4b-heldout",
+  "qwen3-4b-sw-heldout",
+]
+compare = [
+  ["gemma4-e2b-heldout", "gemma4-e2b-sw-heldout"],
+  ["gemma4-e4b-heldout", "gemma4-e4b-sw-heldout"],
+  ["qwen3-4b-heldout", "qwen3-4b-sw-heldout"],
+]
+
+[[experiment]]
+id = "gemma-fine-tune"
+title = "The fine-tune that is in use"
+date = "2026-12-22"
+question = "Can a fine-tune on a laptop teach Gemma 4 E2B to calculate and to decline?"
+result = "Yes. It answers as many questions correctly as Gemma 4 E4B, a model of twice the size, and invents fewer numbers."
+decision = "Used on the live site."
+kept = true
+suite = "heldout"
+script = "scripts/eval_heldout.py"
+training = ["e2b-sw-r16"]
+note = "e2b-base-q4-sw-heldout is the untrained model, built with the same tools as ours. It scores lower than the released build gemma4-e2b-sw-heldout, so we quote the released one as the score before training."
+runs = [
+  "gemma4-e2b-sw-heldout",
+  "e2b-base-q4-sw-heldout",
+  "e2b-sft-q4-sw-heldout",
+  "gemma4-e4b-sw-heldout",
+]
+compare = [
+  ["gemma4-e2b-sw-heldout", "e2b-sft-q4-sw-heldout"],
+  ["e2b-base-q4-sw-heldout", "e2b-sft-q4-sw-heldout"],
+  ["gemma4-e4b-sw-heldout", "e2b-sft-q4-sw-heldout"],
+]
+
+[[experiment]]
+id = "reranker"
+title = "A second model that reorders the search results"
+date = "2026-12-21"
+question = "Does a reranker put the right page among the four passages more often?"
+result = "No. All three versions found it less often and made the search slower."
+decision = "Not used. These rerankers were trained on web pages, not on tables of figures."
+kept = false
+suite = "pages"
+script = "scripts/eval_retrieval.py"
+runs = [
+  "retrieval-k30",
+  "retrieval-rerank-minilm",
+  "retrieval-rerank-bge",
+  "retrieval-rerank-minilm-fuse",
+]
+
+[[experiment]]
+id = "less-text"
+title = "Give the model less text to read"
+date = "2026-12-22"
+question = "Reading takes most of the answer time. Can the model read less without losing answers?"
+result = "No. Passages cut to the matching lines gave fewer correct answers. Three passages instead of four gave two fewer, which can be chance."
+decision = "Not used. Four whole passages stay."
+kept = false
+suite = "financebench"
+script = "scripts/evaluate.py"
+note = "The runs with shortened passages (pc) were made later on the same day with improved checks, and are compared with e2b-sft-fb-rag-k4-gate."
+runs = [
+  "e2b-sft-fb-oracle",
+  "e2b-sft-fb-rag-k4",
+  "e2b-sft-fb-rag-k3",
+  "e2b-sft-fb-rag-k4-gate",
+  "e2b-sft-rag-k4-pc1200",
+  "e2b-sft-rag-k4-pc800",
+  "e2b-sft-rag-k4-pc500",
+]
+compare = [
+  ["e2b-sft-fb-rag-k4", "e2b-sft-fb-rag-k3"],
+  ["e2b-sft-fb-rag-k4-gate", "e2b-sft-rag-k4-pc1200"],
+  ["e2b-sft-fb-rag-k4-gate", "e2b-sft-rag-k4-pc800"],
+  ["e2b-sft-fb-rag-k4-gate", "e2b-sft-rag-k4-pc500"],
+]
+
+[[experiment]]
+id = "search-settings"
+title = "Search settings, changed one at a time"
+date = "2026-12-23"
+question = "Which settings put all the numbers of the answer into the four passages?"
+result = "For questions about numbers, searching by keywords alone beats adding the search by meaning. Longer passages find more, but the model has to read them all."
+decision = "Keywords alone for questions about numbers, and both searches for questions about text."
+kept = true
+suite = "search"
+script = "scripts/eval_search.py"
+runs = ["search-v1", "search-v1b", "search-v1c", "search-v3"]
+
+[[experiment]]
+id = "search-end-to-end"
+title = "The search versions with the model's answers"
+date = "2026-12-24"
+question = "Do better search results give more correct answers?"
+result = "Version 2 did. Version 3 finds more on the search test and with everyday wording, but it lost some FinanceBench answers. That loss can be chance."
+decision = "Version 3 is used, because people type everyday questions."
+kept = true
+suite = "financebench"
+script = "scripts/evaluate.py"
+runs = ["rag-search-v1", "rag-search-v2", "rag-fiscal", "rag-search-v3"]
+compare = [
+  ["rag-search-v1", "rag-search-v2"],
+  ["rag-search-v2", "rag-search-v3"],
+]
+
+[[experiment]]
+id = "wording"
+title = "One question, six ways to type it"
+date = "2026-12-24"
+question = "Does the answer depend on how the question is typed?"
+result = "Yes, most of all for everyday words. The third search version gave more correct answers."
+decision = "Used. The rest are open cases for the next versions."
+kept = true
+suite = "wording"
+script = "scripts/eval_wording.py"
+note = "The scoring of that day accepted a loss shown as a profit in 12 answers. Without them the counts are 326 and 364, which are the ones we quote."
+runs = ["wording-baseline", "wording-search"]

@@ -33,6 +33,7 @@ def render(page: str, settings: Settings) -> str:
         "product_id": product_id(settings),
         "site_url": escape(settings.site_url),
         "repo_url": escape(settings.repo_url),
+        "experiments_url": escape(settings.experiments_url),
         "repo": escape(settings.repo_url.removeprefix("https://github.com/")),
     }
     for key, value in values.items():

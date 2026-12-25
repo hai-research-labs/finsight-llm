@@ -71,9 +71,11 @@ def several_years(question: str) -> tuple[tuple[int, ...], str] | None:
     return tuple(sorted(years)), YEAR.sub(" ", rest)
 
 
-# "Total revenue, FY2021: $9,680 million": the years a line of an answer is about.
+# "Total revenue, FY2021: $9,680 million": the years a line of an answer is about. The inputs
+# of a calculation start with a name, as in "A = Total revenue, FY2021: $9,680 million".
 _ANSWER_LINE = re.compile(
-    r"^([^\n:=]*)[:=]\s*(?:about |approximately |around )?(?:US)?[-($]*\d",
+    r"^\s*(?:[A-Za-z]\w*\s*=\s*)?([^\n:=]*)[:=]\s*"
+    r"(?:about |approximately |around )?(?:US)?[-($]*\d",
     re.MULTILINE | re.IGNORECASE,
 )
 # "Notes due 2030": the year is part of the item's name. Not "accounts payable 2021".
@@ -103,6 +105,20 @@ _UNNAMED_YEAR = re.compile(
 )
 
 
+# A change needs the years it names, not those between them.
+_CHANGE = re.compile(
+    r"\b(?:chang|grow|grew|increas|decreas|declin|ris(?:e|es|en|ing)\b|rose|fall|fell|drop"
+    r"|differ|compar)",
+    re.IGNORECASE,
+)
+# The highest value or the year of something is known only when every year was seen.
+_ONE_OF = re.compile(
+    r"\b(?:highest|lowest|largest|smallest|biggest|best(?! buy)|worst|most(?! recent)"
+    r"|(?<!at )least|peak(?:ed)?|max(?:imum)?|min(?:imum)?|(?:which|what)(?: fiscal)? years?)\b",
+    re.IGNORECASE,
+)
+
+
 def _fiscal(date: re.Match[str]) -> str:
     """ "January 1, 2023" -> "2022": the fiscal year that ended on that day."""
     try:
@@ -112,23 +128,40 @@ def _fiscal(date: re.Match[str]) -> str:
     return str(fiscal_year_of(end.date().isoformat()))
 
 
+def _given(answer: str) -> set[int]:
+    """The years of the figures in an answer."""
+    labels = (_IN_A_NAME.sub("", label) for label in _ANSWER_LINE.findall(answer))
+    return {y for label in labels for y in years_in(_DATE.sub(_fiscal, label))}
+
+
+def years_left_out(question: str, answer: str) -> list[int]:
+    """The years asked for that an answer with figures for the others does not mention."""
+    question = _REPORT.sub(" ", question)
+    several, given = several_years(question), _given(answer)
+    if several is None or not given:
+        return []
+    asked = years_in(_in_full(question)) if _CHANGE.search(question) else set(several[0])
+    return sorted(asked - given - years_in(answer))
+
+
 def other_years(question: str, answer: str) -> tuple[list[int], list[int]] | None:
     """(years asked for but not given, years given), when the answer has figures of another
     year in place of one that was asked for. A further year next to all those asked, as in a
     comparison, is fine. So is a part of the years asked, unless the answer calculates with
-    it: a three-year average of two years is wrong. (A change from 2018 to 2022 needs only
+    it or picks one of them: a three-year average of two years is wrong, and so may be the
+    best of three years when five were asked for. (A change from 2018 to 2022 needs only
     the years it names.) A safety net for common wordings, not a proof."""
     if years_in(without_report := _REPORT.sub(" ", question)):
         question = without_report
     calculated = _CALCULATION.search(answer) is not None
     asked = years_in(_in_full(question))
-    over_all = not calculated or _OVER_ALL.search(question) or _ADDS_UP.search(answer)
+    one_of = _ONE_OF.search(question) is not None and several_years(question) is not None
+    over_all = one_of or not calculated or _OVER_ALL.search(question) or _ADDS_UP.search(answer)
     if over_all and (several := several_years(question)):
         asked = set(several[0])
-    labels = (_IN_A_NAME.sub("", label) for label in _ANSWER_LINE.findall(answer))
-    given = {y for label in labels for y in years_in(_DATE.sub(_fiscal, label))}
+    given = _given(answer)
     if not given or asked <= given or _UNNAMED_YEAR.search(question):
         return None
-    if given <= asked and not calculated:
+    if given <= asked and not calculated and not one_of:
         return None
     return sorted(asked - given), sorted(given)

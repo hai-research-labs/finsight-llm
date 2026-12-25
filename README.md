@@ -68,9 +68,12 @@ All test companies are absent from the training data.
   $4.60 billion, and a return on assets of 1.42% against 0.01.
 - The first search design was measured on an earlier version of the search test with 1,420 questions.
   The two versions give similar scores: the second design reached 63.4% on 1,420 and 64.4% on 1,431.
+- FinanceBench has 10,231 questions, but only 150 are public. The 112 on 10-K reports are used here: 51 have a
+  plain number as the answer, 61 need text. The other 38 are on documents that the library does not hold.
 - FinanceBench guided some of the fixes, so its scores are development results. The 530 number
-  questions were used for no training data.
-- The fine-tune took 2 h 13 min on one 8 GB laptop GPU (RTX 2080).
+  questions were used for no training data, but they also chose the base model and the answer format.
+  Questions for which the passages hold only a part of the figures were left out of that test.
+- The fine-tune took 2 h 14 min on one 8 GB laptop GPU (RTX 2080).
 - How each result was reached, including the approaches that failed, is in
   [docs/engineering-log.md](docs/engineering-log.md).
 
@@ -132,6 +135,10 @@ uv run python scripts/evaluate.py --mode rag --xbrl-check --run-name rag   # Fin
 uv run python scripts/compare_runs.py <run-a> <run-b>        # paired comparison, McNemar's test
 uv run --group judge python scripts/eval_judge.py <run>      # descriptive answers, local judge (Ragas)
 ```
+
+The experiments behind these numbers, also the failed ones, are listed in [docs/experiments.toml](docs/experiments.toml).
+Their answers, settings and training logs are [published](https://huggingface.co/datasets/yogasuhas/finwren-experiments);
+`scripts/build_experiments.py` collects them.
 
 The judge runs on a local Ollama server (default `qwen2.5:7b`); nothing is sent to a paid service.
 

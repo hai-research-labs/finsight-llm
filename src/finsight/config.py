@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     product_name: str = "finWren"
     site_url: str = "https://finwren.yogasuhas.com"
     repo_url: str = "https://github.com/hai-research-labs/finwren"
+    experiments_url: str = "https://huggingface.co/datasets/yogasuhas/finwren-experiments"
 
     # ---- model backend -------------------------------------------------------
     # "ollama" for local development (uses your GPU through Ollama),
