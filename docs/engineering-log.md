@@ -9,6 +9,19 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · A timed-out question no longer lets a second one onto the busy model
+
+**Symptom.** Found in an outside review, before it was seen live. The server answers one question at a time. After 120 seconds the app told the
+visitor that it took too long and let the next question in, while the first one was still being worked on.
+**Cause.** The answer is made in a thread, and Python cannot stop a thread. `asyncio.wait_for` only stops waiting for it, and the slot was
+freed at that moment. The call to the model has its own limit of 120 seconds, so the overlap was usually short: the seconds spent on
+search before the call, or a slow SEC download after it.
+**Fix** (`run` in `api.py`). The visitor still gets the message after 120 seconds, but the slot and the place in the queue are freed only when
+the thread ends. If the answer does arrive late, it is stored for the next time the question is asked.
+**Limit.** Work that never ends would hold its slot. Calls to the model (120 s) and to the SEC (30 s) have their own timeouts, which end it.
+**Test.** `test_api.py`: with a model that is stuck, the second question waits, a third is turned away, two answers never run at once,
+and the late answer is stored. It fails on the code before this change.
+
 ## 2026-12-25 · Each answer says how far it was checked, and wrong items are withheld
 
 **Symptom.** After the search change below, 16 wrong answers of the loose-wording test were still shown, 11 of them to everyday questions.

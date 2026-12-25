@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -69,6 +70,55 @@ def test_info_pages_and_stylesheet_are_served(client: TestClient) -> None:
     css = client.get("/site.css")
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
+
+
+class StuckLLM(FakeLLM):
+    """Answers only when told to, and records how many answers run at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.finish = threading.Event()
+        self.entered = 0
+        self.running = 0
+        self.most_at_once = 0
+
+    def generate(self, messages: Sequence[Message], params: DecodingParams) -> Generation:
+        self.entered += 1
+        self.running += 1
+        self.most_at_once = max(self.most_at_once, self.running)
+        try:
+            assert self.finish.wait(timeout=30)
+            return super().generate(messages, params)
+        finally:
+            self.running -= 1
+
+
+def test_a_timed_out_answer_keeps_its_slot_until_the_model_is_done() -> None:
+    llm = StuckLLM()
+    settings = Settings(
+        backend="fake", request_timeout_s=0.5, max_concurrent_generations=1, max_queued_requests=1
+    )
+    app = create_app(settings, llm=llm, retriever=NoRetriever())
+    first = {"question": "What were net sales in 2023?", "context": CTX}
+    second = {"question": "What were total net sales in 2023?", "context": CTX}
+    replies: list[int] = []
+    with TestClient(app) as c:
+        assert c.post("/ask", json=first).status_code == 504
+        # The model still works on the first question, so the second one must wait.
+        waiting = threading.Thread(
+            target=lambda: replies.append(c.post("/ask", json=second).status_code)
+        )
+        waiting.start()
+        waiting.join(timeout=0.5)
+        assert waiting.is_alive() and llm.entered == 1
+        # Both count towards the queue: a third question is turned away.
+        assert c.post("/ask", json={**second, "question": "Sales in 2023?"}).status_code == 503
+        llm.finish.set()
+        waiting.join(timeout=10)
+        assert replies == [200] and llm.most_at_once == 1
+        # The slot is free again, and the late answer was stored.
+        late = c.post("/ask", json=first)
+        assert late.status_code == 200 and late.json()["cached"]
 
 
 def test_ask_returns_contract(client: TestClient) -> None:
