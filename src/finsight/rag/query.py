@@ -46,6 +46,8 @@ GLOSSARY: dict[str, str] = {
     r"gross margin|gross profit": "gross margin gross profit cost of sales",
     r"\brevenue\b|net sales|top line": "total net revenue net sales",
     r"(?<!gross )(?<!operating )\bprofits?\b|bottom line|net earnings": "net income",
+    # The row is called "Net loss" or "Net income (loss)" after a loss.
+    r"\bnet loss": "net loss net income",
     r"\bdebt\b|borrowing": "long-term debt borrowings notes",
 }
 
@@ -56,7 +58,7 @@ _NUMERIC = re.compile(
     r"|ratio|margin|capex|capital expenditure|turnover|cogs|working capital|\bdpo\b|\bdio\b"
     r"|ebitda|revenue|inventor|receivable|assets|liabilit"
     r"|income|profit|earnings|\bsales\b|\bcash\b|dividend|expense|research and development"
-    r"|\bdebt\b|equity|\beps\b|per share|capital",
+    r"|\bdebt\b|equity|\beps\b|per share|capital|(?:net|operating) loss",
     re.IGNORECASE,
 )
 
@@ -68,7 +70,7 @@ _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _STATEMENT_OF: tuple[tuple[str, str], ...] = (
     (
         r"revenue|net sales|\bsales\b|income|profit|earnings|expense|research and development"
-        r"|cost of|\beps\b|per share",
+        r"|cost of|\beps\b|per share|(?:net|operating) loss",
         "consolidated statements of operations income",
     ),
     (

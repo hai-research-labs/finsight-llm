@@ -163,6 +163,7 @@ def test_ask_returns_contract(client: TestClient) -> None:
         "citations",
         "refused",
         "reason",
+        "from_sec",
         "verification",
         "model",
         "request_id",

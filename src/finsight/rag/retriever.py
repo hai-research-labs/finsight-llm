@@ -14,7 +14,10 @@ from finsight.service import Passage
 
 _YEAR = re.compile(r"\b(?:FY\s?)?(20[0-3]\d)\b", re.IGNORECASE)
 _FY_SHORT = re.compile(r"\bFY\s?(\d{2})\b", re.IGNORECASE)
-_LEGAL_SUFFIX = re.compile(r"\b(inc|corp|corporation|co|company|ltd|plc|holdings|group)\.?$", re.I)
+_LEGAL = "inc|corp|corporation|co|company|ltd|plc|holdings|group"
+_LEGAL_SUFFIX = re.compile(rf"\b({_LEGAL})\.?$", re.I)
+# The rest of the full name, as the company list shows it: "Boeing Co", "Amazon Com Inc".
+_FULL_NAME = rf"(?:,?\s+(?:com|{_LEGAL})\b\.?)*"
 
 
 # Names people use that the SEC company name does not contain.
@@ -114,7 +117,7 @@ def _mention(ticker: str, company: str) -> re.Pattern[str]:
     """Matches the ways a question can name the company: its symbol in capitals, or in
     any case when it has 3+ letters and is not an ordinary word ("nflx", "awk" yes;
     "cost", "cat" no: those tickers are also words), its name, or an alias. Also the plural
-    or possessive without an apostrophe: "apples risk factors"."""
+    or possessive without an apostrophe: "apples risk factors", and the full legal name."""
     low = ticker.lower()
     loose = [re.escape(v) for v in name_variants(ticker, company)]
     if len(low) >= 3 and low.isalpha() and low not in _WORD_TICKERS and low not in _SHORT_WORDS:
@@ -123,7 +126,7 @@ def _mention(ticker: str, company: str) -> re.Pattern[str]:
     symbol = rf"(?<![A-Za-z]){re.escape(ticker)}(?:'s)?(?![A-Za-z])"
     if not names:
         return re.compile(symbol)
-    return re.compile(rf"(?i:(?<![a-z0-9])(?:{names})(?:'?s'?)?(?![a-z0-9]))|{symbol}")
+    return re.compile(rf"(?i:(?<![a-z0-9])(?:{names}){_FULL_NAME}(?:'?s'?)?(?![a-z0-9]))|{symbol}")
 
 
 def without_names(question: str, tickers: Iterable[str], companies: dict[str, str]) -> str:

@@ -27,8 +27,8 @@ _FILLER_TEXT = """
 """
 _WITHOUT_MEANING = frozenset(_FILLER_TEXT.split())
 _SALES = r"(?:net )?(?:revenues?|sales)"
-_OPERATING = r"operating (?:income|profit|earnings)"
-_NET = r"net (?:income|profit|earnings)"
+_OPERATING = r"operating (?:income|profit|earnings|loss)"
+_NET = r"net (?:income|profit|earnings|loss)"
 _SPEND = r"(?:spend|spent|spending) "
 _CHANGE = r"(?:change|grow|growth|shrink|rise|fall|increase|decrease|decline)"
 

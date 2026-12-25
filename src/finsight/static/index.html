@@ -255,7 +255,7 @@
     off_topic: "Declined: not about an annual report",
     share_price: "Not in an annual report",
     no_sources: "Company not found",
-    model_refused: "Not found in the report",
+    model_refused: "Not found",
     ungrounded_numbers: "Withheld: a figure is not in the source",
     missing_citation: "Withheld: no source for the answer",
     ungrounded_inputs: "Withheld: a figure is not in the source",
@@ -476,7 +476,7 @@
       if (yearSpan(question) > 2) {
         return "Each annual report covers at most three fiscal years, so a range this long cannot be answered at once. Ask about one year at a time, for example \u201c" + oneYear(question) + "\u201d.";
       }
-      return "The passages found in the report do not state this.";
+      return "The answer was not found in the passages read from the report." + (data.from_sec ? " " + data.answer : "");
     }
     if (data.reason === "bad_calculation") {
       return "An answer was written, but its calculation could not be read and recomputed, so it is not shown.";
@@ -493,12 +493,16 @@
 
   function refusalHint(data, question) {
     question = question || "";
-    if (yearSpan(question) > 2) return null;
+    if (yearSpan(question) > 2 || data.from_sec) return null;
     if (data.reason !== "model_refused" && !NOT_VERIFIED.has(data.reason)) return null;
     if (DESCRIPTIVE.test(question) && !NUMERIC.test(question)) {
       return "Questions that ask for a description, such as risks or strategy, are often declined for now. Questions about a number the report states, such as total revenue in one fiscal year, work best.";
     }
-    return "Tip: use the report's own term (\u201cnet income\u201d rather than \u201cprofit\u201d) and name one fiscal year.";
+    const tips = [];
+    if ((question.match(/\b(?:19|20)\d{2}\b|\bFY\s?\d{2}\b/gi) || []).length !== 1) tips.push("name one fiscal year, for example \u201cin fiscal 2022\u201d");
+    if (/\bprofits?\b|\bbottom line\b|\bearn(?:ed|s)?\b/i.test(question)) tips.push("use the report's own term, for example \u201cnet income\u201d rather than \u201cprofit\u201d");
+    if (!tips.length) return "The search may have missed the right passage. Open \u201cHow this answer was made\u201d to see which passages were read.";
+    return "Tip: " + tips.join(", and ") + ".";
   }
 
   // Multi-year answer: one row per fiscal year, each linked to the 10-K it was filed in.
@@ -639,7 +643,7 @@
   const STEP_NAMES = {
     "input checks": "Input checks", "stored answer": "Stored answer", "search": "Search",
     "topic check": "Topic check", "model": "Language model", "answer checks": "Answer checks",
-    "SEC figures": "SEC figures", "SEC cross-check": "SEC comparison", "clarify": "Clarify",
+    "SEC figures": "SEC figures", "SEC cross-check": "SEC comparison", "SEC data": "SEC data", "clarify": "Clarify",
   };
 
   function seconds(ms) {
@@ -696,7 +700,7 @@
     const refused = data.refused;
     const div = el("div", "msg " + (refused ? "refused" : "a"));
     div.appendChild(el("div", "label", refused
-      ? (REASONS[data.reason] || "Not answered")
+      ? (data.from_sec ? "Value from SEC data" : REASONS[data.reason] || "Not answered")
       : (data.series ? "Answer \u00b7 from SEC filings" : data.calculation ? "Answer \u00b7 calculated" : "Answer")));
     if (data.interpreted) div.appendChild(el("div", "interp", "Interpreted as: \u201c" + data.interpreted + "\u201d"));
     if (refused) {

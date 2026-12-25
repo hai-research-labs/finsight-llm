@@ -168,6 +168,9 @@ COMPANIES = {
         ("how much did j&j spend on r&d", "JNJ", "how much did spend on r&d"),
         ("best buy total assets 2023", "BBY", "total assets 2023"),
         ("T net income 2024", "T", "net income 2024"),
+        # The full name, as the company list on the page writes it.
+        ("What was Best Buy Co Inc's revenue?", "BBY", "What was revenue?"),
+        ("American Water Works Company, Inc.'s revenue", "AWK", "revenue"),
     ],
 )  # fmt: skip
 def test_the_company_is_found_and_its_name_left_out(question: str, ticker: str, left: str) -> None:

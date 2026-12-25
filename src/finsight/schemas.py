@@ -101,6 +101,8 @@ class AskResponse(BaseModel):
     reason: str | None
     # None when no answer was written (question declined, or nothing found).
     verification: Verification | None = None
+    # The passages did not hold the answer; `answer` gives the value filed with the SEC.
+    from_sec: bool = False
     model: str
     request_id: str
     latency_ms: int

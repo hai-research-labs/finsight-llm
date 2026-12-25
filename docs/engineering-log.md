@@ -9,6 +9,24 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Three faults found by hand on staging, just before a release
+
+**Symptom.** Three questions asked on staging. (1) "What was Boeing's net income in 2022?" was declined, although the live version answered it.
+(2) The tip below suggested writing "net income", which the question did. (3) "What was Boeing Co's total revenue in fiscal 2022?" was right but
+labelled "not SEC verified".
+**Cause.** (1) Not the search: the income statement was the first passage in the new version and the second in the old one. The report calls the
+line "Net loss", and with the new set of passages the model found no net income. Asked for the "net loss", the search did miss the statement,
+because no rule knew that term. (2) The tip was the same for every declined question. (3) The company list fills in the full name, "Boeing Co". The
+name was removed from the question without "Co", and the word left over made the item unreadable for the check. This affected the question that the
+page itself proposes for nearly every company.
+**Fix.** (1) When the model finds nothing and the question asks for a standard item of one year, the reply gives the value filed with the SEC and
+says that it does not come from the passages (`from_sec`). "Net loss" is now a known term in the search and in the check. (2) The tip depends on the
+question. (3) The full legal name is removed as a whole.
+**Effect.** The search returns the same passages for all 660 saved test questions. Of the 95 questions of the wording tests' first set that the
+model did not find, 91 now get the filed value. They still count as declined, so the published scores do not change.
+**Why the tests missed it.** The test questions use short company names, never the text that the page fills in, and hold no net loss. The names of
+the company list are now in the tests.
+
 ## 2026-12-25 · The rebuilt library reaches the app, and the system figure shows how
 
 **Library.** `INDEX_REVISION=eadfce0` (20,579 passages, 34 companies, 73 filings) is pinned in the Dockerfile. It is the library rebuilt after the
