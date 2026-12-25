@@ -114,5 +114,5 @@ class AskResponse(BaseModel):
     series: SeriesInfo | None = None
     # The question as searched, when spelling was corrected ("Marin" -> "margin").
     interpreted: str | None = None
-    # Precise versions of an ambiguous question, for the user to choose from.
+    # Versions of an ambiguous question, or of one with a misspelt company, to choose from.
     suggestions: list[str] = []

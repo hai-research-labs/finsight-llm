@@ -9,6 +9,19 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · A misspelt company is offered to choose, not guessed
+
+**Symptom.** "oeing's net income 2022", asked on the live site, was declined with "None of the companies in the list matches this question".
+**Cause.** The spelling correction changes a word only when it is very similar to a company name and starts with the same letter. That is strict on
+purpose, because a right figure of the wrong company is worse than no answer. A missing first letter, two swapped letters or a name cut short
+therefore found no company, and the reply did not say which one could be meant.
+**Fix.** When no listed company is named, the reply asks "Did you mean" and offers the question with each listed name that looks like one of its
+words, up to three (`suggest_companies` in `rag/normalize.py`). The visitor chooses, and nothing is filled in. MCP clients get the same list.
+**Effect.** For each listed company, every single letter was dropped, every two neighbouring letters were swapped, and long names were cut by two
+letters: 449 misspellings. 265 of them were not corrected before; for 264 of these the right company is now offered first. Of 90 other large
+companies, only "Morgan" got an offer (JPMorgan).
+**Tests.** `test_normalize.py` and `test_service.py`: misspelt names are offered; other companies and ordinary words are not.
+
 ## 2026-12-25 · Three faults found by hand on staging, just before a release
 
 **Symptom.** Three questions asked on staging. (1) "What was Boeing's net income in 2022?" was declined, although the live version answered it.
