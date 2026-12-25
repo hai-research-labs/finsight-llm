@@ -116,7 +116,7 @@ def test_questions_cover_the_filing_year_and_the_year_before() -> None:
 def test_grid_changes_one_setting_at_a_time() -> None:
     assert DEFAULT_GRID[0] == BASELINE
     base = BASELINE.__dict__
-    for cfg in [c for c in DEFAULT_GRID[1:] if not c.name.startswith("combo-")]:
+    for cfg in DEFAULT_GRID[1:]:
         changed = {k for k, v in cfg.__dict__.items() if k != "name" and base[k] != v}
         assert len(changed) == 1 or changed == {"mode", "dense_weight"}, cfg.name
     assert [c.name for c in config_by_name(["words-150"])] == ["words-150"]
@@ -169,12 +169,3 @@ def test_run_config_finds_the_answer_for_each_variant() -> None:
     assert all("revene" not in str(r["question"]) for r in fixed)
     summary = summarize_rows([r for r in rows if r["variant"] == "plain"])
     assert summary["recall@8"] == 1.0
-
-
-def test_statement_words_name_the_statement() -> None:
-    from finsight.rag.query import expand_keywords_statements
-
-    assert "statements of operations" in expand_keywords_statements("costco net income 2023")
-    assert "balance sheets" in expand_keywords_statements("costco total assets 2023")
-    plain = "Using the income statement, how much revenue did Costco report?"
-    assert "statements of operations income\n" not in expand_keywords_statements(plain)

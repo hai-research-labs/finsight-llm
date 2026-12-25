@@ -5,6 +5,7 @@ from finsight.data.sft_v2 import COMPUTED, METRICS
 from finsight.normalize import clarify_margin
 from finsight.rag.retriever import detect_tickers, detect_year
 from finsight.wording import (
+    ALL_WORDINGS,
     ITEMS,
     NAMES,
     WORDINGS,
@@ -41,7 +42,9 @@ def test_one_fact_in_every_wording() -> None:
 def test_every_item_is_known_and_its_wordings_differ() -> None:
     for key in ITEMS:
         assert key in METRICS or key in COMPUTED
-        assert len({question(Fact("KO", 2025, key, 1.0), w) for w in WORDINGS}) == len(WORDINGS)
+        assert len({question(Fact("KO", 2025, key, 1.0), w) for w in ALL_WORDINGS}) == len(
+            ALL_WORDINGS
+        )
 
 
 def test_no_question_is_ambiguous() -> None:

@@ -54,33 +54,17 @@ _NUMERIC = re.compile(
     r"balance sheet|financial position|cash flow|income statement"
     r"|statements? of (income|operations)"
     r"|ratio|margin|capex|capital expenditure|turnover|cogs|working capital|\bdpo\b|\bdio\b"
-    r"|ebitda|revenue|inventor|receivable|assets|liabilit",
+    r"|ebitda|revenue|inventor|receivable|assets|liabilit"
+    r"|income|profit|earnings|\bsales\b|\bcash\b|dividend|expense|research and development"
+    r"|\bdebt\b|equity|\beps\b|per share|capital",
     re.IGNORECASE,
 )
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
-def expand_keywords(question: str) -> str:
-    """The question plus statement vocabulary for the terms it uses (keyword search only)."""
-    extra = [words for pattern, words in GLOSSARY.items() if re.search(pattern, question, re.I)]
-    return " ".join([question, *extra])
-
-
-# Candidate wider list (scripts/eval_search.py config "wide-figure-words"): the line
-# items of the held-out questions, so "costco net income 2023" gets the table boost
-# that "Using the income statement, ..." gets today.
-_NUMERIC_WIDE = re.compile(
-    _NUMERIC.pattern
-    + r"|income|profit|earnings|\bsales\b|\bcash\b|dividend|expense|research and development"
-    r"|\bdebt\b|equity|\beps\b|per share|capital",
-    re.IGNORECASE,
-)
-
-
-# Candidate (scripts/eval_search.py config "statement-words"): name the statement a
-# line item is printed in, so "costco net income 2023" finds the income statement
-# as "Using the income statement, ..." does.
+# The statement a line item is printed in, so "costco net income 2023" finds the income
+# statement as "Using the income statement, ..." does.
 _STATEMENT_OF: tuple[tuple[str, str], ...] = (
     (
         r"revenue|net sales|\bsales\b|income|profit|earnings|expense|research and development"
@@ -102,22 +86,64 @@ _NAMES_STATEMENT = re.compile(
 )
 
 
-def expand_keywords_statements(question: str) -> str:
-    """expand_keywords, plus the statement's title for each line item named, unless
-    the question already names a statement."""
-    out = expand_keywords(question)
-    if _NAMES_STATEMENT.search(question):
-        return out
-    extra = [title for pattern, title in _STATEMENT_OF if re.search(pattern, question, re.I)]
-    return " ".join([out, *extra])
+# Everyday ways to ask for a line item -> the report's own words for it, and the
+# statement it is printed in. People write "how much did nike spend on equipment",
+# while the report says "purchases of property, plant and equipment".
+_CASH_FLOW_WORDS = r"operations|operating|operates?|generat\w*|flows?|business"
+_EVERYDAY: tuple[tuple[str, str, str], ...] = (
+    (
+        r"operating profit|earn\w* from (?:its |their )?operations",
+        "operating income total net sales revenue",
+        "consolidated statements of operations income",
+    ),
+    (
+        r"\bsales\b|\b(?:sell|sold)\b",
+        "total net revenue net sales",
+        "consolidated statements of operations income",
+    ),
+    (
+        r"\br ?& ?d\b|\bresearch\b|developing (?:new )?products",
+        "research and development",
+        "consolidated statements of operations income",
+    ),
+    (
+        rf"\bcash\b.*\b(?:{_CASH_FLOW_WORDS})\b",
+        "net cash provided by operating activities",
+        "consolidated statements of cash flows",
+    ),
+    (
+        rf"\bcash\b(?!.*\b(?:{_CASH_FLOW_WORDS}|dividends?|paid)\b)",
+        "cash and cash equivalents",
+        "consolidated balance sheets",
+    ),
+    (
+        r"\b(?:how much|amount|spen[dt]|spending)\b"
+        r".*\b(?:property|equipment|buildings|factories)\b",
+        "purchases of property plant and equipment capital expenditures",
+        "consolidated statements of cash flows",
+    ),
+    (r"\bassets\b", "total assets", "consolidated balance sheets"),
+)
+
+
+def expand_keywords(question: str) -> str:
+    """The question for the keyword search, plus the report's words for what it asks:
+    statement vocabulary for each finance term, the title of the statement each line item
+    is printed in (unless the question names one), and the words for everyday phrases."""
+    extra = [words for pattern, words in GLOSSARY.items() if re.search(pattern, question, re.I)]
+    if not _NAMES_STATEMENT.search(question):
+        extra += [title for pattern, title in _STATEMENT_OF if re.search(pattern, question, re.I)]
+    for pattern, words, statement in _EVERYDAY:
+        if re.search(pattern, question, re.I):
+            extra += [words, statement]
+    return " ".join([question, *extra])
 
 
 def wants_figures(question: str) -> bool:
-    return bool(_NUMERIC.search(question))
-
-
-def wants_figures_wide(question: str) -> bool:
-    return bool(_NUMERIC_WIDE.search(question))
+    """The answer is a figure from the statements, so passages with tables come first."""
+    return bool(_NUMERIC.search(question)) or any(
+        re.search(pattern, question, re.I) for pattern, _, _ in _EVERYDAY
+    )
 
 
 def numeric_density(text: str) -> float:

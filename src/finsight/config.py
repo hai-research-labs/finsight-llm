@@ -83,13 +83,6 @@ class Settings(BaseSettings):
     qdrant_collection: str = "filings"
     retrieval_k: int = 4
     min_similarity: float = 0.5
-    # How questions that ask for figures are searched (finsight.rag.retriever.apply_profile).
-    # "v2" (2026-12-23 search-quality harness, docs/engineering-log.md): keyword search
-    # alone, a wider list of figure words, and the statement's title added to the
-    # keywords: answer-bearing recall@4 54.9% -> 63.4% (formal wording) and
-    # 39.8% -> 64.3% (casual wording) on 1,420 held-out questions, same passage length.
-    # "v1": equal fusion of keyword and meaning-based search, as before.
-    search_profile: Literal["v1", "v2"] = "v2"
     # Cross-encoder reranking of the hybrid search (None = off), e.g.
     # "Xenova/ms-marco-MiniLM-L-6-v2" or "BAAI/bge-reranker-base".
     rerank_model: str | None = None

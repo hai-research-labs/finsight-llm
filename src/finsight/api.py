@@ -66,7 +66,7 @@ def build_retriever(settings: Settings) -> Retriever:
         return NoRetriever()
     from finsight.rag.index import FastEmbedder, HybridIndex
     from finsight.rag.live import CompositeIndex
-    from finsight.rag.retriever import LibraryRetriever, apply_profile, make_reranker
+    from finsight.rag.retriever import LibraryRetriever, make_reranker
 
     index: CompositeIndex | QdrantIndex
     if settings.qdrant_url:
@@ -89,7 +89,7 @@ def build_retriever(settings: Settings) -> Retriever:
     reranker = make_reranker(settings.rerank_model)
     if reranker:
         log.info("reranker: %s over %d candidates", reranker.name, settings.rerank_candidates)
-    retriever = LibraryRetriever(
+    return LibraryRetriever(
         index,  # type: ignore[arg-type]
         k=settings.retrieval_k,
         min_similarity=settings.min_similarity,
@@ -97,7 +97,6 @@ def build_retriever(settings: Settings) -> Retriever:
         candidates=settings.rerank_candidates,
         rerank_mode=settings.rerank_mode,
     )
-    return apply_profile(retriever, settings.search_profile)
 
 
 # def build_retriever(settings: Settings) -> Retriever:

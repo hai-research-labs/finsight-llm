@@ -11,7 +11,8 @@
 
 The first run takes the reported values from the SEC and saves the facts to
 data/eval/wording/facts.json. Later runs ask about the same facts, so two runs can be
-compared; --rebuild makes a new set.
+compared; --rebuild makes a new set. "--wordings everyday2" asks in everyday phrases that
+the search vocabulary was not written for.
 
 Writes data/eval/<run>/predictions.jsonl and summary.json, and prints a table.
 """
@@ -32,6 +33,7 @@ from finsight.data.sft_v2 import select_facts
 from finsight.paths import DATA_DIR
 from finsight.rag.edgar import EdgarClient, EdgarError
 from finsight.wording import (
+    ALL_WORDINGS,
     WORDINGS,
     Fact,
     filings_to_test,
@@ -68,6 +70,7 @@ def main() -> None:
     parser.add_argument("--per-company", type=int, default=3)
     parser.add_argument("--limit", type=int, default=None, help="first N facts only")
     parser.add_argument("--rebuild", action="store_true", help="make a new set of facts")
+    parser.add_argument("--wordings", nargs="+", choices=ALL_WORDINGS, default=WORDINGS)
     args = parser.parse_args()
 
     out_dir = DATA_DIR / "eval" / args.run_name
@@ -81,12 +84,12 @@ def main() -> None:
             FACTS_FILE.parent.mkdir(parents=True, exist_ok=True)
             FACTS_FILE.write_text(json.dumps([asdict(f) for f in facts], indent=1), "utf-8")
         facts = load_facts(FACTS_FILE)[: args.limit]
-        print(f"{len(facts)} facts x {len(WORDINGS)} wordings, model {health['model']}")
+        print(f"{len(facts)} facts x {len(args.wordings)} wordings, model {health['model']}")
 
         out_dir.mkdir(parents=True, exist_ok=True)
         with (out_dir / "predictions.jsonl").open("w", encoding="utf-8") as f:
             for i, fact in enumerate(facts, start=1):
-                for wording in WORDINGS:
+                for wording in args.wordings:
                     text = question(fact, wording)
                     resp = app.post("/ask", json={"question": text})
                     if resp.status_code != 200:

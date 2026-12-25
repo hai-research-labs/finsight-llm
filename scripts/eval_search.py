@@ -19,6 +19,8 @@ Baseline question variants (robustness):
     casual      "applied materials total revenue 2024"
     typo        the casual wording with the line item misspelt ("total revene")
     typo_fixed  the typo question after finsight.normalize spelling correction
+    everyday    plain words ("how much cash did applied materials generate ...")
+    everyday2   other plain words, which the search vocabulary was not written for
 
 Writes data/eval/search/<run>/rows.jsonl and summary.json, and prints a table.
 """
@@ -127,10 +129,8 @@ def main() -> None:
     all_rows: list[dict[str, object]] = []
     for cfg in configs:
         start = time.perf_counter()
-        # The wording variants for the baseline, and for configs aimed at wording.
-        wording = cfg.name == BASELINE.name or cfg.wide_figure_words or cfg.statement_words
-        wording = wording or cfg.name.startswith("combo-")
-        variants = VARIANTS if wording else ("plain",)
+        # The wording variants are asked in the baseline only.
+        variants = VARIANTS if cfg.name == BASELINE.name else ("plain",)
         rows = run_config(cfg, filings, questions, embedder, variants)
         all_rows += rows
         print(f"{cfg.name}: {time.perf_counter() - start:.0f} s")
@@ -182,9 +182,10 @@ def main() -> None:
                 key=lambda r: str(r["id"]),
             )  # fmt: skip
             entry = dict(summarize_rows(rows))
+            asked = {r["id"] for r in rows}  # the everyday variants cover fewer items
             if not (cfg_name == BASELINE.name and variant == "plain"):
                 entry["vs_baseline_plain"] = compare(
-                    [r["rank"] for r in base],  # type: ignore[misc]
+                    [r["rank"] for r in base if r["id"] in asked],  # type: ignore[misc]
                     [r["rank"] for r in rows],  # type: ignore[misc]
                     args.k,
                 )

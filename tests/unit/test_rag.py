@@ -9,10 +9,10 @@ import numpy as np
 import pytest
 
 from finsight.rag.edgar import EdgarClient, EdgarError
-from finsight.rag.index import Chunk, Hit, HybridIndex, Vector, tokenize
+from finsight.rag.index import Chunk, HybridIndex, Vector, tokenize
 from finsight.rag.parse import chunk_text, html_to_text, split_sections
 from finsight.rag.query import expand_keywords, wants_figures
-from finsight.rag.retriever import LibraryRetriever, detect_tickers, detect_year
+from finsight.rag.retriever import LibraryRetriever, detect_tickers, detect_year, without_names
 from finsight.schemas import Filters
 
 # --------------------------------------------------------------------------- #
@@ -314,7 +314,9 @@ def test_expand_keywords_and_wants_figures() -> None:
     assert "purchases of property plant and equipment" in expand_keywords("FY2018 capex?")
     assert expand_keywords("Who is the CEO?") == "Who is the CEO?"
     # Plain-English "profit" finds the statement line "net income"; gross profit does not.
-    assert expand_keywords("What was Walmart's profit in 2026?").endswith("net income")
+    assert expand_keywords("What was Walmart's profit in 2026?").startswith(
+        "What was Walmart's profit in 2026? net income"
+    )
     assert "net income" not in expand_keywords("What was the gross profit?")
     assert wants_figures("What is the quick ratio?")
     assert not wants_figures("Who are Boeing's primary customers?")
@@ -435,39 +437,109 @@ def test_three_letter_tickers_in_any_case_unless_a_word() -> None:
     assert detect_tickers("CAT revenue 2023", companies) == ["CAT"]
 
 
-def test_figure_questions_can_weight_keyword_search_up() -> None:
-    # Dense weight 0: keyword search alone orders the figure question's results.
-    class Spy:
-        def __init__(self) -> None:
-            self.companies = {"AAPL": "Apple Inc."}
-            self.chunks: list[Chunk] = []
-            self.calls: list[dict[str, object]] = []
-
-        def search(self, query: str, **kwargs: object) -> list[Hit]:
-            self.calls.append(kwargs)
-            return []
-
-    spy = Spy()
-    retriever = LibraryRetriever(spy, figure_dense_weight=0.0)  # type: ignore[arg-type]
-    retriever.search("Apple revenue in 2023", None)
-    retriever.search("What are Apple's main risks?", None)
-    assert spy.calls[0].get("dense_weight") == 0.0
-    assert "dense_weight" not in spy.calls[-1]  # descriptive: equal fusion, as before
-
-
 def test_dense_weight_zero_ranks_by_keywords(index: HybridIndex) -> None:
     hits = index.search("Azure cloud revenue grew", k=4, dense_weight=0.0)
     assert hits and all("Azure" in h.chunk.text for h in hits[:2])
 
 
-def test_search_profile_v2_searches_figure_questions_by_keyword(index: HybridIndex) -> None:
-    from finsight.rag.retriever import apply_profile
+COMPANIES = {
+    "COST": "COSTCO WHOLESALE CORP /NEW",
+    "AWK": "American Water Works Company, Inc.",
+    "JNJ": "JOHNSON & JOHNSON",
+    "BBY": "BEST BUY CO INC",
+    "T": "AT&T INC.",
+}
 
-    v2 = apply_profile(LibraryRetriever(index), "v2")
-    assert v2.figure_dense_weight == 0.0
-    assert v2.wants_figures("costco net income 2023")  # the wider figure-word list
-    assert "statements of operations" in v2.expand_keywords("costco net income 2023")
-    v1 = apply_profile(LibraryRetriever(index), "v1")
-    assert v1.figure_dense_weight == 1.0 and not v1.wants_figures("costco net income 2023")
-    with pytest.raises(ValueError):
-        apply_profile(LibraryRetriever(index), "v3")
+
+@pytest.mark.parametrize(
+    ("question", "ticker", "left"),
+    [
+        ("What was Costco's net income in 2021?", "COST", "What was net income in 2021?"),
+        ("costcos cost of sales 2021", "COST", "cost of sales 2021"),  # "cost" is a word here
+        ("COST cost of sales FY21", "COST", "cost of sales FY21"),
+        ("AWK's capex", "AWK", "capex"),
+        ("awk capex", "AWK", "capex"),
+        ("how much did j&j spend on r&d", "JNJ", "how much did spend on r&d"),
+        ("best buy total assets 2023", "BBY", "total assets 2023"),
+        ("T net income 2024", "T", "net income 2024"),
+    ],
+)  # fmt: skip
+def test_the_company_is_found_and_its_name_left_out(question: str, ticker: str, left: str) -> None:
+    assert detect_tickers(question, COMPANIES) == [ticker]
+    assert " ".join(without_names(question, [ticker], COMPANIES).split()) == left
+
+
+def test_a_question_that_is_only_a_name_is_kept() -> None:
+    assert without_names("Costco?", ["COST"], COMPANIES) == "Costco?"
+
+
+@pytest.mark.parametrize(
+    ("question", "words"),
+    [
+        ("how much did it spend on property and equipment", "purchases of property plant"),
+        ("how much cash did it generate from operations", "provided by operating activities"),
+        ("how much cash did it have at the end of 2022", "cash and cash equivalents"),
+        ("how much did it spend on r&d", "research and development"),
+        ("how much did it make in sales", "total net revenue"),
+        ("what was its operating profit", "operating income"),
+    ],
+)
+def test_everyday_phrases_become_the_reports_words(question: str, words: str) -> None:
+    assert words in expand_keywords(question)
+    assert wants_figures(question)
+
+
+def test_the_two_kinds_of_cash_are_kept_apart() -> None:
+    assert "cash equivalents" not in expand_keywords("cash generated by the business")
+    assert "operating activities" not in expand_keywords("cash at year end")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What are the main risk factors?",
+        "Who are the primary customers?",
+        "Describe the legal proceedings",
+        "What factories does it own?",
+    ],
+)
+def test_questions_about_text_do_not_become_figure_questions(question: str) -> None:
+    assert not wants_figures(question)
+    assert expand_keywords(question).strip() == question
+
+
+def test_a_line_item_brings_the_title_of_its_statement() -> None:
+    assert "statements of operations" in expand_keywords("costco net income 2023")
+    assert "balance sheets" in expand_keywords("costco total assets 2023")
+    named = "Using the cash flow statement, how much revenue did Costco report?"
+    assert "statements of operations" not in expand_keywords(named)
+
+
+class SpyIndex:
+    companies = COMPANIES
+
+    def __init__(self) -> None:
+        self.query = ""
+        self.kwargs: dict[str, object] = {}
+
+    def search(self, query: str, **kwargs: object) -> list[object]:
+        self.query, self.kwargs = query, kwargs
+        return []
+
+
+def test_figure_questions_are_searched_by_keyword_alone() -> None:
+    index = SpyIndex()
+    retriever = LibraryRetriever(index)  # type: ignore[arg-type]
+    retriever.search("Costco revenue in 2023", None)
+    assert index.kwargs["dense_weight"] == 0.0
+    retriever.search("What are Costco's main risks?", None)
+    assert "dense_weight" not in index.kwargs  # about text: both rankings count
+
+
+def test_only_the_keyword_search_loses_the_name() -> None:
+    index = SpyIndex()
+    retriever = LibraryRetriever(index)  # type: ignore[arg-type]
+    retriever.search("Costco net income 2021", None)
+    assert "Costco" in index.query  # the meaning-based search still reads the question
+    assert "costco" not in str(index.kwargs["keyword_query"]).lower()
+    assert index.kwargs["tickers"] == ["COST"]

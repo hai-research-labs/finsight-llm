@@ -4,6 +4,68 @@ Problems found while testing the system end to end, what caused them, and how
 they were fixed. Newest first. Each entry links the problem to a test, so the
 same bug cannot come back silently.
 
+## 2026-12-24 · Search without the company's name, and in everyday words
+
+**Baseline of the loose-wording test** (`wording-baseline`: 87 facts in six wordings, RTX 2080, after the fix of the SEC totals below):
+
+| Wording | Right | Wrong | Declined | Right only when formal | Right only in this wording | p |
+|---|---|---|---|---|---|---|
+| formal | 57 | 2 | 28 | | | |
+| short | 60 | 1 | 26 | 5 | 8 | 0.581 |
+| ticker | 70 | 2 | 15 | 8 | 21 | 0.024 |
+| everyday | 34 | 7 | 46 | 28 | 5 | < 0.001 |
+| typo | 54 | 3 | 30 | 12 | 9 | 0.664 |
+| chatty | 56 | 1 | 30 | 9 | 8 | 1.000 |
+
+Of 347 answers shown, 331 are right (95%). The 16 wrong ones: 8 name a neighbouring figure (all cash including restricted cash,
+the stock of equipment instead of the year's spending, Netflix's technology line for research), 7 are ratios with a wrong
+input, and 1 gives sales instead of growth. The main loss is declining: 175 questions, 132 of them because the model found no answer in its passages.
+**Cause.** (1) The search looks only in the filings of the company asked about, but its name was still a search word. It favoured
+the passages that repeat the name (cover page, legal notes). A ticker is rarely printed in the text, so ticker questions did best.
+(2) "How much did it spend on property and equipment" shares few words with "purchases of property, plant and equipment".
+**Fix** (`rag/retriever.py` and `rag/query.py`). The name is left out of the keyword search, and seven everyday phrases add the
+report's own words. In the tables below, v2 is the search before this change and v3 the one after it.
+**Result of the search alone** on the filings of the 42 held-out companies: share of questions whose answer is in the four passages the model reads.
+
+| Wording | Questions | v2 | v3 |
+|---|---|---|---|
+| formal | 1,431 | 64.4% | 71.4% |
+| casual | 1,431 | 64.9% | 81.8% |
+| typo, corrected | 1,431 | 57.7% | 78.2% |
+| everyday | 637 | 36.4% | 87.6% |
+| everyday, second set | 637 | 38.0% | 63.6% |
+
+The everyday words were written with the first set in view. The second set was written after them and not used to change them, so it
+is the fair estimate (run `search-v3`). On Qdrant, the live site's search, 110 questions about 8 companies, keyword search alone, gave
+89% and 89% (formal), 75% and 84% (casual).
+**Result of the whole app**, same 87 facts (run `wording-search`; right / wrong / declined):
+
+| Wording | Before | After | Lost | Gained | p |
+|---|---|---|---|---|---|
+| formal | 57 / 2 / 28 | 67 / 1 / 19 | 4 | 14 | 0.031 |
+| short | 60 / 1 / 26 | 66 / 1 / 20 | 8 | 14 | 0.286 |
+| ticker | 70 / 2 / 15 | 73 / 2 / 12 | 1 | 4 | 0.375 |
+| everyday | 34 / 7 / 46 | 52 / 11 / 24 | 3 | 21 | < 0.001 |
+| typo | 54 / 3 / 30 | 58 / 0 / 29 | 4 | 8 | 0.388 |
+| chatty | 56 / 1 / 30 | 55 / 1 / 31 | 5 | 4 | 1.000 |
+| everyday, second set | 20 / 12 / 55 | 25 / 11 / 51 | 6 | 11 | 0.332 |
+
+In the six wordings together, 371 of 522 are right (331 before) and 371 of 387 shown answers are right (96%, before 95%). The 16 wrong ones did not
+go down: with more passages found, everyday questions now get wrong answers where they were declined. Seven of the 11 give the stock of
+equipment for the year's spending or cash including restricted cash; three divide sales by profit instead of profit by sales.
+**FinanceBench went the other way** (run `rag-search-v3`, 51 number questions): 21 correct (24 before), 25 shown, 19 of them scored correct (27 and 22
+before). Three questions were lost and none gained (p = 0.25). In all three the passage with the figure is a statement page or a table that
+prints the company's name, which used to help. Of the 61 descriptive questions 22 are shown (14 before); they have not been judged yet.
+**Tried for the three lost questions, not adopted.** Keeping a quarter, half or all of the name's weight, or merging the rankings
+with and without it. Keeping it whole finds the right page for 3 more of the 51 FinanceBench questions, but costs 32 of 1,431 formal
+(101 lost, 69 gained, p = 0.017) and 158 casual held-out questions. The parts in between trade one for the other. The larger test
+decides, and FinanceBench's drop is reported as it is.
+**A trap in the measurement.** The first runs after the change gave exactly the old answers. The terminal still had
+`FINSIGHT_SEARCH_PROFILE=v2` from an earlier comparison, so the old search was tested again. Identical results in all 634 answers gave
+it away. A switch between old and new code is a second version to maintain; it is now gone.
+**Tried and dropped.** Weighting repeated query words in Qdrant as the in-memory search does: no gain on the same 110 questions.
+**Tests.** `test_rag.py`.
+
 ## 2026-12-24 · Wrong totals in the multi-year SEC tables
 
 **Symptom.** The loose-wording test marked every General Mills margin wrong. The answers were right; the expected values were
@@ -22,6 +84,8 @@ without an answer and the 1,420 search questions keep their results. The cross-c
 `rag-margin`, again declines 5 of 10 wrong answers and no correct one (23 of 28 shown are right). It used to accept General Mills' joint
 venture sales as revenue and to reject American Express's correct revenue. Among the training companies only Caterpillar's cost of
 sales was wrong. No training answer used it; one training example, its inventory turnover, may have been a refusal because of it.
+**Limit.** A part is passed over only if the total is in the same report under a listed tag. If the total's tag is missing from the
+list, the part is still shown as the total. Items added later need the same check.
 **Tests.** `test_sec_items.py`: each case above, and that the three readers agree.
 
 ## 2026-12-24 · Results after the library rebuild

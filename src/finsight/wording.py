@@ -21,11 +21,13 @@ from typing import Any, Literal
 from finsight.data.companies import FINANCEBENCH_TICKERS, TRAIN_TICKERS
 from finsight.data.sft_v2 import COMPUTED, METRICS, Facts
 from finsight.evaluation import mcnemar_p
-from finsight.search_eval import label_of, misspell
+from finsight.search_eval import EVERYDAY, EVERYDAY_UNSEEN, label_of, misspell
 from finsight.units import SCALES
 
-Wording = Literal["formal", "short", "ticker", "everyday", "typo", "chatty"]
+Wording = Literal["formal", "short", "ticker", "everyday", "typo", "chatty", "everyday2"]
 WORDINGS: tuple[Wording, ...] = ("formal", "short", "ticker", "everyday", "typo", "chatty")
+# Everyday phrases the search vocabulary was not written for; asked only on request.
+ALL_WORDINGS: tuple[Wording, ...] = (*WORDINGS, "everyday2")
 Outcome = Literal["right", "wrong", "declined"]
 
 # Company names as written in a report, and the shorter ones people type.
@@ -35,20 +37,6 @@ NICKNAMES: dict[str, str] = {
     "MGM": "mgm", "PEP": "pepsi", "ULTA": "ulta",
 }  # fmt: skip
 
-# The item in plain words, without the report's own term where people avoid it.
-EVERYDAY: dict[str, str] = {
-    "revenue": "how much did {c} make in sales in {y}",
-    "net_income": "how much profit did {c} make in {y} after all costs and taxes",
-    "operating_income": "what was {c}s operating profit in {y}",
-    "operating_cash_flow": "how much cash did {c} generate from operations in {y}",
-    "capex": "how much did {c} spend on property and equipment in {y}",
-    "rnd": "how much did {c} spend on r&d in {y}",
-    "cash": "how much cash did {c} have at the end of {y}",
-    "total_assets": "what were all of {c}s assets worth at the end of {y}",
-    "operating_margin": "what percent of sales did {c} keep as operating profit in {y}",
-    "net_margin": "what percent of sales did {c} keep as net profit in {y}",
-    "revenue_growth": "by what percent did {c}s sales grow or shrink in {y}",
-}
 ITEMS: tuple[str, ...] = tuple(EVERYDAY)
 
 
@@ -82,6 +70,8 @@ def question(fact: Fact, wording: Wording) -> str:
             return f"{fact.ticker} {label} FY{year % 100:02d}"
         case "everyday":
             return EVERYDAY[fact.key].format(c=nickname, y=year)
+        case "everyday2":
+            return EVERYDAY_UNSEEN[fact.key].format(c=nickname, y=year)
         case "typo":
             longest = max(re.findall(r"[a-z]+", label), key=len)
             return f"what was {name.lower()}s {label.replace(longest, misspell(longest), 1)} {year}"

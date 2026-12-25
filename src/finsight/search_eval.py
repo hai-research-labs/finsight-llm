@@ -42,8 +42,40 @@ from finsight.rag.index import Chunk, Embedder, Hit, HybridIndex, Vector, tokeni
 from finsight.rag.parse import chunk_text, split_sections
 
 SearchMode = Literal["hybrid", "dense", "bm25", "weighted"]
-Variant = Literal["plain", "casual", "typo", "typo_fixed"]
-VARIANTS: tuple[Variant, ...] = ("plain", "casual", "typo", "typo_fixed")
+Variant = Literal["plain", "casual", "typo", "typo_fixed", "everyday", "everyday2"]
+VARIANTS: tuple[Variant, ...] = (
+    "plain", "casual", "typo", "typo_fixed", "everyday", "everyday2",
+)  # fmt: skip
+
+# The item in plain words, without the report's own term where people avoid it.
+EVERYDAY: dict[str, str] = {
+    "revenue": "how much did {c} make in sales in {y}",
+    "net_income": "how much profit did {c} make in {y} after all costs and taxes",
+    "operating_income": "what was {c}s operating profit in {y}",
+    "operating_cash_flow": "how much cash did {c} generate from operations in {y}",
+    "capex": "how much did {c} spend on property and equipment in {y}",
+    "rnd": "how much did {c} spend on r&d in {y}",
+    "cash": "how much cash did {c} have at the end of {y}",
+    "total_assets": "what were all of {c}s assets worth at the end of {y}",
+    "operating_margin": "what percent of sales did {c} keep as operating profit in {y}",
+    "net_margin": "what percent of sales did {c} keep as net profit in {y}",
+    "revenue_growth": "by what percent did {c}s sales grow or shrink in {y}",
+}
+# A second set, written after the search vocabulary (rag.query) was fixed, to see how it
+# does on phrases it was not written for. Do not tune the vocabulary on these.
+EVERYDAY_UNSEEN: dict[str, str] = {
+    "revenue": "how big were {c}s takings in {y}",
+    "net_income": "did {c} make money in {y} and how much",
+    "operating_income": "{c} profit before interest and tax {y}",
+    "operating_cash_flow": "how much cash did day to day trading bring {c} in {y}",
+    "capex": "{c} capital spending {y}",
+    "rnd": "how big was {c}s research budget in {y}",
+    "cash": "{c} cash balance {y}",
+    "total_assets": "how large was {c}s balance sheet in {y}",
+    "operating_margin": "how profitable were {c}s operations in {y}",
+    "net_margin": "how many cents of profit did {c} make per dollar of sales in {y}",
+    "revenue_growth": "did {c}s sales go up in {y} and by how much",
+}
 
 
 @dataclass(frozen=True)
@@ -57,9 +89,7 @@ class SearchConfig:
     mode: SearchMode = "hybrid"
     table_boost: float = 2.0
     dense_weight: float = 1.0  # "weighted" mode: weight of the dense ranking in the fusion
-    wide_figure_words: bool = False  # table boost for more line items (rag.query)
-    statement_words: bool = False  # add the statement's title to keyword search (rag.query)
-    figure_dense_weight: float = 1.0  # production setting: dense weight for figure questions
+    figure_dense_weight: float = 0.0  # weight of the dense ranking for figure questions
 
     @property
     def chunking(self) -> tuple[int, int, bool]:
@@ -84,33 +114,7 @@ DEFAULT_GRID: tuple[SearchConfig, ...] = (
     replace(BASELINE, name="no-table-boost", table_boost=0.0),
     replace(BASELINE, name="dense-weight-0.5", mode="weighted", dense_weight=0.5),
     replace(BASELINE, name="dense-weight-0.25", mode="weighted", dense_weight=0.25),
-    replace(BASELINE, name="wide-figure-words", wide_figure_words=True),
-    replace(BASELINE, name="statement-words", statement_words=True),
-    # Combinations ("combo-"): keyword search alone for figure questions (production
-    # setting figure_dense_weight=0) with the wider figure-word list, so that casual
-    # questions count as figure questions too, then each other candidate on top.
-    replace(BASELINE, name="combo-keyword", figure_dense_weight=0.0, wide_figure_words=True),
-    replace(
-        BASELINE,
-        name="combo-keyword-statement",
-        figure_dense_weight=0.0,
-        wide_figure_words=True,
-        statement_words=True,
-    ),
-    replace(
-        BASELINE,
-        name="combo-keyword-450",
-        figure_dense_weight=0.0,
-        wide_figure_words=True,
-        max_words=450,
-    ),
-    replace(
-        BASELINE,
-        name="combo-keyword-no-split",
-        figure_dense_weight=0.0,
-        wide_figure_words=True,
-        table_headers=False,
-    ),
+    replace(BASELINE, name="figures-hybrid", figure_dense_weight=1.0),
 )
 
 
@@ -163,7 +167,7 @@ class ModeIndex(HybridIndex):
         if self.mode == "weighted":
             dense_weight = self.dense_weight
         if self.mode == "dense":
-            keyword_query = "\u0000"  # no token: BM25 ranks nothing, dense order stays
+            keyword_query, dense_weight = "\u0000", 1.0  # no token: BM25 ranks nothing
         hits = super().search(
             query, 2 * candidates if self.mode == "bm25" else k, tickers, year,
             candidates, rrf_k, keyword_query, table_boost, dense_weight,
@@ -210,6 +214,9 @@ def question_for(variant: Variant, company: str, key: str, year: int) -> str:
         return heldout_question(company, key, year)
     if variant == "casual":
         return casual_question(company, key, year)
+    if variant in ("everyday", "everyday2"):
+        phrases = EVERYDAY if variant == "everyday" else EVERYDAY_UNSEEN
+        return phrases[key].format(c=company.lower(), y=year)
     return typo_question(company, key, year)  # "typo_fixed" is corrected by the caller
 
 
@@ -330,7 +337,11 @@ def run_config(
 ) -> list[dict[str, object]]:
     """Search every question under `cfg`; one result row per question and variant."""
     from finsight.normalize import correct_spelling, name_words
-    from finsight.rag.retriever import LibraryRetriever, detect_tickers, name_variants
+    from finsight.rag.retriever import (
+        LibraryRetriever,
+        detect_tickers,
+        name_variants,
+    )
 
     chunks = [
         c for f in filings for c in filing_passages(f.ticker, f.company, f.fiscal_year, f.text, cfg)
@@ -342,14 +353,6 @@ def run_config(
     retriever = LibraryRetriever(
         index, k=max_k, table_boost=cfg.table_boost, figure_dense_weight=cfg.figure_dense_weight
     )
-    if cfg.statement_words:
-        from finsight.rag.query import expand_keywords_statements
-
-        retriever.expand_keywords = expand_keywords_statements
-    if cfg.wide_figure_words:
-        from finsight.rag.query import wants_figures_wide
-
-        retriever.wants_figures = wants_figures_wide
     companies = index.companies
     keep = name_words([*companies, *companies.values()])
     names = [v for t, c in companies.items() for v in name_variants(t, c) if " " not in v]
@@ -361,6 +364,8 @@ def run_config(
     for q in questions:
         in_filing = findable(by_ticker.get(q.ticker, []), q.item)
         for variant in variants:
+            if variant.startswith("everyday") and q.key not in EVERYDAY:
+                continue
             base_variant: Variant = "typo" if variant == "typo_fixed" else variant
             text = question_for(base_variant, q.company, q.key, q.year)
             if variant == "typo_fixed":
