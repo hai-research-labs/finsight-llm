@@ -84,6 +84,9 @@ def test_reads_other_forms(question: str, key: str, year: int | None) -> None:
         "In Europe, what was Netflix's revenue in 2023?",
         "What was Netflix's revenue (in Europe) in 2023?",
         "Consider only its streaming business. What was Netflix's revenue in 2023?",
+        "Considering US operations, what was Netflix's revenue in 2023?",
+        "Not considering licensing, what was Netflix's revenue in 2023?",
+        "US only. What was Netflix's revenue in 2023?",
     ],
 )
 def test_anything_uncertain_is_not_read(question: str) -> None:

@@ -9,6 +9,38 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Ratios are calculated from SEC data
+
+**Problem.** A ratio such as inventory turnover needs three figures from two statements. The search missed one of them, or the model took one from the
+wrong row or year, although companies file most of these figures as data ([#91](https://github.com/hai-research-labs/finwren/issues/91)).
+**Change.** `sec/formulas.py` reads which formula a question asks for, and `sec/ratios.py` computes it from the filed figures, without the model. It
+covers 22 named ratios, growth, averages and yearly growth rates (CAGR), sums and quotients of standard items, and a ratio over several years as a table.
+A definition in the question is followed as written. The page shows the inputs, the formula and the 10-Ks.
+**Strict reading.** Every word must be an item, an operator or empty of meaning. Otherwise the report is read as before. "Average inventory in 2022" (over
+which years?) and "footwear gross margin" get no formula. A missing input gives no result, and growth from a loss is not calculated.
+**Results of the calculation alone** (not of the whole system, which is still to be run):
+
+| Questions | Read as a formula | Right |
+|---|---|---|
+| FinanceBench, 33 that need a calculation | 33 | 33 |
+| Held-out test, 356 that need a calculation | 356 | 356 |
+| Wording test, 125 ratio questions without typing errors | 125 | 125 |
+| 36 new questions about held-out companies, freely worded | 18 | no wrong reading found |
+
+The first row proves little: these questions were read while the code was written. The reference answers of rows two and three come from the same SEC data,
+so they test the reading of the question, not the data. For the data, about 780 inputs of 42 companies the code was not written with were looked up in the
+text of their 10-Ks. All but one are there; the exception (Nucor's income tax) is missing from our extracted text.
+**Found by a second review, before release.** (1) Growth of a difference lacked brackets, so free cash flow growth came out as billions of percent. The
+first tests compared which figures a formula needs, not its value. (2) A word in brackets, as in "gross margin (China)", was dropped, and words such as
+"us" and "not" were allowed around the question, so the whole company's figure was given. Only known abbreviations and whole phrases are allowed now.
+(3) A 10-K can hold a balance of another day; only balances of the day the fiscal year ends are used. (4) A payout or tax rate on a loss gives no result.
+(5) "For the year ended January 1, 2023" is fiscal 2022 at Johnson & Johnson and was read as fiscal 2023. The date is now kept and compared with the
+filed periods. (6) "Gross margin in dollars" asks for the gross profit and no longer gets a percentage.
+(7) "2022-12-31" was read as 2022 minus 12 minus 31. A number that is left in the question now means that there is no formula.
+**Found on the way.** Nike files its inventory only as finished goods, and General Mills only its receivables as a whole; both are now read. On a phone, the
+table over several years was wider than the screen.
+**Tests.** `test_formulas.py`, `test_ratios.py`, and nine questions in `scripts/user_tests.py`.
+
 ## 2026-12-25 · Two gaps in the held-out test
 
 **Found by.** An outside review of the training pipeline, confirmed in the code and in the saved answers.

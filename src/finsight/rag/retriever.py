@@ -37,7 +37,7 @@ ALIASES: dict[str, tuple[str, ...]] = {
 _GENERIC_FIRST = {"american", "general", "united", "international", "national", "first", "best"}
 
 
-def _short_name(company: str) -> str:
+def short_name(company: str) -> str:
     """'APPLE INC.' -> 'apple', 'CORNING INC /NY' -> 'corning', 'AMAZON COM INC' -> 'amazon'."""
     name = company.lower().replace(",", " ")
     name = re.sub(r"\s*/\w+/?$", "", name).strip()  # EDGAR state suffixes: "/NY", "/NEW"
@@ -50,7 +50,7 @@ def _short_name(company: str) -> str:
 
 
 def name_variants(ticker: str, company: str) -> list[str]:
-    name = _short_name(company)
+    name = short_name(company)
     variants = [name] if name else []
     first = name.split()[0] if name else ""
     if " " in name and len(first) >= 5 and first not in _GENERIC_FIRST:

@@ -58,6 +58,11 @@ def main() -> None:
     parser.add_argument("--all-doc-types", action="store_true", help="include 10-Q, 8-K, ...")
     parser.add_argument("--mode", choices=["oracle", "rag"], default="oracle")
     parser.add_argument(
+        "--sec-answers",
+        action="store_true",
+        help="as on the site: answer ratios and ranges of years from SEC data, and cross-check",
+    )
+    parser.add_argument(
         "--xbrl-check",
         action="store_true",
         help="cross-check answers against SEC XBRL data (needs FINSIGHT_SEC_EDGAR_USER_AGENT)",
@@ -76,12 +81,13 @@ def main() -> None:
         enforce_output_checks=False,
         answer_format=settings.answer_format,
     )
-    if args.xbrl_check:
+    if args.xbrl_check or args.sec_answers:
         service.series = build_series(settings, retriever)
         if service.series is None:
-            raise SystemExit("--xbrl-check needs FINSIGHT_SEC_EDGAR_USER_AGENT with an email.")
+            raise SystemExit("SEC data needs FINSIGHT_SEC_EDGAR_USER_AGENT with an email.")
         service.xbrl_check = True
-        service.series_answers = False  # measure the cross-check alone
+        # Off: measure the cross-check alone.
+        service.series_answers = args.sec_answers
     run_name = args.run_name or f"{args.mode}-{settings.backend}-{time.strftime('%Y%m%d-%H%M')}"
     out_dir = DATA_DIR / "eval" / run_name
     out_dir.mkdir(parents=True, exist_ok=True)

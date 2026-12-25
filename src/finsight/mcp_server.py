@@ -75,6 +75,8 @@ def ask_10k(question: str, ticker: str | None = None, year: int | None = None) -
     the SEC), "in_source" (each figure is in its cited passage, but the result was not
     compared with SEC data; say so when you repeat it) or "withheld" (it failed a check).
     If the filings do not support an answer, `refused` is true and `reason` says why.
+    A ratio of standard items is computed from SEC data: `calculation` then holds the inputs,
+    the formula and, in `filings`, the 10-Ks they come from, and there are no citations.
     With `from_sec` true, `answer` still gives the value the company filed with the SEC.
     """
     return get_service().answer(AskRequest(question=question, filters=_filters(ticker, year)))

@@ -33,7 +33,7 @@ from finsight.evals.heldout import gold_text, heldout_question, question_kind
 from finsight.paths import DATA_DIR, PROCESSED_DIR
 from finsight.prompts import REFUSAL
 from finsight.rag.index import FastEmbedder, HybridIndex
-from finsight.rag.retriever import LibraryRetriever, _short_name
+from finsight.rag.retriever import LibraryRetriever, short_name
 from finsight.schemas import Filters
 from finsight.sec.edgar import EdgarClient
 from finsight.sec.facts import select_facts
@@ -66,7 +66,7 @@ def build(
     partial: list[dict[str, Any]] = []
     for ticker, f in filings.items():
         facts = select_facts(load_facts(WORK_DIR, ticker), f["accession"])
-        company = _short_name(f["company"]).rstrip(" &").title()
+        company = short_name(f["company"]).rstrip(" &").title()
         fy = int(f["fiscal_year"])
         rows = []
         for year in (fy, fy - 1):

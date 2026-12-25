@@ -51,6 +51,18 @@ RESEARCH: Tags = (
     ),
 )
 COST_OF_SALES: Tags = (("CostOfGoodsAndServicesSold", "CostOfRevenue", "CostOfGoodsSold"),)
+DEPRECIATION: Tags = (
+    (
+        "DepreciationDepletionAndAmortization",
+        "DepreciationAndAmortization",
+        "DepreciationAmortizationAndAccretionNet",
+    ),
+)
+# Nike files its inventory only as finished goods, General Mills only all its receivables.
+INVENTORY: Tags = (("InventoryNet",), ("InventoryFinishedGoodsNetOfReserves",))
+RECEIVABLES: Tags = (("AccountsReceivableNetCurrent",), ("ReceivablesNetCurrent",))
+# Where a tag means more than the item's usual name says.
+OTHER_NAMES = {"ReceivablesNetCurrent": "total receivables"}
 CAPEX: Tags = (("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"),)
 DIVIDENDS: Tags = (
     ("PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends"),
@@ -68,6 +80,7 @@ class Reported:
     period_end: str
     filed: str
     accession: str
+    tag: str
     # `value` and the item's other amounts of similar size, such as net sales beside a
     # total that includes membership fees. An answer may state either.
     accepted: tuple[float, ...]
@@ -79,9 +92,30 @@ def _full_year(start: str | None, end: str) -> bool:
     return 350 <= (date.fromisoformat(end) - date.fromisoformat(start)).days <= 380
 
 
+# Items that every company reports for the year: their periods show when its years end.
+_FOR_THE_YEAR = ("NetIncomeLoss", "NetCashProvidedByUsedInOperatingActivities")
+
+
+def _year_ends(us_gaap: Mapping[str, Any]) -> dict[int, list[date]]:
+    ends: dict[int, set[date]] = {}
+    for tag in _FOR_THE_YEAR:
+        for r in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
+            end = r.get("end")
+            if r.get("form") == "10-K" and end and _full_year(r.get("start"), end):
+                ends.setdefault(fiscal_year_of(end), set()).add(date.fromisoformat(end))
+    return {year: sorted(days) for year, days in ends.items()}
+
+
+def _at_year_end(end: str, year_ends: Mapping[int, list[date]]) -> bool:
+    """A 10-K can hold a balance of another day too, such as the end of a quarter."""
+    days = year_ends.get(fiscal_year_of(end))
+    return not days or any(abs((date.fromisoformat(end) - d).days) <= 7 for d in days)
+
+
 def annual(facts: Mapping[str, Any], tags: Tags, kind: Kind) -> list[Reported]:
     """The item's value for each fiscal year of each 10-K, from SEC company facts."""
     us_gaap: Mapping[str, Any] = facts.get("facts", {}).get("us-gaap", {})
+    year_ends = _year_ends(us_gaap) if kind == "instant" else {}
     # (accession, period end) -> tag -> value
     reports: dict[tuple[str, str], dict[str, float]] = {}
     filed: dict[tuple[str, str], str] = {}
@@ -91,6 +125,8 @@ def annual(facts: Mapping[str, Any], tags: Tags, kind: Kind) -> list[Reported]:
             if r.get("form") != "10-K" or not end:
                 continue
             if kind == "duration" and not _full_year(r.get("start"), end):
+                continue
+            if kind == "instant" and not _at_year_end(end, year_ends):
                 continue
             key = (str(r.get("accn", "")), str(end))
             reports.setdefault(key, {}).setdefault(tag, float(r["val"]))
@@ -108,6 +144,7 @@ def annual(facts: Mapping[str, Any], tags: Tags, kind: Kind) -> list[Reported]:
                 period_end=end,
                 filed=filed[accession, end],
                 accession=accession,
+                tag=next(t for t in group if by_tag.get(t) == totals[0]),
                 accepted=tuple(totals),
             )
         )

@@ -96,7 +96,9 @@ def build(
             ticker: optional, restricts the search to one company (e.g. "AAPL").
             year: optional fiscal year of the filing (e.g. 2026).
 
-        The answer cites [Source n] passages listed in `citations`. If the filings
+        The answer cites [Source n] passages listed in `citations`. A ratio of standard items
+        is computed from SEC data: `calculation` then holds the inputs, the formula and, in
+        `filings`, the 10-Ks they come from, and there are no citations. If the filings
         do not support an answer, `refused` is true and `reason` says why.
         """
         client = _client.get()
