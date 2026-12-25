@@ -9,6 +9,25 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Two gaps in the held-out test
+
+**Found by.** An outside review of the training pipeline, confirmed in the code and in the saved answers.
+**Units.** `number_match` compares numbers without their units. For "$142 million" the answer "$141,871 thousand" was scored wrong
+([#102](https://github.com/hai-research-labs/finwren/issues/102)). A second score, `value_match`, compares amounts:
+
+| 530 number questions, right passages given | as asked | by value |
+|---|---|---|
+| fine-tuned Gemma 4 E2B | 429 | 445 |
+| Gemma 4 E4B, untrained | 432 | 433 |
+| Qwen3 4B, untrained | 416 | 417 |
+
+By value the fine-tuned model is ahead of Qwen3 4B (64 to 36 questions, p = 0.007); as asked the two do not differ clearly (62 to 49, p = 0.25).
+The second score was made after these answers had been seen, so it explains the first one and does not replace it. The questions ask for millions, so an answer in thousands does not fully do what was asked. On FinanceBench the released search
+has 21 of 51 right as scored so far, and 24 by value.
+**Partial figures.** Questions for which the passages hold only some of the figures were left out of the test and of the training data
+([#103](https://github.com/hai-research-labs/finwren/issues/103)), so "13 of 93 invented" covers only questions with no figure at all.
+`scripts/build_heldout.py --only-partial` now writes them as a separate test, with the names of the missing figures.
+
 ## 2026-12-25 · An average of five years was made from three
 
 **Symptom.** "What was Boeing's average revenue from 2018 to 2022?" was answered with $62,351 million, the average of 2020 to 2022. The average of all

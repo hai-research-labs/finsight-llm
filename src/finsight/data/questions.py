@@ -168,6 +168,25 @@ def answer_for(item: Item, chunks: Sequence[str]) -> str | None:
     )
 
 
+def missing_operands(item: Item, year: int, chunks: Sequence[str]) -> list[str]:
+    """The figures a calculation lacks when the chunks hold only a part of them, such as
+    "revenue, FY2022". Empty when all or none are there, or when a missing one may be
+    printed in a form that the matcher does not recognize."""
+    if item.key in METRICS:
+        return []
+    missing, shown = [], 0
+    for value, keywords, (metric, offset) in zip(
+        item.values, item.keywords, COMPUTED[item.key].operands, strict=True
+    ):
+        if find_value(chunks, value, keywords) is not None:
+            shown += 1
+        elif visible_anywhere(chunks, value):
+            return []
+        else:
+            missing.append(f"{METRICS[metric].label}, FY{year + offset}")
+    return missing if shown else []
+
+
 def to_messages(question: str, chunks: Sequence[str], answer: str) -> list[Message]:
     return [
         {"role": "system", "content": SYSTEM_PROMPT},

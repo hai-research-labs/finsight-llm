@@ -15,11 +15,12 @@ baseline on the questions both answered, with the exact McNemar p-value.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from finsight.evals.scoring import mcnemar_p
+from finsight.checks.calculator import final_answer
+from finsight.evals.scoring import mcnemar_p, value_match
 
 SUITES = ("heldout", "fb-oracle", "fb-rag")
 
@@ -27,6 +28,12 @@ SUITES = ("heldout", "fb-oracle", "fb-rag")
 def load_predictions(path: Path) -> list[dict[str, Any]]:
     with path.open(encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def right_by_value(row: Mapping[str, Any]) -> bool:
+    """The amount is right, whatever its unit (finsight.evals.scoring.value_match)."""
+    answer = final_answer(row["prediction"])
+    return not row["refused"] and bool(value_match(answer, row["gold"], row["question"]))
 
 
 def _counts(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -46,6 +53,8 @@ def suite_stats(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Accuracy on number answers; held-out runs also get per-kind and refusal parts."""
     numbers = [r for r in rows if r.get("answer_kind") == "number"]
     out: dict[str, Any] = _counts(numbers)
+    if numbers and all(r.keys() >= {"prediction", "gold", "question"} for r in numbers):
+        out["correct_by_value"] = sum(map(right_by_value, numbers))
     kinds = sorted({r["kind"] for r in numbers if "kind" in r})
     for k in kinds:
         out[k] = _counts([r for r in numbers if r.get("kind") == k])

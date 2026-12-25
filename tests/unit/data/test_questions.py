@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from finsight.data.questions import answer_for, find_value, items_for, text_forms, to_messages
+from finsight.data.questions import (
+    Item,
+    answer_for,
+    find_value,
+    items_for,
+    missing_operands,
+    text_forms,
+    to_messages,
+)
 from finsight.prompts import REFUSAL
 from finsight.sec.facts import select_facts
 
@@ -106,3 +114,16 @@ def test_two_year_average_metric_shows_every_operand() -> None:
     assert answer is not None
     assert "391,035 / ((45,680 + 43,715) / 2)" in answer
     assert "= 8.75." in answer and answer.endswith("[Source 1] [Source 2]")
+
+
+def test_a_calculation_with_part_of_its_figures_names_the_missing_ones() -> None:
+    margin = Item(
+        "operating_margin", "", (123_216e6, 391_035e6), (("operating income",), ("net sales",))
+    )
+    assert missing_operands(margin, 2024, [TABLE]) == []
+    assert missing_operands(margin, 2024, [PROSE]) == []  # all are missing: a plain refusal
+    only_sales = "Total net sales $ 391,035 $ 383,285"
+    assert missing_operands(margin, 2024, [only_sales]) == ["operating income, FY2024"]
+    # Printed in another form: not certain that it is missing.
+    rounded = only_sales + " and earnings of $123.2 billion"
+    assert missing_operands(margin, 2024, [rounded]) == []
