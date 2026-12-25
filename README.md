@@ -5,10 +5,10 @@ the filing and every calculation recomputed. A small language model, fine-tuned 
 reads passages found in the filings; deterministic checks decide whether its answer is shown.
 It runs on a 2-core CPU server without a GPU.
 
-- **Live:** <https://finsight.yogasuhas.com> (chat page; Architecture, Development and
+- **Live:** <https://finwren.yogasuhas.com> (chat page; Architecture, Development and
   Performance pages describe the system and its measurements)
-- **For AI assistants:** a public MCP server at `https://finsight.yogasuhas.com/mcp`
-  ([Integrations](https://finsight.yogasuhas.com/integrations))
+- **For AI assistants:** a public MCP server at `https://finwren.yogasuhas.com/mcp`
+  ([Integrations](https://finwren.yogasuhas.com/integrations))
 
 ## What it does
 
@@ -115,11 +115,11 @@ Checks run before every commit and in CI: `uv run ruff check`, `uv run ruff form
 ### Use it from an AI assistant
 
 ```bash
-claude mcp add --transport http finwren https://finsight.yogasuhas.com/mcp
+claude mcp add --transport http finwren https://finwren.yogasuhas.com/mcp
 ```
 
 The tools are `ask_10k`, `search_filings` and `list_library`. Other clients and a local (stdio)
-setup are on the [Integrations](https://finsight.yogasuhas.com/integrations) page.
+setup are on the [Integrations](https://finwren.yogasuhas.com/integrations) page.
 
 ## Reproduce the measurements
 

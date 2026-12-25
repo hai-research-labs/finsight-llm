@@ -3,7 +3,7 @@
 Used by .github/workflows/deploy.yml after a release to the EC2 server.
 Standard library only, so the runner needs no project install.
 
-    python scripts/verify_release.py --url https://finsight.yogasuhas.com --commit <sha>
+    python scripts/verify_release.py --url https://finwren.yogasuhas.com --commit <sha>
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Public MCP endpoint at /mcp (Streamable HTTP), served by the web app itself.
 
-    claude mcp add --transport http finsight https://finsight.yogasuhas.com/mcp
+    claude mcp add --transport http finwren https://finwren.yogasuhas.com/mcp
 
 The stdio server (finsight.mcp_server) runs the whole service on the user's
 machine. This endpoint offers the same three tools over HTTPS instead, inside

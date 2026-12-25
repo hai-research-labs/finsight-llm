@@ -35,7 +35,7 @@ def test_no_page_writes_the_name_or_address_itself() -> None:
     for page in files("finsight").joinpath("static").iterdir():
         text = page.read_text(encoding="utf-8")
         assert "finwren" not in text.lower(), page.name
-        assert "finsight.yogasuhas.com" not in text.replace("staging.finsight", ""), page.name
+        assert "yogasuhas.com" not in text, page.name
 
 
 @pytest.mark.parametrize(
