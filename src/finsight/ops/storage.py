@@ -10,7 +10,7 @@ Rules, so that adding accounts later changes no data layout:
   indexes). An older release can then still run on a newer database after a
   rollback. The file is copied before each migration.
 
-The first table, `requests`, is the meter: one row for each request received,
+The first table, `requests`, is the meter: one row for each accepted request,
 with what it cost. It holds no question or answer text.
 """
 
@@ -56,10 +56,19 @@ MIGRATIONS: tuple[str, ...] = (
     """,
 )
 
-Channel = Literal["web", "mcp"]
+Channel = Literal["web", "mcp", "check"]  # check: our own tests of a release
 Action = Literal["question", "search", "add_company"]  # briefs and screens join these later
-# started: accepted, and finishing in the background (adding a company).
-Outcome = Literal["answered", "declined", "started", "failed", "busy", "rate_limited"]
+# running: not ended yet. interrupted: the server stopped while it was running, so
+# what it had used by then is not known.
+Outcome = Literal[
+    "running",
+    "answered",
+    "declined",
+    "failed",
+    "busy",
+    "rate_limited",
+    "interrupted",
+]
 # new: this request ran the work. shared: it joined a run another request had
 # started. stored: the answer came from the cache. none: no answer was made.
 Source = Literal["new", "shared", "stored", "none"]
@@ -117,11 +126,17 @@ class Store:
             # The schema change and its version number are committed together.
             self._db.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
 
+    def wait_at_most(self, ms: int) -> None:
+        """How long a call waits for another process that is using the database."""
+        with self._lock:
+            self._db.execute(f"PRAGMA busy_timeout = {int(ms)}")
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
 
-    def add_request(self, tenant: Tenant, row: RequestRow, at: float | None = None) -> None:
+    def add_request(self, tenant: Tenant, row: RequestRow, at: float | None = None) -> int:
+        """Write a request and return the id of its row."""
         values: dict[str, Any] = {
             "at": time.time() if at is None else at,
             "tenant_id": tenant.tenant_id,
@@ -131,7 +146,29 @@ class Store:
         columns = ", ".join(values)
         marks = ", ".join(f":{name}" for name in values)
         with self._lock:
-            self._db.execute(f"INSERT INTO requests ({columns}) VALUES ({marks})", values)
+            cursor = self._db.execute(f"INSERT INTO requests ({columns}) VALUES ({marks})", values)
+        return int(cursor.lastrowid or 0)
+
+    def update_request(self, row_id: int, row: RequestRow) -> None:
+        """Complete a row. The ids are not touched, and a visitor who has deleted their
+        data in the meantime stays deleted."""
+        values = asdict(row)
+        changes = ", ".join(f"{name} = :{name}" for name in values if name != "run_id")
+        with self._lock:
+            self._db.execute(
+                f"UPDATE requests SET {changes},"
+                " run_id = CASE tenant_id WHEN 'deleted' THEN NULL ELSE :run_id END"
+                " WHERE id = :id",
+                {**values, "id": row_id},
+            )
+
+    def close_interrupted(self) -> int:
+        """Mark the requests that were running when the server last stopped."""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE requests SET outcome = 'interrupted' WHERE outcome = 'running'"
+            )
+            return cursor.rowcount
 
     def usage(self, tenant: Tenant) -> dict[str, int]:
         """What one tenant has used."""
@@ -169,21 +206,22 @@ class Store:
             return cursor.rowcount
 
     def cost_report(self, days: int = 30) -> list[dict[str, Any]]:
-        """Measured use per action and source over all tenants, for the operator
+        """Measured use per channel, action and source over all tenants, for the operator
         (finsight.ops.usage_report). Holds no tenant ids; not served by the API."""
         with self._lock:
             rows = self._db.execute(
                 """
-                SELECT action, source,
+                SELECT channel, action, source,
                        COUNT(*) AS requests,
                        COUNT(DISTINCT tenant_id) AS tenants,
+                       SUM(outcome = 'interrupted') AS interrupted,
                        SUM(small_model_ms) / 1000.0 AS small_model_s,
                        SUM(small_prompt_tokens) AS small_prompt_tokens,
                        SUM(small_output_tokens) AS small_output_tokens,
                        SUM(large_prompt_tokens) AS large_prompt_tokens,
                        SUM(large_output_tokens) AS large_output_tokens
                 FROM requests WHERE at >= ?
-                GROUP BY action, source ORDER BY action, source
+                GROUP BY channel, action, source ORDER BY channel, action, source
                 """,
                 (time.time() - days * 86_400,),
             ).fetchall()

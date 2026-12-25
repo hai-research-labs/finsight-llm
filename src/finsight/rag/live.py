@@ -213,13 +213,22 @@ class CompanyLoader:
             return not (current.chunks == 0 or self.index.has_added(key))
         return False
 
-    def request(self, ticker: str, fiscal_year: int | None = None) -> LoadStatus:
+    def request(
+        self,
+        ticker: str,
+        fiscal_year: int | None = None,
+        on_done: Callable[[LoadStatus], None] | None = None,
+    ) -> LoadStatus:
         """Start loading the latest 10-K of `ticker` (or the one for `fiscal_year`)
         unless it is ready or already loading. Raises LoaderBusy while another
-        company is being loaded."""
+        company is being loaded. `on_done` gets the status when this request's work ends, at
+        once if there is none, else on the loading thread."""
         key = load_key(ticker, fiscal_year)
         if not self.would_start(ticker, fiscal_year):
-            return self.status(ticker, fiscal_year)  # type: ignore[return-value]
+            current: LoadStatus = self.status(ticker, fiscal_year)  # type: ignore[assignment]
+            if on_done is not None:
+                on_done(current)
+            return current
         if not self._busy.acquire(blocking=False):
             raise LoaderBusy("Another company is being loaded. Please try again in a minute.")
         which = "latest annual report" if fiscal_year is None else f"fiscal {fiscal_year} report"
@@ -230,7 +239,7 @@ class CompanyLoader:
             ticker=ticker.upper(),
             requested_year=fiscal_year,
         )
-        threading.Thread(target=self._run, args=(key,), daemon=True).start()
+        threading.Thread(target=self._run, args=(key, on_done), daemon=True).start()
         return status
 
     def run_now(self, ticker: str, fiscal_year: int | None = None) -> LoadStatus:
@@ -278,7 +287,7 @@ class CompanyLoader:
             # Retailers' fiscal years end in January: FY2022 can be filed as 2023.
             return edgar.find_10k(ticker, fiscal_year + 1)
 
-    def _run(self, key: str) -> None:
+    def _run(self, key: str, on_done: Callable[[LoadStatus], None] | None = None) -> None:
         start = time.perf_counter()
         ticker = _ticker_of(key)
         requested = self._status[key].requested_year if key in self._status else None
@@ -343,7 +352,10 @@ class CompanyLoader:
             log.exception("add %s failed", ticker)
             self._set(key, "failed", "Loading failed. Please try again later.")
         finally:
+            ended = self._status[key]  # before another load of it can start
             self._busy.release()
+            if on_done is not None:
+                on_done(ended)
 
 
 def _limit(chunks: Sequence[Chunk], max_chunks: int) -> list[Chunk]:

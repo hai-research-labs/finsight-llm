@@ -9,6 +9,31 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · The cost meter, compared with an independent count
+
+**Why.** The meter is the record of what the service costs, so its totals must be right also when requests fail. The tests so far looked at one request at a time.
+**Method.** A stand-in model keeps its own account of its time and tokens. Five visitors and some MCP clients send a random mix to a running server,
+six requests at a time: new, repeated and shared questions, declined ones, crashes, timeouts and visitors who leave early. Then the two accounts are compared. A second review then looked for cases the stand-in could not show.
+**Right from the start.** One row for each request, each under the right visitor, and only one model run at a time.
+**Faults found.** (1) A question that timed out was charged only until the timeout, although the model worked on, and its tokens were missing. In the
+three trial runs, where timeouts were made frequent, 9 to 19% of the tokens and about a third of the model time were not recorded. (2) A failed run
+did not name its model. (3) A request that was cut off by a restart left no row. (4) When visitors deleted their data while a question was being
+answered, that row was written afterwards with their id. (5) Old rows were deleted only when the server started. (6) If adding a company failed
+unexpectedly, no row was written.
+**Found by the second review.** (7) A run that failed after the model had answered lost its tokens, because the cost was read from the finished answer.
+(8) A run whose search failed was charged for model time, although the model was never called. (9) If the last write of a row failed, for example because the
+database was locked, the cost was lost. (10) Adding a company was recorded without its duration or result.
+**Fix.** A row is now written when the request arrives and completed when it ends. That solves (3) and (4): a row left open by a restart is marked
+"interrupted", and completing a row never touches the ids. A run that was given up on is completed again when the model really stops (1). Old rows are
+deleted once a day (5). The cost is now measured around the model call itself and charged to the request that caused it (1, 2, 7, 8). A row that cannot be
+written waits in memory and is written with the next one, or within a minute (9). The row of an added company is completed when its download ends (6, 10). The questions our own
+release check asks are now marked "check", so they do not count as visitors. The table did not change, so an older release can still use the database.
+**Effect.** In four new random runs of 300 requests, the tokens are equal and the model time differs by less than 1%.
+**Known limits.** What an interrupted request had used is not known; `usage_report` prints how many there are. If the model server gives no token counts,
+they are recorded as 0 with a warning in the log. A request that is not valid (for example an empty question) has no row.
+**Also.** `usage_report` now prints the channel and the totals too.
+**Tests.** `test_meter.py`: the comparison runs in CI with two fixed random seeds, and each fault has its own test.
+
 ## 2026-12-25 · A year that cannot be meant, and names of three letters
 
 **Symptom.** "obe nt incme 2918", asked on staging, got no suggestion for Adobe. "Adobe net income 2918" ran the model for 17 seconds and was then

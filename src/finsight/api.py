@@ -28,7 +28,7 @@ from finsight.llm import LLM, DecodingParams, build_llm
 from finsight.ops import identity
 from finsight.ops.identity import Identity, Tenant, load_secret
 from finsight.ops.limits import GenerationGate, RateLimiter
-from finsight.ops.meter import Entry, Meter
+from finsight.ops.meter import Entry, Meter, MeteredLLM
 from finsight.ops.metrics import Metrics
 from finsight.ops.storage import Store
 from finsight.schemas import AddCompanyRequest, AskRequest, AskResponse
@@ -100,13 +100,6 @@ def build_retriever(settings: Settings) -> Retriever:
     )
 
 
-# def build_retriever(settings: Settings) -> Retriever:
-#     """No 10-K library yet: questions are answered from pasted context only.
-#     The RAG stage replaces this with the EDGAR library retriever."""
-#     log.info("no 10-K library in this version: pasted context only")
-#     return NoRetriever()
-
-
 def build_loader(settings: Settings, retriever: Retriever) -> CompanyLoader | None:
     """Live company loading needs the built library and an SEC User-Agent."""
     from finsight.rag.live import CompanyLoader, CompositeIndex
@@ -160,11 +153,17 @@ def disk_used_pct(path: str = "/") -> int:
 
 
 class RunFailed(HTTPException):
-    """A run that ended without an answer, and how long it held the model."""
+    """A run that ended without an answer. `late` is the work itself when it is still
+    going on after a timeout."""
 
-    def __init__(self, status_code: int, detail: str, model_ms: int) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        late: asyncio.Task[AskResponse] | None = None,
+    ) -> None:
         super().__init__(status_code=status_code, detail=detail)
-        self.model_ms = model_ms
+        self.late = late
 
 
 def disk_report(path: Path | None) -> dict[str, Any] | None:
@@ -191,12 +190,18 @@ def create_app(
 
     mcp_server: MCPServer | None = None  # set below when /mcp is served
 
+    async def save_meter_rows() -> None:
+        """Write rows that had to wait for the database, also when no new request comes."""
+        while True:
+            await asyncio.sleep(60)
+            await asyncio.to_thread(meter.save_waiting)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Load the model and the index once, at startup.
         model = llm or build_llm(settings)
         app.state.service = AnswerService(
-            llm=model,
+            llm=MeteredLLM(model),
             params=DecodingParams.from_settings(settings),
             retriever=retriever or build_retriever(settings),
             answer_format=settings.answer_format,
@@ -206,11 +211,16 @@ def create_app(
         app.state.loader = build_loader(settings, app.state.service.retriever)
         app.state.service.series = build_series(settings, app.state.service.retriever)
         app.state.service.xbrl_check = settings.xbrl_check
-        if mcp_server is None:
-            yield
-        else:
-            async with mcp_server.session_manager.run():
+        saver = asyncio.create_task(save_meter_rows())
+        try:
+            if mcp_server is None:
                 yield
+            else:
+                async with mcp_server.session_manager.run():
+                    yield
+        finally:
+            saver.cancel()
+            meter.save_waiting()
 
     app = FastAPI(
         title=settings.product_name,
@@ -225,8 +235,7 @@ def create_app(
     metrics = Metrics(state_file=settings.metrics_file)
     db_file = settings.database_file
     store = Store(db_file)
-    store.delete_older_than(settings.usage_retention_days)
-    meter = Meter(store, release=settings.git_sha)
+    meter = Meter(store, release=settings.git_sha, keep_days=settings.usage_retention_days)
     ids = Identity(load_secret(db_file.with_name("identity.key") if db_file else None))
     static = files("finsight").joinpath("static")
     pages = {
@@ -329,9 +338,12 @@ def create_app(
         """Write the entry when the run ends, also if the visitor has left by then."""
 
         def done(t: asyncio.Task[AskResponse]) -> None:
-            if t.cancelled() or (error := t.exception()) is not None:
-                ms = 0 if t.cancelled() or shared else getattr(error, "model_ms", 0)
-                entry.ended("failed", "shared" if shared else "new", model_ms=ms)
+            error = None if t.cancelled() else t.exception()
+            if t.cancelled() or error is not None:
+                entry.ended("failed", "shared" if shared else "new")
+                if not shared and isinstance(error, RunFailed) and error.late is not None:
+                    # The model still works on it: write the full cost when it stops.
+                    error.late.add_done_callback(lambda _: entry.ended("failed", "new"))
             else:
                 entry.answered(t.result(), shared)
 
@@ -343,7 +355,8 @@ def create_app(
         """The run answering this question, and whether another request had started
         it. Raises 429 or 503 when the request is turned away. Metered either way."""
         identity.current.set(tenant)  # copied into the run, for its trace
-        entry = meter.start(tenant, "web")
+        check = "x-release-check" in request.headers  # our own test, not a visitor
+        entry = meter.start(tenant, "check" if check else "web")
         key = req.model_dump_json()
         task = inflight.get(key)
         shared = task is not None
@@ -393,8 +406,7 @@ def create_app(
 
         def failed(status: int, detail: str) -> RunFailed:
             metrics.record_failure("failed")
-            held = 0.0 if started is None else time.perf_counter() - started
-            return RunFailed(status, detail, model_ms=int(held * 1000))
+            return RunFailed(status, detail, late=worker if status == 504 else None)
 
         def free_slot(w: asyncio.Task[AskResponse]) -> None:
             """Called when the thread ends, also when that is after the timeout."""
@@ -538,11 +550,20 @@ def create_app(
                 headers={"Retry-After": str(load_limiter.retry_after(client))},
             )
         try:
-            status = loader.request(ticker, year)
+            # The download continues in the background; the row is completed when it ends.
+            status = loader.request(
+                ticker,
+                year,
+                on_done=lambda s: entry.ended(
+                    "failed" if s.state == "failed" else "answered", "new"
+                ),
+            )
         except LoaderBusy as e:
             entry.ended("busy")
             raise HTTPException(status_code=409, detail=str(e)) from e
-        entry.ended("started", "new")  # the download continues in the background
+        except Exception:
+            entry.ended("failed", "new")
+            raise
         return asdict(status)
 
     @app.get("/companies/{ticker}")
@@ -616,6 +637,6 @@ def create_app(
         The rows' cost stays in the totals, linked to nobody."""
         tenant = ids.from_cookie(request.cookies.get(identity.COOKIE))
         response.delete_cookie(identity.COOKIE, httponly=True, samesite="lax")
-        return {"deleted": store.delete_tenant(tenant) if tenant else 0}
+        return {"deleted": meter.forget(tenant) if tenant else 0}
 
     return app
