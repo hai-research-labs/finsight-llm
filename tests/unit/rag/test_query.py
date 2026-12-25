@@ -15,6 +15,8 @@ def test_expand_keywords_and_wants_figures() -> None:
         "What was Walmart's profit in 2026? net income"
     )
     assert "net income" not in expand_keywords("What was the gross profit?")
+    loss = "What was the net loss in 2022?"
+    assert wants_figures(loss) and "statements of operations" in expand_keywords(loss)
     assert wants_figures("What is the quick ratio?")
     assert not wants_figures("Who are Boeing's primary customers?")
 

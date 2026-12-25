@@ -381,13 +381,17 @@ def _written(value: float, fmt: str) -> str:
 def explain_asked(result: AskedCheck, company: str) -> str:
     """The message shown instead of an answer that is not the item asked for. It gives the
     filed value, so the visitor still gets what they asked for."""
-    asked = result.asked
-    value = _written(result.filed[0], asked.fmt)
-    if asked.key in METRICS:
-        filed = f"{company} reported {value} to the SEC"
-    else:
-        filed = f"the figures {company} reported to the SEC give {value}"
     return (
         f"I won't show the answer I found ({result.stated}), because it doesn't match the "
-        f"company's own data. For {asked.label} in fiscal {result.year}, {filed}."
+        f"company's own data. {filed_sentence(result.asked, result.year, result.filed, company)}"
     )
+
+
+def filed_sentence(asked: Asked, year: int, filed: Sequence[float], company: str) -> str:
+    """What the company filed for the item: the value of the first report that states it."""
+    value = _written(filed[0], asked.fmt)
+    if asked.key in METRICS:
+        text = f"{company} reported {value} to the SEC"
+    else:
+        text = f"the figures {company} reported to the SEC give {value}"
+    return f"For {asked.label} in fiscal {year}, {text}."

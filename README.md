@@ -25,7 +25,8 @@ It runs on a 2-core CPU server without a GPU.
      value the company reported to the SEC in XBRL for that fiscal year.
    - The result is compared with the filed value of the item and year the question asks for.
    - A label shows the outcome: **SEC verified**, **Found in the filing, not SEC verified**, or
-     **Withheld** with the reason. Requests for investment advice and attempts to change the
+     **Withheld** with the reason. When the passages do not hold a standard figure, the filed
+     value is given instead, named as SEC data. Requests for investment advice and attempts to change the
      instructions are refused.
 4. **Answers ranges from filed data.** A question about several years of a standard item is
    answered from the SEC's XBRL company facts, without the model, each year linked to its 10-K.

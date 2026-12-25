@@ -7,6 +7,7 @@ import pytest
 from finsight.data.companies import FINANCEBENCH_TICKERS
 from finsight.evals.search import EVERYDAY, label_of
 from finsight.sec.asked import Asked, asked_item, one_year
+from finsight.service import display_name
 
 COMPANIES = {ticker: name for name, ticker in FINANCEBENCH_TICKERS.items()}
 
@@ -22,10 +23,27 @@ def test_reads_every_tested_item_formal_and_everyday(key: str, ticker: str) -> N
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        "BOEING CO",
+        "AMAZON COM INC",
+        "Meta Platforms, Inc.",
+        "3M CO",
+        "JPMORGAN CHASE & CO",
+        "American Water Works Company, Inc.",
+    ],
+)
+def test_reads_the_question_the_company_list_fills_in(name: str) -> None:
+    question = f"What was {display_name(name)}'s total revenue in fiscal 2022?"
+    assert asked_item(question, "ABC", {"ABC": name}) == Asked("revenue", 2022)
+
+
+@pytest.mark.parametrize(
     ("question", "key", "year"),
     [
         ("NFLX research and development expense FY17", "rnd", 2017),
         ("What is Netflix's net income?", "net_income", None),
+        ("What was Netflix Inc's net loss in 2017?", "net_income", 2017),
         ("Netflix revenue growth from 2016 to 2017", "revenue_growth", 2017),
         (
             "Using only the information within the balance sheet, how much total assets did "

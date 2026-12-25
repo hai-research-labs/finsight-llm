@@ -220,6 +220,37 @@ def test_a_failed_check_is_withheld_and_a_refusal_has_no_label() -> None:
     assert nothing.answer(AskRequest(question=QUESTION)).verification is None
 
 
+NOT_FOUND = "Insufficient verified data in the provided sources."
+
+
+def test_a_value_not_found_in_the_passages_is_given_from_the_sec_data() -> None:
+    result = service(NOT_FOUND).answer(AskRequest(question=QUESTION))
+    assert result.refused and result.reason == "model_refused" and result.from_sec
+    assert "For net income in fiscal 2017" in result.answer
+    assert "reported $3,033 million to the SEC" in result.answer
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What was Amazon's US net income in FY2017?",  # a part of the company
+        "What was Amazon's net income?",  # no year
+        "What was Amazon's inventory in FY2017?",  # not in the SEC data of this test
+    ],
+)
+def test_no_value_is_given_when_the_question_is_not_certain(question: str) -> None:
+    result = service(NOT_FOUND).answer(AskRequest(question=question))
+    assert result.refused and not result.from_sec and "to the SEC" not in result.answer
+
+
+def test_not_found_is_not_stored_when_the_sec_is_unreachable() -> None:
+    app = service(NOT_FOUND, Broken)
+    app.cache_size = 8
+    first = app.answer(AskRequest(question=QUESTION))
+    assert first.refused and not first.from_sec
+    assert not app.answer(AskRequest(question=QUESTION)).cached
+
+
 def test_the_ticker_filter_names_the_company() -> None:
     result = service("Net income, FY2017: $3,033 million [Source 1]").answer(
         AskRequest(question="What was net income in FY2017?", filters=Filters(ticker="AMZN"))
