@@ -23,6 +23,8 @@ def test_detect_tickers_by_symbol_and_name() -> None:
     names = {"META": "Meta Platforms, Inc.", "KO": "COCA COLA CO", "PEP": "PEPSICO INC"}
     assert detect_tickers("What legal proceedings does Meta mention?", names) == ["META"]
     assert detect_tickers("Coca-Cola or Pepsi revenue", names) == ["KO", "PEP"]
+    water = {"AWK": "American Water Works Company, Inc.", "AXP": "AMERICAN EXPRESS CO"}
+    assert detect_tickers("american waters net income in 2022", water) == ["AWK"]
 
 
 def test_detect_year() -> None:

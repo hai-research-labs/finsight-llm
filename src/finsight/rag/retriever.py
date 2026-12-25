@@ -23,6 +23,7 @@ _FULL_NAME = rf"(?:\.com\b)?(?:,?\s+(?:com|{_LEGAL})\b\.?)*"
 # Names people use that the SEC company name does not contain.
 ALIASES: dict[str, tuple[str, ...]] = {
     "JNJ": ("jnj", "j&j"),
+    "AWK": ("american water",),
     "AXP": ("amex",),
     "GOOGL": ("google", "alphabet"),
     "META": ("meta", "facebook"),
@@ -109,7 +110,7 @@ _SHORT_WORDS_TEXT = """
     pet pin pit pot pro rat ray rid row sad sat sky spy sun tap tea tin tip van wet via
     inc ltd plc com usa
 """
-_SHORT_WORDS = frozenset(_SHORT_WORDS_TEXT.split())
+SHORT_WORDS = frozenset(_SHORT_WORDS_TEXT.split())
 
 
 @lru_cache(maxsize=4096)
@@ -120,7 +121,7 @@ def _mention(ticker: str, company: str) -> re.Pattern[str]:
     or possessive without an apostrophe: "apples risk factors", and the full legal name."""
     low = ticker.lower()
     loose = [re.escape(v) for v in name_variants(ticker, company)]
-    if len(low) >= 3 and low.isalpha() and low not in _WORD_TICKERS and low not in _SHORT_WORDS:
+    if len(low) >= 3 and low.isalpha() and low not in _WORD_TICKERS and low not in SHORT_WORDS:
         loose.append(re.escape(low))
     names = "|".join(sorted(loose, key=len, reverse=True))
     symbol = rf"(?<![A-Za-z]){re.escape(ticker)}(?:'s)?(?![A-Za-z])"

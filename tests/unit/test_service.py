@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 from types import SimpleNamespace
 
+import pytest
+
 from finsight.llm import FakeLLM
 from finsight.prompts import REFUSAL, Message
 from finsight.schemas import AskRequest, Filters
@@ -53,6 +55,39 @@ def test_misspelt_company_is_offered_but_never_filled_in() -> None:
     # The company is known here, so nothing is offered.
     assert service.answer(AskRequest(question="Boeing's net income 2022")).suggestions == []
     assert llm.calls == []
+
+
+class AdobeRetriever:
+    index = SimpleNamespace(
+        companies={"ADBE": "ADOBE INC."},
+        catalog=lambda: {"ADBE": ("ADOBE INC.", {2017, 2022})},
+    )
+
+    def retrieve(self, question: str, filters: Filters | None) -> list[Passage]:
+        return []
+
+
+def test_impossible_year_asks_which_one_without_calling_the_model() -> None:
+    llm = FakeLLM()
+    service = AnswerService(llm=llm, retriever=AdobeRetriever())
+    result = service.answer(AskRequest(question="adobe nt incme 2918"))
+    assert result.reason == "wrong_year"
+    assert result.suggestions == [f"adobe net income {y}" for y in (2018, 2022, 2017)]
+    assert llm.calls == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How many of Adobe's 1200 in backlog were cancelled?",
+        "How many employees over 2500 at Adobe in 2022?",
+        "Was Adobe founded in 1849?",
+        "What notes of Adobe are due 2105?",
+    ],
+)
+def test_other_four_digit_numbers_are_not_taken_for_a_wrong_year(question: str) -> None:
+    service = AnswerService(llm=FakeLLM(), retriever=AdobeRetriever())
+    assert service.answer(AskRequest(question=question)).reason == "no_sources"
 
 
 def test_hallucinated_number_is_replaced_by_refusal() -> None:
