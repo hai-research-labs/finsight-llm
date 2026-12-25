@@ -117,6 +117,14 @@ def test_a_loss_stated_as_a_profit_is_not_the_value() -> None:
     assert not states("Net income, 2022: $4,935 million [Source 2]", income)
 
 
+def test_a_profit_stated_as_a_loss_is_not_the_value() -> None:
+    income = Fact("AMZN", 2017, "net_income", 3_033e6)
+    assert not states("Net loss, 2017: $3,033 million [Source 1]", income)
+    assert states("Net income (loss), 2017: $3,033 million [Source 1]", income)
+    spending = Fact("AMZN", 2017, "capex", 11_955e6)
+    assert states("Capital expenditure, 2017: $(11,955) million [Source 1]", spending)
+
+
 def test_outcomes() -> None:
     good = "Total revenue, FY2021: $195,929 million [Source 1]"
     assert outcome({"refused": False, "answer": good}, REVENUE) == "right"

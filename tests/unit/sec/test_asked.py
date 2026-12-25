@@ -53,10 +53,29 @@ def test_reads_other_forms(question: str, key: str, year: int | None) -> None:
         "What is Netflix's current ratio in 2023? Current ratio is defined as cash / debt.",
         "How much did Netflix make in 2023?",  # sales or profit
         "What are Netflix's main risks?",
+        "In Europe, what was Netflix's revenue in 2023?",
+        "What was Netflix's revenue (in Europe) in 2023?",
+        "Consider only its streaming business. What was Netflix's revenue in 2023?",
     ],
 )
 def test_anything_uncertain_is_not_read(question: str) -> None:
     assert asked_item(question, "NFLX", COMPANIES) is None
+
+
+@pytest.mark.parametrize("item", ["revenue", "net income", "total assets"])
+@pytest.mark.parametrize("place", ["US", "U.S.", "us", "United States"])
+def test_a_country_is_not_the_whole_company(item: str, place: str) -> None:
+    for question in (
+        f"What was Netflix's {place} {item} in 2017?",
+        f"What was Netflix's {item} in the {place} in 2017?",
+        f"What was Netflix's 2017 {item} in the {place}",
+    ):
+        assert asked_item(question, "NFLX", COMPANIES) is None
+
+
+def test_tell_us_is_not_a_country() -> None:
+    question = "Can you tell us Netflix's revenue in 2017?"
+    assert asked_item(question, "NFLX", COMPANIES) == Asked("revenue", 2017)
 
 
 def test_growth_needs_two_consecutive_years() -> None:

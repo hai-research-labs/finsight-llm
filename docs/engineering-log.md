@@ -9,6 +9,35 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Three ways to a wrong "SEC verified" label
+
+**Symptom.** Found in the design review of the labels (entry below), minutes after they were merged and before a live release. (1) "Amazon's US net income"
+was answered with the whole company's net income and labelled SEC verified. (2) "Net loss: $3,033 million" was verified for a profit of that
+size, and "revenue decreased 30.8%" for a rise. (3) The year filter was ignored, and an answer about 2016 could be verified for 2017.
+**Cause.** (1) "us" was on the list of filler words, for "tell us", and the points in "U.S." ended a sentence. Any words in another part of the
+question ("In Europe, what was ...") were dropped as well. (2) The sign was only checked when the filed value was negative.
+**Fix.** (1) "us" is filler only after tell, give or show. The text around the question may hold only framing words such as "answer in USD
+millions"; any other word means that the item is not read, so the answer is labelled "not SEC verified". (2) The sign must agree both ways, in
+the wording test too. Money paid out (dividends, capital expenditure) is exempt, because reports print it in brackets. "Net income (loss)"
+is the name of a line, not a loss. (3) The filter's year counts as the year asked, and an answer about another year is not verified.
+**Effect on the saved answers: none.** The table in the entry on labels and the 12 verified FinanceBench answers stay the same. The test sets
+do not ask about a country or a part of a company, which is why they did not show the fault.
+**Tests.** `sec/test_asked.py`, `sec/test_xbrl_check.py`, `evals/test_wording.py`. Also a test for the entry below on timeouts: work that fails after the
+timeout frees its slot.
+
+## 2026-12-25 · A timed-out question no longer lets a second one onto the busy model
+
+**Symptom.** Found in an outside review, before it was seen live. The server answers one question at a time. After 120 seconds the app told the
+visitor that it took too long and let the next question in, while the first one was still being worked on.
+**Cause.** The answer is made in a thread, and Python cannot stop a thread. `asyncio.wait_for` only stops waiting for it, and the slot was
+freed at that moment. The call to the model has its own limit of 120 seconds, so the overlap was usually short: the seconds spent on
+search before the call, or a slow SEC download after it.
+**Fix** (`run` in `api.py`). The visitor still gets the message after 120 seconds, but the slot and the place in the queue are freed only when
+the thread ends. If the answer does arrive late, it is stored for the next time the question is asked.
+**Limit.** Work that never ends would hold its slot. Calls to the model (120 s) and to the SEC (30 s) have their own timeouts, which end it.
+**Test.** `test_api.py`: with a model that is stuck, the second question waits, a third is turned away, two answers never run at once,
+and the late answer is stored. It fails on the code before this change.
+
 ## 2026-12-25 · Each answer says how far it was checked, and wrong items are withheld
 
 **Symptom.** After the search change below, 16 wrong answers of the loose-wording test were still shown, 11 of them to everyday questions.

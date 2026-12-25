@@ -380,15 +380,15 @@ def create_app(
         req: AskRequest, service: AnswerService, on_step: StepCallback | None = None
     ) -> AskResponse:
         """Answer off the event loop (generation blocks for seconds). Caller has
-        passed admit(); run() leaves the gate itself when the work is done, so a
-        closed browser tab does not free the slot while the model still works."""
+        passed admit(); run() leaves the gate itself when the work is done, so neither a
+        closed browser tab nor a timeout frees the slot while the model still works."""
 
         def waiting(ahead: int, eta_s: int) -> None:
             if on_step is not None:
                 plural = "s" if ahead != 1 else ""
                 on_step("queue", f"{ahead} question{plural} ahead of yours, about {eta_s} s")
 
-        result: AskResponse | None = None
+        worker: asyncio.Task[AskResponse] | None = None
         started: float | None = None  # when this run got the model
 
         def failed(status: int, detail: str) -> RunFailed:
@@ -396,31 +396,35 @@ def create_app(
             held = 0.0 if started is None else time.perf_counter() - started
             return RunFailed(status, detail, model_ms=int(held * 1000))
 
+        def free_slot(w: asyncio.Task[AskResponse]) -> None:
+            """Called when the thread ends, also when that is after the timeout."""
+            ok = not w.cancelled() and w.exception() is None
+            fresh = ok and started is not None and not w.result().cached
+            gate.release(time.perf_counter() - (started or 0.0) if fresh else None)
+            gate.leave()
+
         try:
             if service.is_stored(req):
                 # Asked before: no model work, so it does not wait in line.
-                result = await asyncio.to_thread(service.answer, req, on_step)
-                return finish(result)
+                return finish(await asyncio.to_thread(service.answer, req, on_step))
             await gate.acquire(waiting)
             started = time.perf_counter()
-            try:
-                result = await asyncio.wait_for(
-                    asyncio.to_thread(service.answer, req, on_step),
-                    timeout=settings.request_timeout_s,
-                )
-            finally:
-                fresh = result is not None and not result.cached
-                gate.release(time.perf_counter() - started if fresh else None)
-        except TimeoutError as e:
-            raise failed(504, "The model took too long.") from e
+            worker = asyncio.create_task(asyncio.to_thread(service.answer, req, on_step))
+            worker.add_done_callback(free_slot)
+            # Not wait_for: that would give up on the thread, which cannot be stopped, and
+            # the next question would reach a model that is still busy with this one.
+            await asyncio.wait({worker}, timeout=settings.request_timeout_s)
+            if worker.done():
+                return finish(worker.result())
         except Exception as e:
             # e.g. the model server is down: tell the user, keep the details in the log.
             log.exception("ask failed")
             raise failed(503, "The model is unavailable. Please try again shortly.") from e
         finally:
-            gate.leave()
-        assert result is not None
-        return finish(result)
+            if worker is None:  # else free_slot leaves the gate
+                gate.leave()
+        log.warning("ask timed out after %.0f s", settings.request_timeout_s)
+        raise failed(504, "This took too long. Please ask again in a minute.")
 
     def finish(result: AskResponse) -> AskResponse:
         metrics.record(result)

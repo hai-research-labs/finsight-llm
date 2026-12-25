@@ -19,7 +19,7 @@ from finsight.sec.facts import COMPUTED, METRICS
 
 _FILLER_TEXT = """
     a an the of in on at as by for to from and is are was were be been do does did has have had
-    what what's whats which how much many can could you please tell give show me us hey hi
+    what what's whats which how much many can could you please tell give show me hey hi
     hello thanks thank i we want need know its it their they whole overall
     company fiscal fy year years year-end end ended total annual full latest reported report
     amount level figure value usd dollar dollars million millions billion billions thousand
@@ -79,9 +79,29 @@ _NAMES: tuple[tuple[str, str], ...] = (
 _YEAR = re.compile(r"\b(?:FY\s?)?((?:19|20)\d{2})\b|\bFY\s?(\d{2})\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+(?:[&'-][a-z0-9]+)*")
 # "(in USD millions)" and "(formerly known as Square)" say nothing about the item.
-_ASIDE = re.compile(r"\((?:in|formerly)\b[^)]*\)", re.IGNORECASE)
+_ASIDE = re.compile(
+    r"\((?:in (?:units of )?(?:usd|us\$|\$|dollars|thousand|million|billion|percent|%)|formerly\b)"
+    r"[^)]*\)",
+    re.IGNORECASE,
+)
+# "tell us" is not the United States, and the points of "U.S." do not end a sentence.
+_TELL_US = re.compile(r"\b(?:tell|give|show) us\b", re.IGNORECASE)
+_UNITED_STATES = re.compile(r"\bU\.S\.(?:A\.)?", re.IGNORECASE)
 # "Using the balance sheet, how much ...": each sentence or lead-in is read by itself.
 _PART = re.compile(r"(?<=[.?!:])\s+|,\s+(?=what\b|how\b)", re.IGNORECASE)
+# Words a sentence around the question may use ("Answer in USD millions."). Any other word,
+# as in "In Europe, what was revenue?", can change what is asked.
+_FRAMING_TEXT = """
+    answer question questions following respond response state round rounded calculate compute
+    using use based basing base your judgments judgment primarily provided provide only within
+    information details shown stated clearly plainly displayed outlined line items item relying
+    drawing conclusions according when referencing assume assuming that public equities analyst
+    investment banking perspective standpoint metric off who access has
+    given one two decimal place places solution
+    income statement statements balance sheet cash flow flows operations financial position
+    p&l profit loss best abilities approach asked utilizing utilize percents here's here percent
+"""
+_FRAMING = frozenset(_FRAMING_TEXT.split())
 # A question with its own definition may mean something else than the usual item.
 _OWN_DEFINITION = re.compile(r"\bdefin|\bexclud|\badjusted\b|\bsegment", re.IGNORECASE)
 
@@ -116,9 +136,13 @@ def _consecutive(years: set[int]) -> bool:
     return max(years) - min(years) == 1
 
 
-def _item(text: str) -> str | None:
+def _left(text: str) -> list[str]:
     words = _WORD.findall(_YEAR.sub(" ", text).replace("%", " percent ").lower())
-    left = " ".join(w for w in words if w not in _WITHOUT_MEANING)
+    return [w for w in words if w not in _WITHOUT_MEANING]
+
+
+def _item(words: list[str]) -> str | None:
+    left = " ".join(words)
     return next((key for names, key in _NAMES if re.fullmatch(names, left)), None)
 
 
@@ -126,9 +150,12 @@ def asked_item(question: str, ticker: str, companies: Mapping[str, str]) -> Aske
     """The one reported item the question asks for, or None when it is not certain."""
     if _OWN_DEFINITION.search(question):
         return None
-    text = without_names(_ASIDE.sub(" ", question), [ticker], dict(companies))
-    found = {key for part in _PART.split(text) if (key := _item(part))}
-    if len(found) != 1:
+    text = _TELL_US.sub(" ", _UNITED_STATES.sub("US ", _ASIDE.sub(" ", question)))
+    parts = [_left(p) for p in _PART.split(without_names(text, [ticker], dict(companies)))]
+    items = [_item(words) for words in parts]
+    found = {key for key in items if key}
+    around = {w for words, key in zip(parts, items, strict=True) if not key for w in words}
+    if len(found) != 1 or not around <= _FRAMING:
         return None
     key = found.pop()
     years = years_in(question)
