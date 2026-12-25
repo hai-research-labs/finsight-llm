@@ -38,6 +38,7 @@ from finsight.schemas import (
     Citation,
     Filters,
     TracePassage,
+    Verification,
 )
 
 if TYPE_CHECKING:
@@ -144,6 +145,7 @@ class AnswerService:
             passages: Sequence[Passage],
             verdict: Verdict,
             calculation: CalculationInfo | None = None,
+            verification: Verification | None = None,
         ) -> AskResponse:
             cited = set(cited_sources(text)) if verdict.ok else set()
             tracer.passages = [
@@ -156,6 +158,7 @@ class AnswerService:
                 citations=_citations(text, passages) if verdict.ok else [],
                 refused=not verdict.ok,
                 reason=reason,
+                verification=verification,
                 model=self.llm.name,
                 request_id=request_id,
                 latency_ms=int((time.perf_counter() - start) * 1000),
@@ -234,7 +237,7 @@ class AnswerService:
                 from finsight.sec.series import series_text
 
                 return respond(series_text(info), [], Verdict(True)).model_copy(
-                    update={"series": info}
+                    update={"series": info, "verification": "sec_verified"}
                 )
 
         # Pasted context wins; otherwise search the 10-K library.
@@ -319,16 +322,26 @@ class AnswerService:
             else:
                 t.detail = "Passed"
         message = out.message
+        verification: Verification | None = "in_source"
+        sec_reached = True
         if out.ok and self.xbrl_check and self.series is not None and not req.context:
-            message, out = self._cross_check(req.question, text, out, tracer)
+            check = self._cross_check(req, text, tracer)
+            sec_reached = check.sec_reached
+            if check.problem is not None:
+                message, out = check.problem, Verdict(False, Reason.XBRL_MISMATCH)
+            elif check.verified:
+                verification = "sec_verified"
         if out.ok:
             text = in_asked_unit(req.question, text)
+        else:
+            verification = None if out.reason is Reason.MODEL_REFUSED else "withheld"
         if not out.ok and self.enforce_output_checks:
-            result = respond(message, passages, out, calculation)
+            result = respond(message, passages, out, calculation, verification)
         else:
             # With checks off (evaluation), keep the raw answer but still report the reason.
-            result = respond(text, passages, out, calculation)
-        if self.cache_size > 0:
+            result = respond(text, passages, out, calculation, verification)
+        # An answer the SEC data could not be compared with is checked again next time.
+        if self.cache_size > 0 and sec_reached:
             with self._lock:
                 self._cache[key] = result
                 self._cache.move_to_end(key)
@@ -336,41 +349,63 @@ class AnswerService:
                     self._cache.popitem(last=False)
         return result
 
-    def _cross_check(
-        self, question: str, text: str, verdict: Verdict, tracer: Tracer
-    ) -> tuple[str, Verdict]:
-        """XBRL cross-check of a passed answer: (message if declined, verdict)."""
-        from finsight.sec.xbrl_check import cross_check, explain
+    def _cross_check(self, req: AskRequest, text: str, tracer: Tracer) -> SecCheck:
+        """Compare an answer that passed the other checks with the company's SEC data:
+        first each figure it uses, then its result with the item asked for."""
+        from finsight.sec.asked import asked_item
+        from finsight.sec.xbrl_check import check_asked, cross_check, explain, explain_asked
 
         assert self.series is not None
         with tracer.step("SEC cross-check", kind="TOOL") as t:
-            company = self.series.company(question)
+            company = self.series.company(req.question, req.filters.ticker if req.filters else None)
             if company is None:
                 t.detail = "Not checked: the question does not name one listed company"
-                return verdict.message, verdict
+                return SecCheck()
+            ticker, name = company
             try:
-                _, facts = self.series.facts(company[0])
+                _, facts = self.series.facts(ticker)
             except Exception as e:  # SEC unreachable: the earlier checks stand
-                log.warning("SEC cross-check for %s failed: %s", company[0], e)
+                log.warning("SEC cross-check for %s failed: %s", ticker, e)
                 t.detail = "Not checked: the SEC data could not be fetched"
-                return verdict.message, verdict
-            result = cross_check(text, facts)
-            t.ok = result.ok
-            if not result.ok:
+                return SecCheck(sec_reached=False)
+            name = name.title() if name.isupper() else name
+            inputs = cross_check(text, facts)
+            if not inputs.ok:
+                t.ok = False
                 t.detail = (
-                    f"Failed: {len(result.mismatches)} figure(s) differ from what "
-                    f"{company[0]} reported to the SEC"
+                    f"Failed: {len(inputs.mismatches)} figure(s) differ from what "
+                    f"{ticker} reported to the SEC"
                 )
-                name = company[1].title() if company[1].isupper() else company[1]
-                return explain(result, name), Verdict(False, Reason.XBRL_MISMATCH)
+                return SecCheck(problem=explain(inputs, name))
+            asked = asked_item(req.question, ticker, {ticker: company[1]})
+            result = check_asked(asked, text, facts)
+            if result is not None:
+                t.ok = result.ok
+                t.detail = (
+                    f"{result.stated} {'matches' if result.ok else 'is not'} the "
+                    f"{result.asked.label} {ticker} filed for fiscal {result.year}"
+                )
+                return (
+                    SecCheck(verified=True)
+                    if result.ok
+                    else SecCheck(problem=explain_asked(result, name))
+                )
             t.detail = (
-                f"{len(result.checked)} figure(s) match {company[0]}'s SEC data"
-                if result.checked
-                else "Not checked: no standard line item with a year and unit"
-            ) + (
-                f"; {result.unchecked} not checkable" if result.checked and result.unchecked else ""
+                f"{len(inputs.checked)} figure(s) match {ticker}'s SEC data, but the result "
+                "was not compared with the item asked for"
+                if inputs.checked
+                else "Not checked: no standard line item to compare"
             )
-        return verdict.message, verdict
+        return SecCheck()
+
+
+@dataclass(frozen=True)
+class SecCheck:
+    """Outcome of the comparison with SEC data."""
+
+    verified: bool = False  # the result is the filed value of the item asked for
+    problem: str | None = None  # the message to show instead of the answer
+    sec_reached: bool = True
 
 
 def _reason_words(verdict: Verdict) -> str:

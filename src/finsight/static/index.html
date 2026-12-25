@@ -57,6 +57,9 @@
   .a .label { color:var(--ok); }
   .refused .label { color:var(--warn); }
   .text { white-space:pre-wrap; }
+  .check { margin-top:8px; font-size:12.5px; color:var(--muted); }
+  .check b { display:inline-block; margin-right:8px; padding:1px 9px; border:1px solid var(--warn); border-radius:999px; color:var(--warn); font-weight:600; }
+  .check.verified b { border-color:var(--ok); color:var(--ok); }
   .headline { font-size:17px; font-weight:600; }
   .hint { color:var(--muted); font-size:13px; margin-top:6px; }
   .interp { color:var(--muted); font-size:12.5px; margin-bottom:6px; }
@@ -154,12 +157,12 @@
 <main class="wrap">
   <section class="intro">
     <h1>{{product}}</h1>
-    <p class="tagline">Enterprise-grade answers from SEC filings, verified and cited.</p>
+    <p class="tagline">Enterprise-grade answers from SEC filings, cited, checked and clearly labelled.</p>
     <p>Ask about any US public company's annual report (Form 10-K, filed with the SEC).</p>
     <ul class="features" aria-label="What {{product}} offers">
       <li><b>Source quoted</b>Each answer shows the passage of the 10-K it was read from.</li>
       <li><b>Calculations shown</b>A ratio or growth rate lists the reported values and the formula used.</li>
-      <li><b>No guessing</b>When the report does not contain the answer, {{product}} says so.</li>
+      <li><b>Clear labels</b>Each answer says whether it matches the company's SEC data. One that fails a check is withheld.</li>
       <li><b>Any US company</b>Add a company by its stock ticker; multi-year data comes directly from SEC filings.</li>
       <li><b>For AI assistants</b>Other AI tools can use the same service through the <a href="/integrations">Model Context Protocol (MCP)</a>.</li>
     </ul>
@@ -218,7 +221,7 @@
 
 <footer>
   <div class="wrap">
-    <p><b>Limitations.</b> Only annual reports (10-K) of US listed companies are used, so quarterly results, news and share prices are not covered. One report covers at most three fiscal years. {{product}} is built for figures; descriptive questions, such as risk factors, are often declined. The search sometimes misses the right passage, and then the question is declined. In tables that show several years, a figure from the neighbouring year can occasionally be picked; it does appear in the report, so this cannot be detected automatically, which is why every answer shows its source. The 20 most recently added companies are kept; older additions are removed. Nothing here is investment advice.</p>
+    <p><b>Limitations.</b> Only annual reports (10-K) of US listed companies are used, so quarterly results, news and share prices are not covered. One report covers at most three fiscal years. {{product}} is built for figures; descriptive questions, such as risk factors, are often declined. The search sometimes misses the right passage, and then the question is declined. A standard figure is compared with the company's SEC data; any other answer is labelled “not SEC verified”, so please check its source passage. The 20 most recently added companies are kept; older additions are removed. Nothing here is investment advice.</p>
     <p>{{product}}, an independent project by Yoga Suhas &middot; <a href="{{repo_url}}">Source code</a></p>
   </div>
 </footer>
@@ -253,12 +256,12 @@
     share_price: "Not in an annual report",
     no_sources: "Company not found",
     model_refused: "Not found in the report",
-    ungrounded_numbers: "Not shown: a figure could not be verified",
-    missing_citation: "Not shown: the source could not be verified",
-    ungrounded_inputs: "Not shown: a figure could not be verified",
-    bad_calculation: "Not shown: the calculation could not be verified",
+    ungrounded_numbers: "Withheld: a figure is not in the source",
+    missing_citation: "Withheld: no source for the answer",
+    ungrounded_inputs: "Withheld: a figure is not in the source",
+    bad_calculation: "Withheld: the calculation could not be checked",
     ambiguous: "Which margin?",
-    xbrl_mismatch: "Not shown: a figure differs from the company's SEC data",
+    xbrl_mismatch: "Withheld: differs from the company's SEC data",
   };
   const NOT_VERIFIED = new Set(["ungrounded_numbers", "missing_citation", "ungrounded_inputs", "bad_calculation"]);
 
@@ -636,7 +639,7 @@
   const STEP_NAMES = {
     "input checks": "Input checks", "stored answer": "Stored answer", "search": "Search",
     "topic check": "Topic check", "model": "Language model", "answer checks": "Answer checks",
-    "SEC figures": "SEC figures", "clarify": "Clarify",
+    "SEC figures": "SEC figures", "SEC cross-check": "SEC comparison", "clarify": "Clarify",
   };
 
   function seconds(ms) {
@@ -674,6 +677,20 @@
     return d;
   }
 
+  // How far the answer was checked (`verification`, finsight.schemas).
+  function checkBlock(data, hadContext) {
+    const verified = data.verification === "sec_verified";
+    const box = el("div", "check" + (verified ? " verified" : ""));
+    box.appendChild(el("b", "", verified ? "SEC verified"
+      : "Found in " + (hadContext ? "your text" : "the filing") + ", not SEC verified"));
+    box.appendChild(el("span", "", verified
+      ? (data.series ? "These are the figures the company filed with the SEC." : "The result matches the figures the company filed with the SEC.")
+      : /\d/.test(stripTags(data.answer))
+        ? "Each figure is in the passage it cites, but the result was not compared with SEC data. Please check the source passage."
+        : "The answer cites the source passage. Text cannot be compared with SEC data, so please read the passage."));
+    return box;
+  }
+
   function showAnswer(data, question, hadContext) {
     if (!replaying) { chat.items.push({ t: "a", data, question, hadContext }); save(); }
     const refused = data.refused;
@@ -707,6 +724,7 @@
       } else {
         div.appendChild(el("div", "text", stripTags(data.answer)));
       }
+      if (data.verification) div.appendChild(checkBlock(data, hadContext));
       if (data.citations.length) div.appendChild(sourcesBlock(data.citations, figuresOf(data.calculation)));
     }
     if (data.trace) div.appendChild(traceBlock(data.trace, data.cached));

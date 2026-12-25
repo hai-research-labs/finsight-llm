@@ -27,7 +27,7 @@ The analyst has to find what changed, compare companies, and trust the numbers.
 
 | | The analyst needs to |
 |---|---|
-| R1 | trust every figure without checking it again: each one is cited, recomputed and compared with the company's SEC data, or the answer is declined |
+| R1 | see at once how far to trust a figure: each one is cited and recomputed, and a label says whether the result was also compared with the company's SEC data. An answer that fails a check is withheld |
 | R2 | see what changed since last year's report, in the text and in the figures |
 | R3 | compare companies and years on the same definitions |
 | R4 | ask in everyday words, and ask follow-up questions |
@@ -36,7 +36,15 @@ The analyst has to find what changed, compare companies, and trust the numbers.
 
 ## Features
 
-R1 is served today for figures: citations, the calculator, the SEC cross-check and multi-year tables. Its
+R1 is served today for figures: citations, the calculator, the SEC cross-check, multi-year tables, and three labels:
+
+- **SEC verified:** the result equals what the company filed for the item and year asked.
+- **Found in the filing, not SEC verified:** each figure is in the passage it cites, but the result was not
+  compared with SEC data: the item is not a standard one, the question was not recognized as asking for it,
+  or the SEC could not be reached. The reader should check the passage.
+- **Withheld:** an answer was written but failed a check.
+
+Its
 measurements are in the [README](../README.md#results). Next, in order:
 
 | | Feature | Serves | Measure | Target before the next feature starts |

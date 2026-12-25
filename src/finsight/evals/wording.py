@@ -113,20 +113,23 @@ def pick_facts(ticker: str, year: int, facts: Facts, n: int, start: int) -> list
 _ANSWER_LINE = re.compile(r"^\s*Answer:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 _SOURCE = re.compile(r"\[Source[^\]]*\]")
 _AMOUNT = re.compile(
-    r"(?P<dollar>\$\s?)?\(?(?P<num>\d[\d,]*(?:\.\d+)?)\)?\s*"
+    r"(?P<minus>[-\u2212(]\s?)?(?P<dollar>\$\s?)?(?P<minus2>[-\u2212(])?(?P<num>\d[\d,]*(?:\.\d+)?)\)?\s*"
     r"(?P<unit>%|percent\b|thousand|million|billion)?",
     re.IGNORECASE,
 )
+_FALL = re.compile(r"\bloss|\bfell\b|\bdown\b|decreas|declin|shrank|shrunk|negative", re.I)
 
 
 def states(answer: str, fact: Fact) -> bool:
     """The answer gives the fact's value: within 1% for an amount, 0.15 points for a
     percentage, or half a point when the answer rounds to a whole number ("12%"), as reports
-    do. The unit counts: "$195,929" for 195,929 million is not the value. The sign
-    does not, because "fell by 5%" and "-5%" both state it."""
+    do. The unit counts: "$195,929" for 195,929 million is not the value. So does a loss or a
+    fall: "5.3%" is not a margin of -5.3%, while "-5.3%" and "fell by 5.3%" are."""
     line = _ANSWER_LINE.findall(answer)
     text = _SOURCE.sub("", line[-1] if line else answer)
     for m in _AMOUNT.finditer(text):
+        if fact.value < 0 and not (m["minus"] or m["minus2"] or _FALL.search(answer)):
+            continue
         number = float(m["num"].replace(",", ""))
         unit = (m["unit"] or "").lower()
         if unit in ("%", "percent"):
@@ -148,7 +151,9 @@ def outcome(response: Mapping[str, Any], fact: Fact) -> Outcome:
 
 def summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Per wording: the outcomes, and the comparison with the formal question on the
-    facts asked in both (lost = right only when asked formally, gained = the reverse)."""
+    facts asked in both (lost = right only when asked formally, gained = the reverse).
+    `verified` counts the answers labelled "SEC verified" (finsight.schemas)."""
+    verified = Counter(r["wording"] for r in rows if r.get("verification") == "sec_verified")
     by_wording: dict[str, dict[str, str]] = {}
     for r in rows:
         by_wording.setdefault(r["wording"], {})[r["fact"]] = r["outcome"]
@@ -162,6 +167,7 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
         out[wording] = {
             "n": len(results),
             **{o: counts[o] for o in ("right", "wrong", "declined")},
+            "verified": verified[wording],
             "lost": lost,
             "gained": gained,
             "mcnemar_p": round(mcnemar_p(lost, gained), 4),

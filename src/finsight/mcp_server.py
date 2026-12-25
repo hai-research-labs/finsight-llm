@@ -70,8 +70,11 @@ def ask_10k(question: str, ticker: str | None = None, year: int | None = None) -
         ticker: optional, restricts the search to one company (e.g. "AAPL").
         year: optional fiscal year of the filing (e.g. 2026).
 
-    The answer cites [Source n] passages listed in `citations`. If the filings do
-    not support an answer, `refused` is true and `reason` says why.
+    The answer cites [Source n] passages listed in `citations`. `verification` says how
+    far it was checked: "sec_verified" (the result equals the value the company filed with
+    the SEC), "in_source" (each figure is in its cited passage, but the result was not
+    compared with SEC data; say so when you repeat it) or "withheld" (it failed a check).
+    If the filings do not support an answer, `refused` is true and `reason` says why.
     """
     return get_service().answer(AskRequest(question=question, filters=_filters(ticker, year)))
 

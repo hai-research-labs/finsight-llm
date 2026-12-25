@@ -1,0 +1,65 @@
+"""Reading the item a question asks for, strictly: unsure means None."""
+
+from __future__ import annotations
+
+import pytest
+
+from finsight.data.companies import FINANCEBENCH_TICKERS
+from finsight.evals.search import EVERYDAY, label_of
+from finsight.sec.asked import Asked, asked_item, one_year
+
+COMPANIES = {ticker: name for name, ticker in FINANCEBENCH_TICKERS.items()}
+
+
+@pytest.mark.parametrize("key", EVERYDAY)
+@pytest.mark.parametrize("ticker", ["AMCR", "JNJ", "MMM"])
+def test_reads_every_tested_item_formal_and_everyday(key: str, ticker: str) -> None:
+    name = COMPANIES[ticker]
+    formal = f"What was {name}'s {label_of(key)} in fiscal 2023?"
+    everyday = EVERYDAY[key].format(c=name.lower(), y=2023)
+    assert asked_item(formal, ticker, COMPANIES) == Asked(key, 2023)
+    assert asked_item(everyday, ticker, COMPANIES) == Asked(key, 2023)
+
+
+@pytest.mark.parametrize(
+    ("question", "key", "year"),
+    [
+        ("NFLX research and development expense FY17", "rnd", 2017),
+        ("What is Netflix's net income?", "net_income", None),
+        ("Netflix revenue growth from 2016 to 2017", "revenue_growth", 2017),
+        (
+            "Using only the information within the balance sheet, how much total assets did "
+            "Netflix have at the end of FY2021? Answer in USD millions.",
+            "total_assets",
+            2021,
+        ),
+        ("What is the FY2018 capital expenditure amount (in USD millions) for Netflix?",
+         "capex", 2018),
+    ],
+)  # fmt: skip
+def test_reads_other_forms(question: str, key: str, year: int | None) -> None:
+    assert asked_item(question, "NFLX", COMPANIES) == Asked(key, year)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What was Netflix's streaming revenue in 2023?",  # a part of revenue
+        "What was Netflix's net income per share in 2023?",
+        "What was Netflix's revenue in the third quarter of 2023?",
+        "What were Netflix's revenue and net income in 2023?",  # two items
+        "What was Netflix's net income in 2021, 2022 and 2023?",  # several years
+        "What was Netflix's adjusted net income in 2023?",
+        "What is Netflix's current ratio in 2023? Current ratio is defined as cash / debt.",
+        "How much did Netflix make in 2023?",  # sales or profit
+        "What are Netflix's main risks?",
+    ],
+)
+def test_anything_uncertain_is_not_read(question: str) -> None:
+    assert asked_item(question, "NFLX", COMPANIES) is None
+
+
+def test_growth_needs_two_consecutive_years() -> None:
+    assert one_year({2016, 2017}, "revenue_growth") == 2017
+    assert one_year({2015, 2017}, "revenue_growth") is None
+    assert one_year({2016, 2017}, "revenue") is None

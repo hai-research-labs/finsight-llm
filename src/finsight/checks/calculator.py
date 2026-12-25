@@ -29,6 +29,7 @@ _INPUT_RE = re.compile(
     re.MULTILINE,
 )
 _FORMULA_RE = re.compile(r"^\s*Formula:\s*(?P<f>.+?)\s*$", re.MULTILINE)
+_INPUTS_RE = re.compile(r"^\s*Inputs:", re.MULTILINE)
 _ANSWER_RE = re.compile(r"^\s*Answer:\s*(?P<a>.+?)\s*$", re.MULTILINE)
 _NUMBER_RE = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
 # An input must be one figure, not arithmetic ("(1,656 + 2,083) / 2"): the
@@ -109,6 +110,9 @@ def parse(answer: str) -> Calculation | None:
     """Parse a show-your-work block. None if the answer has no formula (plain lookup)."""
     formula = _FORMULA_RE.search(answer)
     if formula is None:
+        # Inputs without a formula or a result: the model ran out of room before the end.
+        if _INPUTS_RE.search(answer) and answer_line(answer) is None:
+            raise CalculationError("the calculation is not finished")
         return None
     operands = tuple(
         _operand(m.group(1), m.group("value"), m.group("src")) for m in _INPUT_RE.finditer(answer)
@@ -299,14 +303,17 @@ def _with_units(checked: Checked) -> str:
     return model[: number.start()] + checked.answer + model[number.end() :]
 
 
+def answer_line(text: str) -> str | None:
+    """What stands after "Answer:", or None."""
+    m = _ANSWER_RE.search(text)
+    return m.group("a") if m else None
+
+
 def final_answer(text: str) -> str:
     """The Answer line of a show-your-work block, else the whole text.
 
     Evaluation scores this, so an input figure that happens to equal the gold
     answer is not counted as a correct result.
     """
-    if _FORMULA_RE.search(text):
-        m = _ANSWER_RE.search(text)
-        if m:
-            return m.group("a")
-    return text
+    line = answer_line(text) if _FORMULA_RE.search(text) else None
+    return text if line is None else line
