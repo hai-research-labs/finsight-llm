@@ -9,6 +9,15 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · The rebuilt library reaches the app, and the system figure shows how
+
+**Library.** `INDEX_REVISION=eadfce0` (20,579 passages, 34 companies, 73 filings) is pinned in the Dockerfile. It is the library rebuilt after the
+fiscal-year fix, with which the results since 2026-12-24 were measured: Johnson & Johnson's report for the year that ended on January 1, 2023 is
+labelled 2022 instead of 2023. The published files were compared with the measured ones by checksum. Before the release both Qdrant collections were
+searched for filings added by visitors under the old rule; there were none.
+**Figure.** The system design on the Architecture page suggested that the server loads the index from Hugging Face. It now shows that the index files
+are copied into the app image when GitHub Actions builds it, and that the model server downloads the model only at its first start.
+
 ## 2026-12-25 · Descriptive answers after the search change
 
 The local judge (Ragas with Qwen2.5 7B, entry of 2026-12-23, same questions) on run `rag-search-v3`:

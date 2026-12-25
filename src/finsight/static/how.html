@@ -121,14 +121,14 @@
   <p>All parts run as separate containers on one cloud server, behind a single HTTPS entry point. The model and the report index were prepared on a laptop; releases arrive through the delivery pipeline at the bottom.</p>
   <figure class="card diagram sysfig">
     <div class="scroll">
-    <svg viewBox="0 0 800 624" role="img" aria-labelledby="dgt dgd">
+    <svg viewBox="0 0 800 656" role="img" aria-labelledby="dgt dgd">
       <title id="dgt">System design of {{product}}</title>
-      <desc id="dgd">A web browser finds the server through Cloudflare DNS and connects to Caddy, which provides HTTPS, on one AWS EC2 server (us-east-2, 2 vCPU, 8 GB) running Docker Compose. In the {{product}} app container, a Python FastAPI service, a question passes admission (rate limit and queue), the answer cache, input checks and the router. A standard item over a range of years is answered from SEC EDGAR XBRL figures; other questions go through hybrid search in Qdrant, the model client calling the llama.cpp server with the fine-tuned model, and answer checks with a calculator, and the response streams back through Caddy with its trace. Every step sends a span to Phoenix, reachable only through an SSH tunnel. AI assistants will reach the same service through MCP over HTTPS (planned). On GitHub, Actions test every pull request and publish the image to the GHCR registry, tagged live; the release timer on the server pulls it, verifies it and rolls back on failure. The model is fine-tuned on a laptop and published with the index on Hugging Face, from where the model server loads it at start.</desc>
+      <desc id="dgd">A web browser finds the server through Cloudflare DNS and connects to Caddy, which provides HTTPS, on one AWS EC2 server (us-east-2, 2 vCPU, 8 GB) running Docker Compose. In the {{product}} app container, a Python FastAPI service, a question passes admission (rate limit and queue), the answer cache, input checks and the router. A standard item over a range of years is answered from SEC EDGAR XBRL figures; other questions go through hybrid search in Qdrant, the model client calling the llama.cpp server with the fine-tuned model, and answer checks with a calculator, and the response streams back through Caddy with its trace. Every step sends a span to Phoenix, reachable only through an SSH tunnel. AI assistants reach the same service through MCP over HTTPS. On GitHub, Actions test every pull request and publish the image to the GHCR registry, tagged live; the release timer on the server pulls it, verifies it and rolls back on failure. The model is fine-tuned on a laptop and published with the index on Hugging Face. The model server downloads the model at its first start and keeps it on the server; the index files are copied into the app image when GitHub Actions builds it, and the app loads them into Qdrant.</desc>
       <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z"/></marker></defs>
       <rect class="frame aws" x="12" y="88" width="776" height="408" rx="12"/>
       <rect class="frame app" x="44" y="186" width="726" height="202" rx="12"/>
-      <rect class="frame" x="12" y="524" width="394" height="92" rx="12"/>
-      <rect class="frame" x="418" y="524" width="370" height="92" rx="12"/>
+      <rect class="frame" x="12" y="524" width="394" height="124" rx="12"/>
+      <rect class="frame" x="418" y="524" width="370" height="124" rx="12"/>
       <rect class="box" x="64" y="12" width="140" height="52" rx="9"/>
       <text class="t" x="134" y="34" text-anchor="middle">Web browser</text>
       <text class="s" x="134" y="50" text-anchor="middle">chat page</text>
@@ -203,7 +203,7 @@
       <path class="ln" d="M428 344.0 H389" marker-end="url(#ar4)"/>
       <path class="ln" d="M246 344.0 H207" marker-end="url(#ar4)"/>
       <path class="ln" d="M64 344.0 H28 V136.0 H61" marker-end="url(#ar4)"/>
-      <path class="ln dash" d="M498 64 V203" marker-end="url(#ar4)"/>
+      <path class="ln" d="M498 64 V203" marker-end="url(#ar4)"/>
       <path class="ln" d="M680 206 V67" marker-end="url(#ar4)"/>
       <path class="ln dash" d="M680 370 V421" marker-end="url(#ar4)"/>
       <path class="ln dash" d="M498 370 V421" marker-end="url(#ar4)"/>
@@ -212,21 +212,22 @@
       <path class="ln" d="M316 550 V479" marker-end="url(#ar4)"/>
       <path class="ln" d="M610 576.0 H571" marker-end="url(#ar4)"/>
       <path class="ln dash" d="M498 550 V479" marker-end="url(#ar4)"/>
+      <path class="ln dash" d="M498 602 V624 H134 V605" marker-end="url(#ar4)"/>
       <text class="f" x="226" y="132" text-anchor="start">AWS EC2 SERVER · us-east-2</text>
       <text class="f" x="226" y="148" text-anchor="start">2 vCPU · 8 GB · DOCKER COMPOSE</text>
       <text class="f" x="400" y="292.0" text-anchor="middle">APP CONTAINER · PYTHON, FASTAPI</text>
       <text class="f" x="24" y="541" text-anchor="start">GITHUB</text>
       <text class="f" x="776" y="541" text-anchor="end">LAPTOP AND HUGGING FACE</text>
       <text class="s lab" x="506.0" y="132" text-anchor="start">MCP over HTTPS</text>
-      <text class="s lab" x="506.0" y="146" text-anchor="start">(planned)</text>
       <text class="s lab" x="688.0" y="132" text-anchor="start">a range</text>
       <text class="s lab" x="688.0" y="146" text-anchor="start">of years</text>
       <text class="s lab" x="142.0" y="412" text-anchor="start">spans</text>
       <text class="s lab" x="324.0" y="514" text-anchor="start">pulls image</text>
-      <text class="s lab" x="506.0" y="514" text-anchor="start">model at start</text>
+      <text class="s lab" x="506.0" y="514" text-anchor="start">model, first start only</text>
+      <text class="s lab" x="142.0" y="640" text-anchor="start">index files, when the image is built</text>
     </svg>
     </div>
-    <figcaption>Solid arrows follow a request and a release; dashed arrows are lookups, calls to services and telemetry. Inside the AWS server, each box outside the app runs as its own container.</figcaption>
+    <figcaption>Solid arrows follow a request and a release; dashed arrows are lookups, calls to services and telemetry. Hugging Face stores the files but answers no questions: GitHub Actions copies the index files into the app image when it builds it, and the model server downloads the model at its first start and keeps it. Inside the AWS server, each box outside the app runs as its own container, except the release timer, which runs on the server itself.</figcaption>
   </figure>
   <div class="card scroll" style="padding:4px 6px; margin-top:12px">
     <table>
