@@ -29,12 +29,15 @@ _AMOUNT = re.compile(
 
 # "Net income (loss)" is the name of the line, not a statement that there was a loss.
 _LINE_NAME = re.compile(r"\((?:loss|losses|decrease)\)", re.IGNORECASE)
-_FALL = re.compile(r"\bloss|decreas|declin|\bfell\b|\bdown\b|shrank|shrunk|negative", re.IGNORECASE)
+_LOSS = re.compile(r"\bloss|negative", re.IGNORECASE)
+_FALL = re.compile(r"decreas|declin|\bfell\b|\bdown\b|shrank|shrunk", re.IGNORECASE)
 
 
-def says_loss_or_fall(text: str) -> bool:
-    """The words give a figure a negative meaning: "net loss of $5 million", "fell by 5%"."""
-    return bool(_FALL.search(_LINE_NAME.sub(" ", text)))
+def says_negative(text: str, *, growth: bool) -> bool:
+    """The words make the figure negative: "net loss of $5 million". A fall does so only for
+    growth ("sales fell by 5%"): "net income decreased to $5 million" is still a profit."""
+    text = _LINE_NAME.sub(" ", text)
+    return bool(_LOSS.search(text) or (growth and _FALL.search(text)))
 
 
 def asked_unit(question: str) -> str | None:

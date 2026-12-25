@@ -42,6 +42,9 @@ is the name of a line, not a loss. (3) The filter's year counts as the year aske
 do not ask about a country or a part of a company, which is why they did not show the fault.
 **Tests.** `sec/test_asked.py`, `sec/test_xbrl_check.py`, `evals/test_wording.py`. Also a test for the entry below on timeouts: work that fails after the
 timeout frees its slot.
+**Correction, found in the review of this fix.** The new sign rule read any word for a fall as a minus sign, so "Net income decreased to $3,033
+million" was withheld for a filed profit of $3,033 million, next to a message that gave the same value. A fall now makes only growth negative;
+a loss or a minus sign counts for every item. No saved answer was affected, but longer text answers would have been.
 
 ## 2026-12-25 · A timed-out question no longer lets a second one onto the busy model
 
