@@ -44,9 +44,9 @@ RUN mkdir -p /weights/fastembed \
     fi
 # The 10-K index, in its own layer: a new index does not re-download the embedder.
 ARG INDEX_REPO=yogasuhas/finsight-10k-index
-# Pinned dataset commit (20,268 chunks), so the image is reproducible. Re-pin after
+# Pinned dataset commit (20,579 chunks), so the image is reproducible. Re-pin after
 # scripts/publish_index.py uploads a rebuilt index.
-ARG INDEX_REVISION=82b2c6a7bd8a2af7b76f2bfe507401dd243f67de
+ARG INDEX_REVISION=eadfce09798f3e399e3bc78b2311cf6319a6d183
 RUN python -c "from huggingface_hub import snapshot_download as s; s('${INDEX_REPO}', repo_type='dataset', revision='${INDEX_REVISION}', local_dir='/weights/index', allow_patterns=['*.json', '*.jsonl', '*.npy'])"
 
 # ---------------------------------------------------------------- runtime ----
