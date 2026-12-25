@@ -19,11 +19,11 @@ from finsight.sec.facts import COMPUTED, METRICS
 
 _FILLER_TEXT = """
     a an the of in on at as by for to from and is are was were be been do does did has have had
-    what what's whats which how much many can could you please tell give show me hey hi
+    what what's whats can could you please tell give show me hey hi
     hello thanks thank i we want need know its it their they whole overall
     company fiscal fy year years year-end end ended total annual full latest reported report
     amount level figure value usd dollar dollars million millions billion billions thousand
-    thousands percents units unit make made year-over-year yoy all over
+    thousands percents all over
 """
 _WITHOUT_MEANING = frozenset(_FILLER_TEXT.split())
 _SALES = r"(?:net )?(?:revenues?|sales)"
@@ -69,7 +69,10 @@ _NAMES: tuple[tuple[str, str], ...] = (
     (r"net (?:profit |income )?margin", "net_margin"),
     (rf"percent(?:age)? {_SALES} (?:keep|kept) {_NET}", "net_margin"),
     (r"gross (?:profit )?margin", "gross_margin"),
-    (rf"{_SALES} growth(?: rate)?|growth(?: rate)? {_SALES}", "revenue_growth"),
+    (
+        rf"(?:yoy )?(?:{_SALES} growth(?: rate)?|growth(?: rate)? {_SALES})(?: yoy)?",
+        "revenue_growth",
+    ),
     (rf"percent(?:age)? {_SALES} {_CHANGE}(?: or {_CHANGE})?", "revenue_growth"),
     (rf"percent(?:age)? change {_SALES}", "revenue_growth"),
     (r"free cash flows?|fcf", "free_cash_flow"),
@@ -87,6 +90,11 @@ _ASIDE = re.compile(
 # "tell us" is not the United States, and the points of "U.S." do not end a sentence.
 _TELL_US = re.compile(r"\b(?:tell|give|show) us\b", re.IGNORECASE)
 _UNITED_STATES = re.compile(r"\bU\.S\.(?:A\.)?", re.IGNORECASE)
+# "How much did it make in sales" asks for an amount; "how did it make its sales" does not.
+_HOW_MUCH = re.compile(r"\bhow (?:much|many)\b", re.IGNORECASE)
+_MAKE = re.compile(r"\b(?:make|made)\b", re.IGNORECASE)
+_IN_UNITS_OF = re.compile(r"\bin units? of\b", re.IGNORECASE)  # "in units of percents"
+_YEAR_OVER_YEAR = re.compile(r"\byear[- ](?:over|on)[- ]year\b|\by/y\b", re.IGNORECASE)
 # "Using the balance sheet, how much ...": each sentence or lead-in is read by itself.
 _PART = re.compile(r"(?<=[.?!:])\s+|,\s+(?=what\b|how\b)", re.IGNORECASE)
 # Words a sentence around the question may use ("Answer in USD millions."). Any other word,
@@ -137,6 +145,9 @@ def _consecutive(years: set[int]) -> bool:
 
 
 def _left(text: str) -> list[str]:
+    text = _YEAR_OVER_YEAR.sub("yoy", _IN_UNITS_OF.sub("in ", text))
+    if _HOW_MUCH.search(text):
+        text = _MAKE.sub(" ", _HOW_MUCH.sub(" ", text))
     words = _WORD.findall(_YEAR.sub(" ", text).replace("%", " percent ").lower())
     return [w for w in words if w not in _WITHOUT_MEANING]
 

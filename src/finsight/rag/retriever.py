@@ -16,8 +16,8 @@ _YEAR = re.compile(r"\b(?:FY\s?)?(20[0-3]\d)\b", re.IGNORECASE)
 _FY_SHORT = re.compile(r"\bFY\s?(\d{2})\b", re.IGNORECASE)
 _LEGAL = "inc|corp|corporation|co|company|ltd|plc|holdings|group"
 _LEGAL_SUFFIX = re.compile(rf"\b({_LEGAL})\.?$", re.I)
-# The rest of the full name, as the company list shows it: "Boeing Co", "Amazon Com Inc".
-_FULL_NAME = rf"(?:,?\s+(?:com|{_LEGAL})\b\.?)*"
+# The rest of the full name, as the company list shows it: "Boeing Co", "Amazon.com, Inc.".
+_FULL_NAME = rf"(?:\.com\b)?(?:,?\s+(?:com|{_LEGAL})\b\.?)*"
 
 
 # Names people use that the SEC company name does not contain.

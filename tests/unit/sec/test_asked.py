@@ -44,6 +44,9 @@ def test_reads_the_question_the_company_list_fills_in(name: str) -> None:
         ("NFLX research and development expense FY17", "rnd", 2017),
         ("What is Netflix's net income?", "net_income", None),
         ("What was Netflix Inc's net loss in 2017?", "net_income", 2017),
+        ("What was Netflix.com's net income in 2017?", "net_income", 2017),
+        ("What was Netflix's year-over-year revenue growth in 2017?", "revenue_growth", 2017),
+        ("Netflix's FY2017 revenue growth? Answer in units of percents.", "revenue_growth", 2017),
         ("Netflix revenue growth from 2016 to 2017", "revenue_growth", 2017),
         (
             "Using only the information within the balance sheet, how much total assets did "
@@ -64,6 +67,13 @@ def test_reads_other_forms(question: str, key: str, year: int | None) -> None:
     [
         "What was Netflix's streaming revenue in 2023?",  # a part of revenue
         "What was Netflix's net income per share in 2023?",
+        "What were Netflix's unit sales in 2023?",
+        "How many units were Netflix's sales in 2023?",
+        "What was Netflix's year-over-year net income in 2023?",
+        "What was Netflix's yoy revenue in 2023?",
+        "How did Netflix make its revenue in 2023?",
+        "How does Netflix report revenue in 2023?",
+        "Which units had net sales in 2023 at Netflix?",
         "What was Netflix's revenue in the third quarter of 2023?",
         "What were Netflix's revenue and net income in 2023?",  # two items
         "What was Netflix's net income in 2021, 2022 and 2023?",  # several years

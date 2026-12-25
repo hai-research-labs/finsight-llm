@@ -21,7 +21,9 @@ name was removed from the question without "Co", and the word left over made the
 page itself proposes for nearly every company.
 **Fix.** (1) When the model finds nothing and the question asks for a standard item of one year, the reply gives the value filed with the SEC and
 says that it does not come from the passages (`from_sec`). "Net loss" is now a known term in the search and in the check. (2) The tip depends on the
-question. (3) The full legal name is removed as a whole.
+question. (3) The full legal name is removed as a whole. The review of this change found wordings that were read as an item although they ask for something
+else, such as "unit sales" and "how did Amazon make its revenue". Words like "unit", "which" and "how" without "much" are no longer skipped, so such
+a question gets no value and no label.
 **Effect.** The search returns the same passages for all 660 saved test questions. Of the 95 questions of the wording tests' first set that the
 model did not find, 91 now get the filed value. They still count as declined, so the published scores do not change.
 **Why the tests missed it.** The test questions use short company names, never the text that the page fills in, and hold no net loss. The names of
