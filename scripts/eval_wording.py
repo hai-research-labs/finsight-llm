@@ -1,7 +1,10 @@
 """Ask the running app the same facts in formal and loose wording (finsight.evals.wording).
 
-    # terminal 1: the app as in scripts/user_tests.py (Ollama on the GPU, the production
-    # prompt settings), with FINSIGHT_RATE_LIMIT_PER_MINUTE=1000
+    # terminal 1: the app on the GPU through Ollama, with the production prompt settings
+    $env:FINSIGHT_BACKEND="ollama"; $env:FINSIGHT_OLLAMA_MODEL="finsight-e2b-sw-r16"
+    $env:FINSIGHT_PROMPT_FORMAT="gemma4"; $env:FINSIGHT_ANSWER_FORMAT="show_work"
+    $env:FINSIGHT_RATE_LIMIT_PER_MINUTE="1000"
+    uv run uvicorn finsight.api:create_app --factory --port 8000
     # terminal 2
     $env:SEC_EDGAR_USER_AGENT="Your Name you@example.com"
     uv run python scripts/eval_wording.py --run-name wording-before

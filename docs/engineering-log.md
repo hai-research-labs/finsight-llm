@@ -9,6 +9,20 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · A user test before every release
+
+**Why.** Several faults were found by typing as a user does: cut-off names, wrong years, vague questions. The check after a deployment asks only two
+clean questions, so it could not find them.
+**Method.** `scripts/user_tests.py` now sends 40 questions to a running site and checks what a user would see: the right figure (taken from the SEC's
+data), the right label, questions to choose from, or an honest refusal. It covers phrasing, misspellings, calculations, questions that mean something
+else than they seem to, pasted text, misuse and odd input. It then checks the pages, the stored answer, the MCP endpoint and that the meter counted
+every request and the real model's time. Before, the script saved 39 replies for a person to read. The workflow "User tests" runs it on staging, by hand, before a tag.
+**Result on staging, commit 9ba81c9d.** All 50 checks as expected, and no wrong figure shown. One reply is safe but not helpful: "What was Best Buy's net
+profit margin in 2019?" is declined, because the model's calculation does not hold. The test accepts that, but no other figure than 3.4%. The meter's
+model time agrees with the traces of the answers within 2%, the first comparison with the real model.
+**Tests.** `test_user_tests.py` checks what the script counts as a wrong reply.
+**Rule.** Each fault that a user finds becomes a case in this file.
+
 ## 2026-12-25 · The cost meter, compared with an independent count
 
 **Why.** The meter is the record of what the service costs, so its totals must be right also when requests fail. The tests so far looked at one request at a time.
