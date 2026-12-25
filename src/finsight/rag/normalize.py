@@ -39,6 +39,9 @@ _FINANCE_WORDS = """
 """
 FINANCE_TERMS: frozenset[str] = frozenset(_FINANCE_WORDS.split())
 
+# Question words that are corrected too, so that the question shown reads well.
+_QUESTION_TERMS: frozenset[str] = frozenset({"compare", "describe", "explain"})
+
 # Ordinary question words, never corrected (they are close to some finance terms).
 _KEEP_WORDS = """
     what which when where does were was have has had their there this that these those
@@ -82,7 +85,9 @@ def correct_spelling(
     """The question with misspelt finance terms (and one-word company names, such as
     "aple" -> "apple") fixed, and the (old, new) pairs."""
     protected = {w.lower() for w in keep}
-    targets = FINANCE_TERMS | {n.lower() for n in names if len(n) >= 5 and n.isalpha()}
+    targets = (
+        FINANCE_TERMS | _QUESTION_TERMS | {n.lower() for n in names if len(n) >= 5 and n.isalpha()}
+    )
     changes: list[tuple[str, str]] = []
 
     def fix(m: re.Match[str]) -> str:
@@ -90,6 +95,8 @@ def correct_spelling(
         low = word.lower()
         stem = low[:-1] if low.endswith("s") else low  # "apples" -> also protect "apple"
         if low in FINANCE_TERMS or low in _KEEP or low in protected or stem in protected:
+            return word
+        if low.startswith(tuple(_QUESTION_TERMS)):  # "explains", "compared"
             return word
         match = difflib.get_close_matches(low, targets, n=1, cutoff=0.85)
         if not match or match[0][0] != low[0] or abs(len(match[0]) - len(low)) > 1:

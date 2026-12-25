@@ -56,7 +56,7 @@ def facts(accession: str | None = None) -> dict[str, Any]:
 
 
 def test_year_table_gives_each_52_53_week_year_its_own_value() -> None:
-    points = annual_values(facts(), METRICS["revenue"], 2020, 2023)
+    points = annual_values(facts(), METRICS["revenue"], range(2020, 2024))
     assert [p.value_usd for p in points] == [200e6, 210e6, 220e6, 230e6]
     assert points[2].period_end == "2023-01-01"
 

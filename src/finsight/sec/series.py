@@ -1,15 +1,14 @@
-"""Multi-year questions ("Walmart's total revenue from 2018 to 2026") answered
+"""Multi-year questions ("Walmart's total revenue from 2018 to 2026", "in 2018 and 2022") answered
 from the SEC's XBRL data instead of the language model.
 
-A question about a range of years ("from 2020 to 2022") asks for one figure
-per year. Answered from report text, that needs one model answer per year
-(about 20 s each on the server), every report in the range loaded, and the
-model is tempted to add the years up instead. Companies also file each figure
-in machine-readable form (XBRL), and the SEC publishes all of a company's
-figures in one JSON document
-("company facts"). For standard items (revenue, net income, total assets, ...)
-that gives the whole range in one request, each value tied to the 10-K it was
-filed in, which the answer links to.
+A question about several years asks for one figure per year, and for no other
+year. Answered from report text, that needs one model answer per year (about
+20 s each on the server) and every report loaded, and the model is tempted to
+add the years up, or to give the years its page happens to show. Companies also
+file each figure in machine-readable form (XBRL), and the SEC publishes all of a
+company's figures in one JSON document ("company facts"). For standard items
+(revenue, net income, total assets, ...) that gives all the years in one request,
+each value tied to the 10-K it was filed in, which the answer links to.
 
 For each fiscal year the value from the earliest 10-K that reports it is used:
 the figure as originally published in that year's report, not a later
@@ -23,7 +22,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -37,11 +36,16 @@ log = logging.getLogger(__name__)
 FACTS_SOURCE = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 FILING_FOLDER = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
 
+_YEAR = r"(?:fiscal\s+(?:year\s+)?|FY\s*)?(?<!\d)((?:19|20)\d{2})(?!\d)"
 _RANGE = re.compile(
-    r"\b(?:fiscal\s+|FY\s*)?((?:19|20)\d{2})\s*(?:to|through|until|and|-|\u2013)\s*"
-    r"(?:fiscal\s+|FY\s*)?((?:19|20)\d{2})\b",
+    rf"\bbetween\s+{_YEAR}\s+and\s+{_YEAR}"
+    rf"|\b{_YEAR}\s*(?:to|through|until|till|-|\u2013)\s*{_YEAR}",
     re.IGNORECASE,
 )
+# "2018, 2020 and 2022": years with at most one short word between them, however it is
+# typed ("2001 ans 2022").
+_LIST = re.compile(rf"\b{_YEAR}(?:[\s,&/]+(?:[a-z]{{1,6}}\s+)?{_YEAR})+", re.IGNORECASE)
+_FIRST_YEAR = 2009  # about when companies began to file their figures as data
 # Ratios and per-share figures are not single XBRL items: leave them to the model.
 _NOT_A_SERIES = re.compile(
     r"\b(margin|ratio|growth|grew|change|per share|percentage|percent|average|turnover)\b|%",
@@ -66,7 +70,6 @@ _METRIC_WORDS: tuple[tuple[str, str], ...] = (
     (r"inventor", "inventory"),
     (r"revenue|net sales|\bsales\b|top line", "revenue"),
 )
-MIN_SPAN = 1  # a range is at least two fiscal years
 _ONE_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 MAX_YEARS = 25
 
@@ -76,22 +79,23 @@ class SeriesQuery:
     ticker: str
     company: str
     metric_key: str
-    start: int
-    end: int
+    years: tuple[int, ...]  # in order
 
     @property
     def metric(self) -> Metric:
         return METRICS[self.metric_key]
 
 
-def parse_range(question: str) -> tuple[int, int] | None:
-    m = _RANGE.search(question)
-    if not m:
+def parse_years(question: str) -> tuple[int, ...] | None:
+    """The years of a range ("2018 to 2020": three) or a list ("2018 and 2020": two)."""
+    if m := _RANGE.search(question):
+        start, end = sorted(int(y) for y in m.groups() if y)
+        years = tuple(range(start, end + 1))
+    elif m := _LIST.search(question):
+        years = tuple(sorted({int(y) for y in _ONE_YEAR.findall(m.group(0))}))
+    else:
         return None
-    start, end = sorted((int(m.group(1)), int(m.group(2))))
-    if end - start + 1 <= MIN_SPAN or end - start + 1 > MAX_YEARS:
-        return None
-    return start, end
+    return years if 2 <= len(years) <= MAX_YEARS else None
 
 
 def detect_metric(question: str) -> str | None:
@@ -104,15 +108,15 @@ def detect_metric(question: str) -> str | None:
     return None
 
 
-def annual_values(facts: dict[str, Any], metric: Metric, start: int, end: int) -> list[SeriesPoint]:
-    """One point per fiscal year: the value as first reported in a 10-K."""
+def annual_values(facts: dict[str, Any], metric: Metric, years: Iterable[int]) -> list[SeriesPoint]:
+    """One point for each of `years`: the value as first reported in a 10-K."""
     cik = int(facts.get("cik", 0))
     first: dict[int, totals.Reported] = {}
     for r in totals.annual(facts, metric.tags, metric.kind):
         if r.year not in first or r.filed < first[r.year].filed:
             first[r.year] = r
     points = []
-    for year in range(start, end + 1):
+    for year in years:
         best = first.get(year)
         if best is None:
             points.append(SeriesPoint(fiscal_year=year, value_usd=None))
@@ -136,15 +140,28 @@ def money(value: float) -> str:
     return f"${value / 1e6:,.0f} million"
 
 
+def _years_text(points: Sequence[SeriesPoint]) -> str:
+    """ "2018\u20132022" without a gap, else "2018, 2020 and 2022"."""
+    years = [p.fiscal_year for p in points]
+    if len(years) > 1 and years[-1] - years[0] == len(years) - 1:
+        return f"{years[0]}\u2013{years[-1]}"
+    return " and ".join(filter(None, [", ".join(map(str, years[:-1])), str(years[-1])]))
+
+
+def _why_missing(year: int) -> str:
+    if year < _FIRST_YEAR:
+        return f"not available: the SEC's figure data starts around {_FIRST_YEAR}"
+    return "not reported in a 10-K"
+
+
 def series_text(info: SeriesInfo) -> str:
     """Plain-text answer (MCP clients, logs); the chat page shows a table."""
-    span = str(info.start) if info.start == info.end else f"{info.start}\u2013{info.end}"
     lines = [
-        f"{info.metric.capitalize()} of {info.company}, fiscal {span}, "
+        f"{info.metric.capitalize()} of {info.company}, fiscal {_years_text(info.points)}, "
         "as first reported in each year's 10-K (SEC XBRL data):"
     ]
     for p in info.points:
-        value = money(p.value_usd) if p.value_usd is not None else "not reported in a 10-K"
+        value = money(p.value_usd) if p.value_usd is not None else _why_missing(p.fiscal_year)
         lines.append(f"FY{p.fiscal_year}: {value}")
     return "\n".join(lines)
 
@@ -156,7 +173,7 @@ class Edgar(Protocol):
 
 @dataclass
 class SeriesLookup:
-    """Detects range questions and answers them from SEC company facts."""
+    """Detects questions about several years and answers them from SEC company facts."""
 
     edgar: Callable[[], Edgar]
     companies: Callable[[], dict[str, str]]  # ticker -> name of companies in the library
@@ -173,9 +190,9 @@ class SeriesLookup:
 
     def match(self, question: str) -> SeriesQuery | None:
         """Cheap, no network: one standard item, exactly one company the app knows,
-        and either a range of two or more years, or one year that no 10-K held
+        and either a range or list of years, or one year that no 10-K held
         for that company covers (a 10-K reports its own year and the year before)."""
-        years = parse_range(question) or self._missing_year(question)
+        years = parse_years(question) or self._missing_year(question)
         key = detect_metric(question) if years else None
         if years is None or key is None:
             return None
@@ -183,16 +200,15 @@ class SeriesLookup:
         tickers = detect_tickers(question, known)
         if len(tickers) != 1:
             return None
-        if years[0] == years[1] and self._covered(tickers[0], years[0]):
+        if len(years) == 1 and self._covered(tickers[0], years[0]):
             return None
-        return SeriesQuery(tickers[0], known[tickers[0]], key, *years)
+        return SeriesQuery(tickers[0], known[tickers[0]], key, years)
 
-    def _missing_year(self, question: str) -> tuple[int, int] | None:
+    def _missing_year(self, question: str) -> tuple[int, ...] | None:
         found = {int(y) for y in _ONE_YEAR.findall(question)}
         if self.years is None or len(found) != 1:
             return None
-        year = found.pop()
-        return year, year
+        return (found.pop(),)
 
     def _covered(self, ticker: str, year: int) -> bool:
         held = self.years().get(ticker, set()) if self.years else set()
@@ -228,8 +244,6 @@ class SeriesLookup:
             ticker=query.ticker,
             company=query.company,
             metric=query.metric.label,
-            start=query.start,
-            end=query.end,
-            points=annual_values(facts, query.metric, query.start, query.end),
+            points=annual_values(facts, query.metric, query.years),
             source_url=FACTS_SOURCE.format(cik=cik),
         )
