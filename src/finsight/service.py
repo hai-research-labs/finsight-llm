@@ -30,7 +30,12 @@ from finsight.checks.units import in_asked_unit
 from finsight.llm import LLM, DecodingParams
 from finsight.ops.tracing import Tracer
 from finsight.prompts import AnswerFormat, build_messages
-from finsight.rag.normalize import clarify_margin, correct_spelling, name_words
+from finsight.rag.normalize import (
+    clarify_margin,
+    correct_spelling,
+    name_words,
+    suggest_companies,
+)
 from finsight.schemas import (
     AskRequest,
     AskResponse,
@@ -122,6 +127,17 @@ class AnswerService:
         if not changes:
             return req, None
         return req.model_copy(update={"question": fixed}), fixed
+
+    def _similar_companies(self, req: AskRequest) -> list[str]:
+        """For a question that names no listed company: the same question with each listed
+        name that looks like one of its words ("oeing" -> "Boeing")."""
+        companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
+        from finsight.rag.retriever import detect_tickers, name_variants  # rag imports this module
+
+        if (req.filters and req.filters.ticker) or detect_tickers(req.question, companies):
+            return []  # the company is known; its filing does not hold the answer
+        names = [[v.title() for v in name_variants(t, c)] for t, c in companies.items()]
+        return suggest_companies(req.question, names)
 
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question (see _answer), after correcting its spelling."""
@@ -265,7 +281,10 @@ class AnswerService:
                     t.attributes[f"retrieval.documents.{i}.document.score"] = p.score
         if not passages:
             no_src = Verdict(False, Reason.NO_SOURCES)
-            return respond(no_src.message, [], no_src)
+            suggestions = [] if req.context else self._similar_companies(req)
+            return respond(no_src.message, [], no_src).model_copy(
+                update={"suggestions": suggestions}
+            )
 
         sources = [p.text for p in passages]
         # Topic check against the actual sources (pasted or retrieved).

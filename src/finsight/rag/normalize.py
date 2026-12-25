@@ -1,8 +1,8 @@
-"""Question clean-up before search: spelling of finance terms, and ambiguous metrics.
+"""Question clean-up before search: terms, ambiguous metrics and company names.
 
 Why: visitors type quickly ("What is apples Marin % in 2026?"). Keyword search and
 the model both need the exact term ("margin"), so a misspelt term leads to a decline
-even when the report holds the answer. Two narrow rules, both shown to the user:
+even when the report holds the answer. Three narrow rules, all shown to the user:
 
 1. Spelling. A word that is not a known word is replaced by the closest finance term
    when the two are very similar (difflib ratio >= 0.85, same first letter, length
@@ -12,6 +12,9 @@ even when the report holds the answer. Two narrow rules, both shown to the user:
 2. Ambiguity. "margin" alone can mean gross, operating or net margin, which differ
    by tens of percentage points. Instead of guessing, the user is offered the three
    precise questions to choose from.
+3. Company. When no listed company is named, names that look like a word of the question
+   ("oeing" -> "Boeing") are offered as questions to choose from. They are never filled in
+   by themselves: a right figure of the wrong company is worse than no answer.
 """
 
 from __future__ import annotations
@@ -47,6 +50,8 @@ _KEEP_WORDS = """
 _KEEP: frozenset[str] = frozenset(_KEEP_WORDS.split())
 
 _WORD = re.compile(r"[A-Za-z]{4,}")
+_NAME_WORD = re.compile(r"[A-Za-z0-9&][A-Za-z0-9&.-]*")
+_NAME_LIKENESS = 0.75  # difflib ratio: "oeing" 0.91, "beoing" 0.83, "netfl" 0.83
 _MARGIN = re.compile(r"\bmargins?\b", re.IGNORECASE)
 # A qualifier up to three words before "margin" names the margin: "operating
 # margin", but also "operating income % margin", "EBITDA % margin", "COGS % margin".
@@ -111,6 +116,27 @@ def clarify_margin(question: str) -> list[str]:
         f"{question[:start]}{kind} {term}{question[end:]}"
         for kind in ("gross", "operating", "net profit")
     ]
+
+
+def suggest_companies(question: str, names: Iterable[Iterable[str]], limit: int = 3) -> list[str]:
+    """The question with a misspelt company name replaced by each listed name that looks
+    like it, the closest first. `names` holds, for each company, the names it goes by."""
+    words = list(_NAME_WORD.finditer(question))
+    found: list[tuple[float, str]] = []
+    for company in names:
+        best = (0.0, "")
+        for name in company:
+            size = len(name.split())
+            for first, last in zip(words, words[size - 1 :], strict=False):
+                text = question[first.start() : last.end()].lower()
+                if len(text) < 4 or text in FINANCE_TERMS or text in _KEEP:
+                    continue
+                likeness = difflib.SequenceMatcher(None, text, name.lower()).ratio()
+                if likeness > best[0]:
+                    best = likeness, question[: first.start()] + name + question[last.end() :]
+        if best[0] >= _NAME_LIKENESS:
+            found.append(best)
+    return [q for _, q in sorted(found, key=lambda item: -item[0])[:limit]]
 
 
 def name_words(names: Iterable[str]) -> set[str]:

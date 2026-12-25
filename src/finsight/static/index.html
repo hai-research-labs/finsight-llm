@@ -470,6 +470,7 @@
 
   function refusalText(data, question, hadContext) {
     if (data.reason === "no_sources" && !hadContext) {
+      if (data.suggestions && data.suggestions.length) return "No company in the list has this name. Did you mean:";
       return "None of the companies in the list matches this question. Name the company, for example \u201cApple\u201d or \u201cWalmart\u201d.";
     }
     if (data.reason === "model_refused") {

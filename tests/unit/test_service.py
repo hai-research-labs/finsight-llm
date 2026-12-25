@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from types import SimpleNamespace
 
 from finsight.llm import FakeLLM
 from finsight.prompts import REFUSAL, Message
@@ -34,6 +35,23 @@ def test_no_sources_refused_without_calling_model() -> None:
     llm = FakeLLM()
     out = ask(AnswerService(llm=llm), "What was revenue in 2023?", context=None)
     assert out["reason"] == "no_sources"
+    assert llm.calls == []
+
+
+def test_misspelt_company_is_offered_but_never_filled_in() -> None:
+    class StubRetriever:
+        index = SimpleNamespace(companies={"BA": "BOEING CO", "AAPL": "Apple Inc."})
+
+        def retrieve(self, question: str, filters: Filters | None) -> list[Passage]:
+            return []
+
+    llm = FakeLLM()
+    service = AnswerService(llm=llm, retriever=StubRetriever())
+    result = service.answer(AskRequest(question="oeing's net income 2022"))
+    assert result.refused and result.reason == "no_sources"
+    assert result.suggestions == ["Boeing's net income 2022"]
+    # The company is known here, so nothing is offered.
+    assert service.answer(AskRequest(question="Boeing's net income 2022")).suggestions == []
     assert llm.calls == []
 
 

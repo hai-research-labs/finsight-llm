@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from finsight.rag.normalize import clarify_margin, correct_spelling, name_words
+from finsight.rag.normalize import (
+    clarify_margin,
+    correct_spelling,
+    name_words,
+    suggest_companies,
+)
 
 NAMES = name_words(["Apple Inc.", "AAPL", "Marinus Pharmaceuticals", "Boeing"])
 
@@ -46,6 +51,30 @@ def test_misspelt_company_name_is_corrected() -> None:
     fixed, changes = correct_spelling("aple revenue in 2017", NAMES, names=["apple", "boeing"])
     assert fixed == "apple revenue in 2017"
     assert changes == [("aple", "apple")]
+
+
+COMPANIES = [["Boeing"], ["Microsoft"], ["Netflix"], ["Johnson & Johnson", "Jnj"], ["Block"]]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("oeing's net income 2022", "Boeing's net income 2022"),
+        ("What was beoing revenue in 2022?", "What was Boeing revenue in 2022?"),
+        ("netfl revenue 2021", "Netflix revenue 2021"),
+        ("jonson & jonson revenue 2022", "Johnson & Johnson revenue 2022"),
+    ],
+)
+def test_misspelt_company_is_offered_to_choose(question: str, expected: str) -> None:
+    assert suggest_companies(question, COMPANIES) == [expected]
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Ford revenue 2022", "BlackRock revenue 2022", "What was the total income last year?"],
+)
+def test_other_companies_and_ordinary_words_get_no_suggestion(question: str) -> None:
+    assert suggest_companies(question, COMPANIES) == []
 
 
 def test_unqualified_margin_offers_three_questions() -> None:
