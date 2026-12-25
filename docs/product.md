@@ -44,13 +44,12 @@ R1 is served today for figures: citations, the calculator, the SEC cross-check, 
   or the SEC could not be reached. The reader should check the passage.
 - **Withheld:** an answer was written but failed a check.
 
-Its
-measurements are in the [README](../README.md#results). Next, in order:
+Its measurements are in the [README](../README.md#results). Next, in order:
 
 | | Feature | Serves | Measure | Target before the next feature starts |
 |---|---|---|---|---|
 | A0 | Storage separated by user, metering of each request, loose-wording test set | R4, R6 | isolation tests; accuracy on formal and loose wording | one user can never read another's data; one meter row per request; a full wording result recorded as the baseline |
-| A1 | Answers about text, with the supporting sentences shown word for word | R1 | faithfulness and agreement scored by a judge model; the 530 number questions | faithfulness of at least 0.80 (now 0.71) with at least 30 of 61 text questions answered (now 14), without a significant loss on number questions |
+| A1 | Answers about text, with the supporting sentences shown word for word | R1 | faithfulness and agreement scored by a judge model; the 530 number questions | faithfulness of at least 0.80 (now 0.71) with at least 30 of 61 text questions answered (now 20), without a significant loss on number questions |
 | A2 | What changed between two annual reports | R2 | changes found, on report pairs labelled by hand | at least 90% of added and removed risk factors found; at least 80% of those reported are real (proposed) |
 | A3 | Peer comparison and about 25 ratios | R3 | match with values computed by hand from the filings | at least 98%, every mismatch explained (proposed) |
 | A4 | Follow-up questions | R4 | follow-ups rewritten correctly | at least 90%; at least 90% of ambiguous ones ask instead of guessing (proposed) |
