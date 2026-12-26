@@ -18,12 +18,14 @@ import logging
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from finsight.rag.retriever import mention, short_name
 from finsight.schemas import SeriesInfo, SeriesPoint
 from finsight.sec import totals
 from finsight.sec.asked import WITHOUT_MEANING, words_left
@@ -82,6 +84,9 @@ class PartFigure:
     # can hold it beside the part of the consolidated total: with and without sales to other
     # segments.
     own_measure: bool
+    # The company's words for the item: Walmart gives "Net sales" and "Total revenues" of a
+    # segment. Left out of comparisons: one value under two names is one figure.
+    named: str = field(default="", compare=False)
 
 
 def year_names(ends: Iterable[date], fiscal_year: int) -> dict[date, int]:
@@ -127,6 +132,7 @@ def part_figures(
                 period_end=fact.end.isoformat(),
                 value=fact.value,
                 own_measure=len(fact.members) > 1,
+                named=words.get(fact.tag, ""),
             )
         ] = None
     return list(out)
@@ -161,7 +167,7 @@ _KIND_WORDS: dict[str, Kind] = {
 }  # fmt: skip
 # Words around the name of a part that say nothing more about it.
 _AROUND_TEXT = """
-    business unit group area geography line category customers earn earned generate generated
+    business group area geography line category customers earn earned generate generated
     make made come came coming bring brought get got contribute contributed located
 """
 _AROUND = frozenset(_AROUND_TEXT.split())
@@ -177,6 +183,13 @@ _PLACES: tuple[tuple[str, str], ...] = (
     (r"\b(?i:emea)\b|\b(?i:europe,? middle east,?(?: and| &)? africa)\b", " emea "),
     (r"\b(?i:apac)\b|\b(?i:asia[ -]pacific)\b", " asiapacific "),
 )
+# "the year ended January 31, 2024", "as of December 31, 2025".
+_ENDED = re.compile(
+    r"\b(?:(?:fiscal |full )?(?:year|12 months|twelve months|period) (?:that )?(?:ended|ending)"
+    r"(?: on)?|ended|ending|as of|as at)\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+((?:19|20)\d{2})\b",
+    re.IGNORECASE,
+)
+_BUSINESS_UNIT = re.compile(r"\bbusiness units?\b", re.IGNORECASE)  # not "unit sales"
 _TOKEN = re.compile(r"[^\W_]+(?:[&'-][^\W_]+)*")
 
 
@@ -218,28 +231,53 @@ class Reading:
     year: int | None  # None: the latest report
     # Each item the words can mean, with the words that are left for the name of the part.
     items: tuple[tuple[str, tuple[str, ...]], ...]
+    end: str | None = None  # the last day of the year, when the question gives that instead
+    # The last word of the company's name, where it may also be the first of the part's name:
+    # "health" in "CVS Health Services".
+    shared: str | None = None
 
 
-_READER = 1  # raise it when `part_figures` finds other figures, so that kept files are renewed
+_READER = 2  # raise it when `part_figures` finds other figures, so that kept files are renewed
 _MOST_WORDS = 10  # more words than this do not name a part
 
 
 def read(question: str, ticker: str, companies: Mapping[str, str]) -> Reading | None:
     """What the question can ask for, or None when it cannot be about a part. No network."""
-    question = in_full(question)
+    question = _BUSINESS_UNIT.sub("business", in_full(question))
+    end = None
+    if ended := _ENDED.search(question):
+        try:
+            day = datetime.strptime(f"{ended[1].title()} {ended[2]} {ended[3]}", "%b %d %Y")
+        except ValueError:
+            return None
+        end = day.date().isoformat()
+        question = f"{question[: ended.start()]} {question[ended.end() :]}"
     years = years_in(question)
-    if len(years) > 1:
+    if len(years) > 1 or (years and end):
         return None
     left = " ".join(words_left(_one_way(question), ticker, companies))
     items = []
     for pattern, item in _ASKED:
         for m in re.finditer(rf"\b(?:{pattern})\b", left):
             rest = tuple(_TOKEN.findall(f"{left[: m.start()]} {left[m.end() :]}"))
-            if 0 < len(rest) <= _MOST_WORDS and not set(rest) <= _AROUND:
+            # "Verizon Business revenue" can be about a part of that name.
+            nameless = set(rest) <= _AROUND and "business" not in rest
+            if 0 < len(rest) <= _MOST_WORDS and not nameless:
                 items.append((item, rest))
     if not items:
         return None
-    return Reading(ticker, companies[ticker], max(years, default=None), tuple(items))
+    shared = _shared_word(question, ticker, companies[ticker])
+    return Reading(ticker, companies[ticker], max(years, default=None), tuple(items), end, shared)
+
+
+def _shared_word(question: str, ticker: str, company: str) -> str | None:
+    """The last word of the company's name when the next word follows it directly. Not in
+    "CVS Health's services" or "CVS Health Corp Services", where the name ends."""
+    m = mention(ticker, company).search(question)
+    if m is None or not re.match(r"\s+[^\W\d]", question[m.end() :]):
+        return None
+    said, name = m[0].lower().split(), short_name(company).split()
+    return _stem(said[-1]) if len(said) > 1 and said[-1] == name[-1] else None
 
 
 def find(
@@ -252,26 +290,32 @@ def find(
         for f in here:
             if f.part not in names:
                 names[f.part] = _name_words(f.part, reading.ticker, companies)
-        found = _match(rest, here, names)
+        found = _match(rest, here, names, reading.shared)
         if found:
             return Found(item, year, *found)
     return None
 
 
 def _match(
-    rest: Sequence[str], figures: Sequence[PartFigure], names: Mapping[str, frozenset[str]]
+    rest: Sequence[str],
+    figures: Sequence[PartFigure],
+    names: Mapping[str, frozenset[str]],
+    shared: str | None = None,
 ) -> tuple[tuple[PartFigure, ...], tuple[str, ...]] | None:
     kinds = {_KIND_WORDS[w] for w in rest if w in _KIND_WORDS}
     said = {_stem(w) for w in rest if w not in _AROUND and w not in WITHOUT_MEANING}
     asked = {_stem(w) for w in rest if w not in _AROUND and w not in _KIND_WORDS}
-    if not said:
-        return None
+    if not said:  # filler words only: a part can still be called "Business Group"
+        said = asked = {_stem(w) for w in rest}
     fitting = [f for f in figures if names[f.part] in (said, asked)]
     if not fitting and asked:
         fitting = [
             f for f in figures if asked < names[f.part] and names[f.part] - asked <= _LEFT_OUT
         ]
-    fitting = [f for f in fitting if f.kind in kinds] or fitting
+    if shared:  # "CVS Health Services": the part "Services", or "Health Services"
+        fitting += [f for f in figures if names[f.part] == asked | {shared} and shared not in asked]
+    if kinds:  # "Health Services segment" is not the product line "Services"
+        fitting = [f for f in fitting if f.kind in kinds]
     if len({names[f.part] for f in fitting}) != 1:
         wider = fitting or [f for f in figures if asked and asked < names[f.part]]
         parts = tuple(dict.fromkeys(f.part for f in wider))
@@ -328,15 +372,36 @@ class PartsLookup:
         """The figures asked for and the report they stand in: the one of that year, or the
         next one, where a part can have a new name. Raises when the SEC cannot be reached."""
         year = reading.year
-        for of_year in (None,) if year is None else (year, year + 1):
-            with self._lock:
-                ref = self._ref(reading.ticker, of_year)
-                figures = self._read(ref) if ref else []
+        reports: Sequence[int | None] = (None,) if year is None else (year, year + 1)
+        if reading.end:  # companies name a year ending in January in two ways
+            last = fiscal_year_of(reading.end)
+            reports = (last, last - 1, last + 1)
+        for of_year in reports:
+            ref, figures = self._report(reading.ticker, of_year)
             if ref is not None:
+                if reading.end:
+                    ending = {f.year for f in figures if f.period_end == reading.end}
+                    if not ending:
+                        continue
+                    year = max(ending)
                 found = find(reading, figures, year or ref.fiscal_year, companies)
                 if found:
                     return found, ref
         return None
+
+    def _report(
+        self, ticker: str, year: int | None
+    ) -> tuple[FilingRef | None, Sequence[PartFigure]]:
+        """A report and its figures. One report is downloaded and read at a time, which
+        bounds the memory; a question about a report read before does not wait for that."""
+        hit = self._refs.get((ticker, year))
+        if hit and time.monotonic() - hit[0] <= self.refs_kept_s:
+            ref = hit[1]
+            if ref is None or ref.accession in self._figures:
+                return ref, self._figures[ref.accession] if ref else []
+        with self._lock:
+            ref = self._ref(ticker, year)
+            return ref, self._read(ref) if ref else []
 
     def _ref(self, ticker: str, year: int | None) -> FilingRef | None:
         hit = self._refs.get((ticker, year))
@@ -397,9 +462,12 @@ def parts_info(found: Found, company: str, ref: FilingRef) -> SeriesInfo:
     kinds = {f.kind for f in found.figures}
     url = filing_url(ref.cik, ref.accession)
     item = ITEMS[found.item][0]
+    ways = Counter((f.kind, f.own_measure) for f in found.figures)
 
     def note(f: PartFigure) -> str:
         way = "before eliminations" if f.own_measure else f"its part of the company's total {item}"
+        if ways[f.kind, f.own_measure] > 1 and f.named:
+            way = f'"{f.named}" in the report, {way}'
         return f"{_KIND_NAMES[f.kind]}, {way}" if len(kinds) > 1 else way
 
     return SeriesInfo(

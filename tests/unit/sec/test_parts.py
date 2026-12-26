@@ -10,7 +10,7 @@ import pytest
 from finsight.llm import FakeLLM
 from finsight.schemas import AskRequest, AskResponse
 from finsight.sec.edgar import EdgarError, FilingRef
-from finsight.sec.parts import PartsLookup, read
+from finsight.sec.parts import PartFigure, PartsLookup, find, read
 from finsight.sec.series import SeriesLookup
 from finsight.service import AnswerService
 
@@ -30,7 +30,11 @@ LABELS = {
     "Medical": "Bars and Wire",
     "Global": "Global Tubes Division",
     "Service": "Services",
+    "Phone": "iBeam",
+    "Club": "Club",
+    "Trade": "Business Group",
 }
+MEASURES = {SALES: "Net sales", "us-gaap:Revenues": "Total revenues"}
 # (kind, member, tag, million dollars, the segment's own measure)
 ROWS = [
     ("segment", "Mills", SALES, 20_003, False),
@@ -42,6 +46,11 @@ ROWS = [
     ("product", "Medical", SALES, 700, False),
     ("segment", "Global", SALES, 640, False),
     ("product", "Service", SALES, 55, False),
+    ("segment", "Global", "us-gaap:OperatingIncomeLoss", -19, True),
+    ("product", "Phone", SALES, 20, False),
+    ("segment", "Club", SALES, 480, True),
+    ("segment", "Trade", SALES, 77, False),
+    ("segment", "Club", "us-gaap:Revenues", 490, True),
 ]
 
 
@@ -56,8 +65,8 @@ def report(year: int, scale: int = 1) -> str:
             "</xbrli:context>"
         )
         figures.append(
-            f'<ix:nonFraction name="{tag}" contextRef="c{i}" unitRef="usd" scale="6">'
-            f"{value * scale:,}</ix:nonFraction>"
+            f'<ix:nonFraction name="{tag}" contextRef="c{i}" unitRef="usd" scale="6"'
+            f"{' sign="-"' if value < 0 else ''}>{abs(value) * scale:,}</ix:nonFraction>"
         )
     unit = '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
     return f"<html>{''.join(contexts)}{unit}{''.join(figures)}</html>"
@@ -83,6 +92,8 @@ class Reports:
 
     def fetch_labels(self, ref: FilingRef) -> dict[str, Any]:
         tags = {f"x_{m}": {"lang": {"en-us": {"role": {"label": n}}}} for m, n in LABELS.items()}
+        for name, words in MEASURES.items():
+            tags[name.replace(":", "_")] = {"lang": {"en-us": {"role": {"terseLabel": words}}}}
         return {"instance": {"a.htm": {"tag": tags}}}
 
     def lookup(self, ticker: str) -> tuple[int, str]:
@@ -114,6 +125,9 @@ def ask(
         ("Nucor global tubes revenue", "$640 million"),  # no year: the latest report
         ("Nucor tubes revenue 2025", "$640 million"),  # "Global Tubes Division"
         ("Nucor services revenue 2025", "$55 million"),
+        ("Nucor steel mills net sales for the year ended December 31, 2024", "$40,006 million"),
+        ("Nucor Steel Mills business unit sales 2025", "$20,003 million"),
+        ("Nucor Business revenue 2025", "$77 million"),  # as "Verizon Business revenue"
     ],
 )
 def test_a_part_is_answered_from_the_reports_tags(question: str, figure: str) -> None:
@@ -129,6 +143,43 @@ def test_a_part_given_in_two_ways_shows_both() -> None:
     assert "FY2025: $1,800 million (its part of the company's total revenue)" in result.answer
     assert "FY2025: $11,000 million (before eliminations)" in result.answer
     assert "fiscal 2025, as" in result.answer
+
+
+def test_a_word_shared_with_the_companys_name_is_not_lost() -> None:
+    """Found on staging: "CVS Health Services segment" showed the product line "Services"."""
+    end = "2023-12-31"
+    figures = [
+        PartFigure("revenue", "Services", "Services", "product", 2023, end, 12.0, False),
+        PartFigure("revenue", "Health Services", "", "segment", 2023, end, 187.0, False),
+    ]
+    companies = {"CVS": "CVS HEALTH Corp"}
+
+    def found(question: str) -> tuple[list[float], tuple[str, ...]] | None:
+        reading = read(question, "CVS", companies)
+        hit = find(reading, figures, 2023, companies) if reading else None
+        return ([f.value for f in hit.figures], hit.parts) if hit else None
+
+    assert found("CVS Health Services segment revenue 2023") == ([187.0], ())
+    assert found("CVS Health Services revenue 2023") == ([], ("Services", "Health Services"))
+    # The questions offered then, and a name that ends before the part begins.
+    assert found("CVS Health Corp Services revenue 2023") == ([12.0], ())
+    assert found("CVS Health Corp Health Services revenue 2023") == ([187.0], ())
+    assert found("CVS Health's services revenue 2023") == ([12.0], ())
+    assert found("CVS services segment revenue 2023") == ([], ("Health Services",))
+
+
+def test_two_measures_of_one_segment_are_told_apart() -> None:
+    result = ask("Nucor club sales 2025")  # as "Walmart U.S. net sales", found on staging
+    assert 'FY2025: $480 million ("Net sales" in the report, before eliminations)' in result.answer
+    assert '$490 million ("Total revenues" in the report, before eliminations)' in result.answer
+
+
+def test_a_loss_has_its_sign_before_the_dollar() -> None:
+    assert "FY2025: -$19 million" in ask("Nucor global tubes operating loss 2025").answer
+
+
+def test_a_name_keeps_its_capitals() -> None:
+    assert ask("Nucor ibeam sales 2025").answer.startswith("iBeam revenue of NUCOR CORP")
 
 
 @pytest.mark.parametrize(
@@ -162,6 +213,10 @@ def test_an_unclear_name_gets_a_question_back(question: str, choices: list[str])
         "Nucor steel mills tons sold in 2025",
         "How does Nucor recognize revenue?",
         "Nucor steel mills revenue 2019",  # no such report here
+        "Nucor steel mills unit sales 2025",  # pieces, not dollars
+        "Nucor services segment revenue 2025",  # "Services" is a product line
+        "Nucor steel mills sales for the nine months ended September 30, 2025",
+        "Nucor steel mills sales for the year ended June 30, 2025",
     ],
 )
 def test_other_questions_go_to_the_search(question: str) -> None:

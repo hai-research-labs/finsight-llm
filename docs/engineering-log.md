@@ -9,6 +9,35 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · "CVS Health Services segment" showed the product line "Services"
+
+**Found by.** The audit of PR 130, on staging.
+**Symptoms.** (1) "CVS Health Services segment revenue 2023" gave $12,293 million, marked as SEC verified. That is the product line "Services", not the segment "Health Services". (2) "Walmart US net
+sales for the year ended January 31, 2024" went to the model, which gave the figure of another year. (3) "iPhone unit sales" gave dollars. (4) "Verizon Business revenue" found nothing.
+(5) While one report was downloaded, questions about other reports waited.
+**Causes.** (1) "CVS Health" was removed as the company's name, which left only "Services". The word "segment" was then ignored, because no segment had that name. (2) A written date was not read, so its
+month and day did not fit any part. (3) "unit" and (4) "business" counted as words without meaning. (5) One lock covered every question.
+**Changes.** (1) When the question names a kind (segment, product, region), only that kind can answer. The last word of the company's name can also begin the name of the part; when both readings fit,
+the page asks which one is meant. (2) The date is compared with the last day of the year in the report, so it does not matter how the company names the year. (3) "unit" is left out only in
+"business unit". (4) A part can be called "Business". (5) Only downloads and the first reading wait for each other, which keeps the memory low.
+**Tests.** `test_parts.py`, and two questions in `scripts/user_tests.py`.
+
+## 2026-12-26 · Part figures on staging: "IPhone", AWS without Amazon, and two figures with one note
+
+**Found by.** About 30 questions on staging with reports downloaded from the SEC, after the step above was merged.
+**Symptoms.** (1) The answer began with "IPhone revenue". (2) "What was AWS revenue in 2024?" found no company. (3) "Walmart U.S. net sales" showed $485,599 million and $482,975 million with
+the same note, so a reader could not tell them apart. (4) "How did iPhone sales grow" was changed to "How did iPhone sales growth".
+(5) The operating loss of Meta's Reality Labs was written "$-19,193 million".
+**Causes.** (1) The first letter was always made a capital. (2) A company was found only by its own name. (3) Walmart tags both the total revenues and the net sales of a segment, and the note did
+not say which. (4) The spelling correction took "grow" for a misspelt "growth".
+**Changes.** (1) A name with its own capitals keeps them. (2) A few brands that belong to one company (`BRANDS` in `rag/retriever.py`) name it when the question names no company.
+(3) The note adds the report's word for the item: "Net sales" or "Total revenues". (4) "grow", "earn" and "product" are left alone.
+(5) The minus sign stands before the dollar sign.
+**Speed.** The first question on a report took 2 to 9 seconds on the server, a later one a few milliseconds.
+**Limits.** A figure that the report gives only for a part within a part has no answer yet, for example Emerson's sensors within Intelligent Devices. The 321 test questions of the entry
+below hold no such case, because they were made from the figures that this step reads.
+**Tests.** `test_parts.py`, `test_retriever.py`, `test_normalize.py`, and two questions in `scripts/user_tests.py`.
+
 ## 2026-12-26 · "From 2020?" after a growth question gave the growth of 2020
 
 **Found by.** The audit of PR 129.
