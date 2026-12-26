@@ -17,10 +17,9 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from finsight import __version__
-from finsight.api import build_retriever
+from finsight.api import build_service
 from finsight.brand import product_id
 from finsight.config import get_settings
-from finsight.llm import DecodingParams, build_llm
 from finsight.schemas import AskRequest, AskResponse, Filters
 from finsight.service import AnswerService, library_contents
 
@@ -44,13 +43,7 @@ server = MCPServer(
 def get_service() -> AnswerService:
     """Model + index, loaded once on first use."""
     settings = get_settings()
-    service = AnswerService(
-        llm=build_llm(settings),
-        params=DecodingParams.from_settings(settings),
-        retriever=build_retriever(settings),
-        answer_format=settings.answer_format,
-        cache_size=settings.answer_cache_size,
-    )
+    service = build_service(settings)
     log.info("finsight MCP ready: %s", service.llm.name)
     return service
 

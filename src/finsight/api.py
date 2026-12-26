@@ -156,6 +156,25 @@ def build_parts(settings: Settings) -> PartsLookup | None:
     return PartsLookup(lambda: EdgarClient(settings.sec_edgar_user_agent), directory)
 
 
+def build_service(
+    settings: Settings, llm: LLM | None = None, retriever: Retriever | None = None
+) -> AnswerService:
+    """The answering service with everything the settings switch on. The web app and the local
+    MCP server both use it, so that they give the same answers."""
+    retriever = retriever or build_retriever(settings)
+    service = AnswerService(
+        llm=llm or build_llm(settings),
+        params=DecodingParams.from_settings(settings),
+        retriever=retriever,
+        answer_format=settings.answer_format,
+        cache_size=settings.answer_cache_size,
+    )
+    service.series = build_series(settings, retriever)
+    service.parts = build_parts(settings)
+    service.xbrl_check = settings.xbrl_check
+    return service
+
+
 def disk_used_pct(path: str = "/") -> int:
     """Used share of the disk holding the container's files, in percent.
 
@@ -213,18 +232,9 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Load the model and the index once, at startup.
         model = llm or build_llm(settings)
-        app.state.service = AnswerService(
-            llm=MeteredLLM(model),
-            params=DecodingParams.from_settings(settings),
-            retriever=retriever or build_retriever(settings),
-            answer_format=settings.answer_format,
-            cache_size=settings.answer_cache_size,
-        )
+        app.state.service = build_service(settings, MeteredLLM(model), retriever)
         log.info("model ready: %s", model.name)
         app.state.loader = build_loader(settings, app.state.service.retriever)
-        app.state.service.series = build_series(settings, app.state.service.retriever)
-        app.state.service.parts = build_parts(settings)
-        app.state.service.xbrl_check = settings.xbrl_check
         saver = asyncio.create_task(save_meter_rows())
         try:
             if mcp_server is None:
