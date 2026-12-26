@@ -8,8 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from finsight.rag.index import Chunk, HybridIndex, Vector, tokenize
+from finsight.rag.index import Chunk, FastEmbedder, HybridIndex, Vector, tokenize
 from finsight.rag.query import expand_keywords
+from finsight.rag.retriever import make_reranker
 from tests.helpers import CHUNKS, HashEmbedder
 
 
@@ -91,3 +92,36 @@ def test_table_boost_prefers_statement_chunks() -> None:
 def test_dense_weight_zero_ranks_by_keywords(index: HybridIndex) -> None:
     hits = index.search("Azure cloud revenue grew", k=4, dense_weight=0.0)
     assert hits and all("Azure" in h.chunk.text for h in hits[:2])
+
+
+def test_the_embedding_and_reranking_models_are_called_as_they_expect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Questions and passages take different calls: mixing them up lowers the search quietly."""
+
+    class Embedding:
+        def __init__(self, model_name: str) -> None:
+            self.model_name = model_name
+
+        def passage_embed(self, texts: list[str]) -> list[list[float]]:
+            return [[3.0, 4.0] for _ in texts]
+
+        def query_embed(self, text: str) -> list[list[float]]:
+            return [[0.0, 2.0]]
+
+    class Cross:
+        def __init__(self, model_name: str) -> None:
+            pass
+
+        def rerank(self, query: str, texts: list[str]) -> list[int]:
+            return [len(t) for t in texts]
+
+    monkeypatch.setattr("fastembed.TextEmbedding", Embedding)
+    monkeypatch.setattr("fastembed.rerank.cross_encoder.TextCrossEncoder", Cross)
+    embedder = FastEmbedder()
+    assert embedder.name == "BAAI/bge-small-en-v1.5"
+    np.testing.assert_allclose(embedder.embed_passages(["a", "b"]), [[0.6, 0.8]] * 2)
+    np.testing.assert_allclose(embedder.embed_query("a"), [0.0, 1.0])
+    assert make_reranker(None) is None
+    reranker = make_reranker("any")
+    assert reranker is not None and reranker.score("q", ["a", "abc"]) == [1.0, 3.0]

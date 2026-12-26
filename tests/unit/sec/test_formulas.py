@@ -158,3 +158,61 @@ def test_a_year_that_ends_in_the_first_days_of_january() -> None:
 )
 def test_no_formula_when_it_is_not_certain(question: str) -> None:
     assert read(question, "NKE", COMPANIES) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        # Years written inside the definition.
+        (
+            "What is Nike's stock turn in FY2022? Stock turn is defined as: FY2022 COGS / "
+            "(average inventory between FY2021 and FY2022).",
+            "<cogs@2022> / <inventory@2021> + <inventory@2022> / 2",
+        ),
+        (
+            "What is Nike's asset step in 2022? Asset step is defined as: total assets 2022 "
+            "- total assets 2020.",
+            "<total_assets@2022> - <total_assets@2020>",
+        ),
+    ],
+)
+def test_years_inside_a_definition(question: str, expected: str) -> None:
+    assert formula(question) == expected
+
+
+def test_an_average_of_the_last_years() -> None:
+    query = read("Nike 2-year average net margin in 2022", "NKE", COMPANIES)
+    assert query is not None and {year for _, year in query.needs} == {2021, 2022}
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        # A definition of something else, or against the usual meaning.
+        "What is Nike's quick ratio in 2022? DPO is defined as: 365 * inventory / cogs.",
+        "What is Nike's revenue growth in 2022? Revenue growth is defined as: change in net "
+        "income from the prior year.",
+        "What is Nike's stock turn in 2022? Stock turn is defined as: cogs / average inventory "
+        "between 2022 and 2021.",
+        "What is Nike's stock turn in 2022? Stock turn is defined as: cogs / 2022.",
+        "What is Nike's stock turn in 2022? Stock turn is defined as: cogs / change in goodwill.",
+        # The lengths of time do not fit together.
+        "What was Nike's 5-year revenue CAGR from 2020 to 2022?",
+        "What was Nike's 3-year average net margin from 2019 to 2022?",
+        "What was Nike's average revenue growth CAGR from 2019 to 2022?",
+        "Nike net margin CAGR from 2020 to 2022",
+        "Nike revenue change from 2021 to 2022",  # in dollars or in percent
+        "Nike free cash flow for the year ended February 30, 2022",  # no such day
+        "Nike total free cash flow from 2020 to 2022",  # the sum, or each year
+        "Nike gross margin in dollars 2022",
+        "Nike average inventory in 2022",
+        "Nike 2022",
+    ],
+)
+def test_no_formula_when_the_question_contradicts_itself(question: str) -> None:
+    assert read(question, "NKE", COMPANIES) is None
+
+
+def test_decimals_follow_the_question() -> None:
+    query = read("Nike current ratio in 2022, rounded to three decimal places", "NKE", COMPANIES)
+    assert query is not None and query.decimals == 3

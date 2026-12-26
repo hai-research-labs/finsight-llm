@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from finsight.rag import store as store_module
 from finsight.rag.index import HybridIndex
 from finsight.rag.live import CompanyLoader
 from finsight.rag.retriever import LibraryRetriever
@@ -95,3 +96,45 @@ def test_bm25_vectors() -> None:
     doc = bm25_document("revenue revenue growth")
     assert len(doc.indices) == 2 and max(doc.values) > min(doc.values)  # repeated term weighs more
     assert bm25_query("revenue growth").values == [1.0, 1.0]
+
+
+def test_the_app_waits_for_a_database_that_starts_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In Docker the app can be up before Qdrant; after a minute it gives up with the reason."""
+    waits: list[float] = []
+
+    class Starting:
+        ready_after = 3
+
+        def __init__(self, **kwargs: object) -> None:
+            self.calls = 0
+
+        def get_collections(self) -> None:
+            self.calls += 1
+            if self.calls <= self.ready_after:
+                raise ConnectionError("refused")
+
+    monkeypatch.setattr(store_module, "QdrantClient", Starting)
+    monkeypatch.setattr("finsight.rag.store.time.sleep", waits.append)
+    connect("http://qdrant:6333")
+    assert len(waits) == 3
+    Starting.ready_after = 1000
+    with pytest.raises(ConnectionError):
+        connect("http://qdrant:6333")
+
+
+def test_a_folder_keeps_the_passages_on_disk(library: Path, tmp_path: Path) -> None:
+    client = connect(str(tmp_path / "qdrant"))
+    make(library, client)
+    client.close()
+    again = QdrantIndex(connect(str(tmp_path / "qdrant")), "filings", HashEmbedder())
+    assert again.count("library") == len(CHUNKS)
+    again.client.close()
+
+
+def test_a_library_made_with_another_embedding_model_is_refused(library: Path) -> None:
+    class Other(HashEmbedder):
+        name = "another-model"
+
+    store = QdrantIndex(connect(":memory:"), "filings", Other())
+    with pytest.raises(ValueError, match="another-model"):
+        store.sync_library(library)

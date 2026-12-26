@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import sys
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 
+from finsight.paths import PROJECT_ROOT
 from finsight.rag.index import Chunk, Vector, tokenize
+
+
+def load_script(name: str) -> Any:
+    """A file of scripts/, which is not a package, as a module."""
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, PROJECT_ROOT / "scripts" / f"{name}.py")
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module  # dataclasses look it up here
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 
 
 # A deterministic embedder: bag of hashed words. Similar words -> similar vectors,

@@ -252,3 +252,42 @@ def test_api_feature_off_without_user_agent() -> None:
     with TestClient(app) as c:
         assert c.get("/companies").json() == {"enabled": False}
         assert c.post("/companies", json={"ticker": "TSLA"}).status_code == 503
+
+
+def test_a_fault_while_loading_is_told_and_can_be_tried_again() -> None:
+    class Broken(FakeEdgar):
+        def fetch_html(self, ref: FilingRef) -> str:
+            self.fetched += 1
+            if self.fetched == 1:
+                raise RuntimeError("connection reset")
+            return "" if self.fetched == 2 else TSLA_HTML
+
+    composite, loader = make(Broken())
+    first = loader.run_now("TSLA")
+    assert (first.state, first.message) == ("failed", "Loading failed. Please try again later.")
+    assert loader.run_now("TSLA").state == "failed"  # a report without text
+    assert "TSLA" not in composite.companies
+    assert loader.run_now("TSLA").state == "ready"  # nothing stays locked
+
+
+def test_the_report_of_one_year_is_named_and_an_already_loaded_one_is_not_read_again() -> None:
+    edgar = FakeEdgar()
+    composite, loader = make(edgar)
+    assert loader.status("TSLA") is None
+    assert loader.run_now("TSLA", 2024).fiscal_year == 2024
+    assert loader.run_now("TSLA", 2024).state == "ready" and edgar.fetched == 1
+    assert composite.catalog()["TSLA"] == ("Tesla, Inc.", {2024})
+    done: list[str] = []
+    loader.request("TSLA", 2024, on_done=lambda s: done.append(s.state))
+    assert done == ["ready"]
+
+
+def test_only_one_company_is_loaded_at_a_time() -> None:
+    _, loader = make()
+    loader._busy.acquire()
+    with pytest.raises(LoaderBusy):
+        loader.run_now("TSLA")
+    with pytest.raises(LoaderBusy):
+        loader.request("TSLA")
+    loader._busy.release()
+    assert loader.run_now("TSLA").state == "ready"
