@@ -68,3 +68,15 @@ def test_ask_10k_returns_a_cited_answer() -> None:
 def test_ask_10k_keeps_the_guardrails() -> None:
     out = call("ask_10k", {"question": "Should I buy Microsoft stock?"})
     assert out["refused"] and out["reason"] == "investment_advice"
+
+
+def test_a_library_without_a_search_gives_no_passages(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mcp_server, "get_service", lambda: AnswerService(llm=FakeLLM()))
+    assert call("search_filings", {"query": "revenue"}) == []
+
+
+def test_the_program_talks_over_standard_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    used: list[str] = []
+    monkeypatch.setattr(mcp_server.server, "run", used.append)
+    mcp_server.main()
+    assert used == ["stdio"]

@@ -40,6 +40,11 @@ llamacpp = [
 judge = [
     "ragas>=0.4.4",
 ]
+# Testing the chat page in a browser (tests/browser). Not installed by default: it also needs
+# Chrome. Use: uv run --group browser pytest tests/browser
+browser = [
+    "playwright>=1.63",
+]
 dev = [
     "mypy>=1.13",
     "pre-commit>=4.0",
@@ -85,6 +90,7 @@ files = ["src", "tests", "scripts"]
 module = [
     "datasets", "datasets.*", "llama_cpp", "llama_cpp.*", "rank_bm25", "fastembed", "fastembed.*",
     "ragas", "ragas.*", "openai",  # judge group, not installed by default
+    "playwright", "playwright.*",  # browser group, not installed by default
 ]
 ignore_missing_imports = true
 
@@ -92,6 +98,3 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
-markers = [
-    "integration: needs real data or a model file; skipped in CI",
-]

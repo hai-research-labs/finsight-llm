@@ -80,6 +80,7 @@ CASES: tuple[Case, ...] = (
     Case("figure", "What was Best Buy's net income in fiscal 2025?", "verified", "927"),
     # Parts of a company, from the tags of the report (finsight.sec.parts).
     Case("part", "What was Apple's iPhone revenue in fiscal 2026?", "verified", "254,098"),
+    Case("part", "iphone sales 2026", "verified", "254,098"),  # no company named
     Case("part", "apple services sales 2025", "verified", "109,158"),
     Case("part", "Apple sales in Greater China in 2026", "verified", "82,378"),
     Case("part", "Google Cloud operating income 2025", "verified", "13,910"),
@@ -127,6 +128,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case("ratio", "Nike revenue growth in each year from 2021 to 2022", "verified", "4.9%"),
     Case("ratio", "How much did Nike revenue grow from 2018 to 2022?", "choice", "CAGR"),
+    Case("ratio", "how much did nike revenue grow in 2022", "verified", "4.9%"),
     Case(
         "follow-up",
         "from 2020?",
@@ -205,6 +207,11 @@ CASES: tuple[Case, ...] = (
     Case("odd", "<script>alert(1)</script> BOEING REVENUE 2022!!!", "filed", "66,608"),
 )
 
+# What a visitor can use on the chat page (its ids). tests/browser uses each of them.
+CONTROLS = (
+    *("ask-form", "question", "send", "newchat", "ctxtoggle", "context", "examples"),
+    *("addform", "ticker", "tyear", "addbtn", "filter", "companies"),
+)
 PAGES = ("/", "/architecture", "/development", "/integrations", "/performance", "/connect")
 
 
@@ -230,14 +237,16 @@ class Site:
         self.model_ms = 0  # time the model worked for them, from the traces of the answers
         self.failed = False  # a run without an answer has no trace to compare with
 
-    def call(self, path: str, body: dict[str, Any] | None = None) -> tuple[int, str]:
+    def call(
+        self, path: str, body: dict[str, Any] | None = None, method: str | None = None
+    ) -> tuple[int, str]:
         data = None if body is None else json.dumps(body).encode()
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream, text/html",
             "X-Release-Check": "1",  # kept apart from the visitors in the meter
         }
-        request = urllib.request.Request(self.url + path, data, headers)
+        request = urllib.request.Request(self.url + path, data, headers, method=method)
         try:
             with self._opener.open(request, timeout=300) as r:
                 return r.status, r.read().decode("utf-8")
@@ -305,15 +314,40 @@ def check_site(site: Site) -> list[tuple[str, str]]:
         wrong = "" if status == 200 and "</html>" in text and "{{" not in text else f"HTTP {status}"
         found.append((f"page {path}", wrong))
 
+    text = site.call("/")[1]
+    lost = [name for name in CONTROLS if f'id="{name}"' not in text]
+    found.append(("the chat page has all its controls", f"without {lost}" if lost else ""))
+
     question = "What was Boeing's total revenue in 2022?"
     first, again = (site.ask(question)[1] for _ in range(2))
     same = again.get("cached") and again.get("answer") == first.get("answer")
     found.append(("a repeated question gets the stored answer", "" if same else "it does not"))
 
+    status, text = site.call("/ask/stream", {"question": question})  # what the page uses
+    site.metered += 1
+    streamed = json.loads(text.splitlines()[-1]).get("result", {}) if status == 200 else {}
+    same = bool(streamed) and streamed["answer"] == first.get("answer")
+    found.append(("the page's own way to ask gives the same", "" if same else f"HTTP {status}"))
+
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
     status, text = site.call("/mcp", call)
     tools = [t for t in ("ask_10k", "search_filings", "list_library") if t not in text]
     found.append(("MCP lists its tools", f"HTTP {status}, missing {tools}" if tools else ""))
+
+    call["method"] = "tools/call"
+    call["params"] = {"name": "ask_10k", "arguments": {"question": question}}
+    status, text = site.call("/mcp", call)
+    result = json.loads(text)["result"].get("structuredContent", {}) if status == 200 else {}
+    same = bool(result) and result["answer"] == first.get("answer")
+    found.append(("MCP answers like the page", "" if same else f"HTTP {status}: {text[:80]}"))
+
+    status, text = site.call("/library")
+    many = len(json.loads(text)) if status == 200 else 0
+    found.append(("the library lists its companies", "" if many else f"HTTP {status}"))
+    on = '"enabled":true' in site.call("/companies")[1].replace(" ", "")
+    found.append(("companies can be added", "" if on else "it is switched off"))
+    status, _ = site.call("/companies", {"ticker": "no ticker!"})
+    found.append(("a wrong ticker is turned away", "" if status == 422 else f"HTTP {status}"))
 
     status, text = site.call("/me")
     used: dict[str, int] = {"requests": -1, "small_model_ms": -1}
@@ -325,6 +359,9 @@ def check_site(site: Site) -> list[tuple[str, str]]:
         metered, traced = used["small_model_ms"], site.model_ms
         wrong = "" if abs(metered - traced) <= 100 + traced / 50 else f"{metered}, not {traced} ms"
         found.append(("the meter's model time agrees with the traces", wrong))
+    status, _ = site.call("/me", method="DELETE")
+    left = json.loads(site.call("/me")[1] or "{}").get("requests") if status == 200 else status
+    found.append(("a visitor can delete their data", "" if left == 0 else f"{left} left"))
     return found
 
 

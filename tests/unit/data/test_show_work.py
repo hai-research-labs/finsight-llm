@@ -62,3 +62,21 @@ def test_messages_are_the_show_work_serving_prompt() -> None:
     msgs = to_messages("Q?", ["chunk"], "answer")
     assert msgs[0]["content"] == SHOW_WORK_PROMPT
     assert [m["role"] for m in msgs] == ["system", "user", "assistant"]
+
+
+def test_a_question_whose_passages_hold_a_part_of_the_figures_is_left_out() -> None:
+    chunk = "Consolidated Statements of Operations (in millions)\nOperating income 123,216 114,301"
+    assert show_work_answer(items()["operating_margin"], 2024, [chunk]).why == "dropped_partial"
+
+
+def test_figures_in_two_units_are_left_out() -> None:
+    chunks = [
+        "Statements of Operations (in millions)\nOperating income 123,216 114,301",
+        "Statements of Operations (in thousands)\nTotal net sales 391,035,000 383,285,000",
+    ]
+    assert show_work_answer(items()["operating_margin"], 2024, chunks).why == "dropped_mixed_units"
+
+
+def test_a_figure_that_is_there_without_its_name_gives_neither_answer_nor_refusal() -> None:
+    built = show_work_answer(items()["revenue"], 2024, ["The total came to 391,035 this time."])
+    assert built.answer is None and built.why == "dropped_unsure_refusal"

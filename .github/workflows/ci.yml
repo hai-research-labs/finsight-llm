@@ -36,4 +36,18 @@ jobs:
         run: uv run mypy
 
       - name: Tests
-        run: uv run pytest --cov=finsight --cov-report=term-missing -m "not integration"
+        run: uv run pytest --cov=finsight --cov-report=term-missing --cov-fail-under=95
+
+  browser: # the pages, used as a visitor does; a failure stops the deployment too
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Use every page in Chrome, on a laptop, a small laptop and a phone
+        run: uv run --frozen --group browser pytest tests/browser -rs

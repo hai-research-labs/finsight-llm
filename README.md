@@ -115,7 +115,8 @@ uv run uvicorn finsight.api:create_app --factory --port 7860
 ```
 
 Checks run before every commit and in CI: `uv run ruff check`, `uv run ruff format --check`,
-`uv run mypy src scripts tests`, `uv run pytest`.
+`uv run mypy src scripts tests`, `uv run pytest`. CI also uses the pages in a browser:
+`uv run --group browser pytest tests/browser`. [docs/testing.md](docs/testing.md) lists the tests of every feature.
 
 ### Use it from an AI assistant
 
@@ -176,6 +177,8 @@ image and the published model and index keep that name.
 | `src/finsight/evals/` | test sets, scoring and comparisons; not used by the running app |
 | `src/finsight/data/` | training data |
 | `tests/unit/` | one test file per module, in the same folders |
+| `tests/integration/` | the whole app and the release script, with stand-ins for the SEC, the model and Docker |
+| `tests/browser/` | the pages, used in a real browser on three screen sizes |
 | `scripts/` | data, index, evaluation and release scripts |
 | `training/` | fine-tuning and export |
 | `deploy/hai-lab/` | Compose file, Caddy configuration and release script of the server |

@@ -9,6 +9,23 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · "New chat" seemed to be gone, and no test could have told
+
+**Found by.** The owner, on staging.
+**Symptom.** The New chat button was not on the page after a deployment.
+**Causes.** (1) The button was hidden until the first question, so on an empty page it looked removed. (2) No test used the pages. The unit tests check answers and that each page loads; New chat had been
+tried by hand only. If a later change had really removed it, every check would have passed.
+**Changes.** The button is always visible, and grey while there is nothing to clear.
+Browser tests use every page on three screen sizes, on each pull request; a failure stops the deployment. Integration tests start the whole app
+as the server does and ask it about figures, tables, ratios, parts and follow-ups, on the page and over MCP. The release script of the server runs against a stand-in for Docker: broken release, rollback, full disk.
+[testing.md](testing.md) lists the edge-case, whole-app and user tests of each feature and each closed issue, and `test_feature_list.py` fails when something new is not on it.
+**Found by the new tests.** The MCP server that runs on a user's own computer (`mcp_server.py`) answered without the SEC data: no ratios, no figures of segments and products, and never the label "SEC verified",
+although its description promises it. The public address `/mcp` was not affected. Both now build the answering service with the same function (`build_service` in `api.py`).
+The browser test then stopped its own pull request: on a phone with a wide font the response-time table made the Performance page wider than the screen. It passed on the
+development machine, whose font is narrower. The headings of that table now wrap, and every page is also measured with a wide font.
+**Limits.** The tests use a stand-in for the language model; `scripts/user_tests.py` asks the real one on staging. How a page looks is still judged by a person.
+**Tests.** `tests/browser`, `tests/integration`, `test_feature_list.py`.
+
 ## 2026-12-26 · "CVS Health Services segment" showed the product line "Services"
 
 **Found by.** The audit of PR 130, on staging.
