@@ -115,7 +115,7 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
             question = f"{question[: basis.start()]}from {start} to {end}{question[basis.end() :]}"
         elif basis["word"].lower() != "from":
             return None  # "net income over 2024" asks for a change, not for one year
-    period, old_period = _period(question), _period(previous)
+    period, old_period = period_of(question), period_of(previous)
     if period is None or old_period is None:
         return None  # not clear which years are meant
     ticker = named[0] if named else before[0]
@@ -195,7 +195,7 @@ def _may_name_ticker(question: str, named: Collection[str] = ()) -> bool:
     return any(w.lower() in WITHOUT_MEANING or _LEAD.match(w) for w in capitals)
 
 
-def _period(text: str) -> str | None:
+def period_of(text: str) -> str | None:
     """ " in fiscal 2025", " from 2020 to 2022", "" without a year, None when unclear."""
     years = sorted(years_in(text))
     if len(years) < 2:

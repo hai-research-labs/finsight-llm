@@ -33,7 +33,7 @@ Cause = Literal["reading", "search", "model", "calculator", "check"]
 # The question was not searched, or no company was found in it.
 _BEFORE_SEARCH = {
     "ambiguous", "wrong_year", "no_item", "not_filed", "no_sources", "off_topic",
-    "prompt_injection", "investment_advice", "share_price",
+    "several_companies", "prompt_injection", "investment_advice", "share_price",
 }  # fmt: skip
 _POWERS = (1.0, *SCALES.values())
 _CLOSE = 0.01
@@ -88,10 +88,18 @@ def holds(passage: str, question: Question, value: float) -> bool:
         return False
     powers = _POWERS if question.unit == "USD" else (1.0,)
     return any(
-        abs(abs(number) - abs(value) / power) <= 0.5 * 10**-decimals * 1.001 and number != 0
-        for number, decimals, _ in amounts(passage)
+        abs(abs(number) - abs(value) / power) <= 0.5 * 10**-decimals * 1.001
+        and (_digits(number, decimals) >= (2 if unit else 3) or abs(number) == abs(value) / power)
+        and (power == 1.0 or _digits(number, decimals) > 1)
+        and number != 0
+        for number, decimals, unit in amounts(passage)
         for power in powers
     )
+
+
+def _digits(number: float, decimals: int) -> int:
+    """How many digits a figure has: a lone "3" is no sign of $2,834 million."""
+    return len(f"{abs(number):.{decimals}f}".replace(".", "").lstrip("0"))
 
 
 def names_printed(questions: Iterable[Question], reports: Mapping[str, str]) -> list[Question]:
@@ -115,6 +123,19 @@ def _stated(text: str, question: Question, *, any_unit: bool = False) -> int:
     return sum(states(text, v, question.unit, any_unit=any_unit) for v in question.answers)
 
 
+def _more_exact(text: str, question: Question) -> bool:
+    """A calculated 11.2% where the report prints a rounded 11%."""
+    calculated = re.search(r"\nFormula: .*\nAnswer: (.+)", text)
+    if not calculated or question.unit == "USD" or len(question.answers) != 1:
+        return False
+    printed = question.answers[0]
+    decimals = len(f"{printed:g}".partition(".")[2])
+    return any(
+        round(number, decimals) == printed and shown not in SCALES
+        for number, _, shown in amounts(calculated[1])[:1]
+    )
+
+
 def outcome(result: Result, question: Question) -> Outcome:
     if result.reason and not result.from_sec:
         declined = result.reason == "model_refused" or result.reason in _BEFORE_SEARCH
@@ -122,7 +143,7 @@ def outcome(result: Result, question: Question) -> Outcome:
     if len(amounts(result.shown)) > _MOST_FIGURES and not result.from_sec:
         return "wrong"
     found = _stated(result.shown, question)
-    if found == len(question.answers):
+    if found == len(question.answers) or _more_exact(result.shown, question):
         return "right"
     return "one of two" if found else "wrong"
 

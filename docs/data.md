@@ -117,6 +117,24 @@ region has another name in print are therefore not scored, in both sets. In the 
 figure, unit and sign; an ambiguous question needs both figures. Each failure gets the first stage that went wrong: reading the question, search, model, calculator or
 check. A right answer that is counted as wrong is found by reading the failures, not by a rule.
 
+**Starting point.** The version before step 3 answered 502 development questions on 2026-12-26 (15 more are not scored, because the report prints another name for the part).
+
+| | Questions | Right | Wrong | Withheld by a check | Not answered |
+|---|---|---|---|---|---|
+| Segment, product or region, tagged in the report | 285 | 93 (33%) | 23 | 9 | 160 |
+| Management discussion | 196 | 82 (42%) | 35 | 12 | 67 |
+| Name with two figures | 21 | 0 | 4 (one figure of two) | 0 | 17 |
+| **All** | **502** | **175 (35%)** | **62** | **21** | **244** |
+
+Of the 237 answers shown, 175 are right (74%). Of the 327 others, 159 fail in the search, 132 in the model although it had the figure, 15 are right answers that a check
+withheld (one of them with a misread digit), 15 have the right number with a wrong unit or sign, and 6 were taken for another question.
+
+These numbers contain 19 corrections from reading the failures and the right answers. The scoring rule now accepts a calculated 11.2% where the report prints 11% (4 answers).
+Fifteen answers in the discussion have the right number and an invented unit, such as "$88 million" for 88 million rental car days, or the wrong sign. The rule cannot see this,
+because a figure "as printed" has no unit in the question set. They are counted as wrong by hand, and a later version must be read in the same way.
+
+The 530 known number questions gave 433 right (82%), against 429 in the earlier run with the same model. All times and answers are from the laptop's GPU.
+
 **Limits.** Figures of the discussion are read only from plain tables, so text and complex tables are not covered. The wording rules were made
 from the 28 cases, so some questions of the final test can still be unclear. Nobody may open it to look, and it is reported with this limit.
 

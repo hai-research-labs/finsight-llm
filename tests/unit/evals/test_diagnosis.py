@@ -98,6 +98,23 @@ def test_the_passage_must_name_the_part_and_not_only_hold_the_number() -> None:
     assert cause(states_, ask(part="the United States", answers=(2.579e9,)))[0] == "model"
 
 
+def test_a_lone_digit_is_no_sign_of_a_large_figure() -> None:
+    q = ask(answers=(2.834e9,))
+    assert (
+        cause(answer("No.", "model_refused", passages=["Steel mills: 3 of 10"]), q)[0] == "search"
+    )
+    text = "Steel mills had sales of $2.8 billion"
+    assert cause(answer("No.", "model_refused", passages=[text]), q)[0] == "model"
+
+
+def test_a_calculated_figure_may_be_more_exact_than_the_printed_one() -> None:
+    q = ask(item="R&D share", part="", unit="percent", answers=(11.0,))
+    shown = "Inputs:\nA = 1,360\nB = 12,156\nFormula: A / B * 100\nAnswer: {}% [Source 1]"
+    assert outcome(answer(shown.format(11.2)), q) == "right"
+    assert outcome(answer(shown.format(11.6)), q) == "wrong"
+    assert outcome(answer("R&D share: 11.2% [Source 1]"), q) == "wrong"
+
+
 def test_names_that_the_report_does_not_print_are_not_scored() -> None:
     printed, tag_only = ask(part="R&D Services"), ask(id="2", part="License and Service")
     discussion = ask(id="3", kind="discussion", part="")

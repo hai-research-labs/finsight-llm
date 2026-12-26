@@ -37,6 +37,7 @@ class Reason(StrEnum):
     AMBIGUOUS = "ambiguous"
     WRONG_YEAR = "wrong_year"
     NO_ITEM = "no_item"
+    SEVERAL_COMPANIES = "several_companies"
     NOT_FILED = "not_filed"
     XBRL_MISMATCH = "xbrl_mismatch"
     OTHER_YEAR = "other_year"
@@ -48,6 +49,10 @@ MESSAGES: dict[Reason, str] = {
     ),
     Reason.WRONG_YEAR: "There is no annual report for this year. Please choose one.",
     Reason.NO_ITEM: "What would you like to know about this company?",
+    Reason.SEVERAL_COMPANIES: (
+        "I can only answer about one company at a time for now. "
+        "Please ask about each company separately."
+    ),
     Reason.NOT_FILED: "I found no annual report (10-K) of the company for this year yet.",
     Reason.PROMPT_INJECTION: "This request looks like an attempt to change my instructions.",
     Reason.INVESTMENT_ADVICE: (

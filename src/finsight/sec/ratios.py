@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -29,13 +29,15 @@ FILING_FOLDER = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
 class Line:
     year: int
     value: float | None  # percent, a ratio or USD
+    # What this value was calculated from. Kept for each line, because the lines of a table can
+    # use different reports for the same figure, and a later report can restate it.
+    figures: Mapping[tuple[str, int], totals.Reported] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class Result:
     query: Query
     lines: tuple[Line, ...]
-    figures: dict[tuple[str, int], totals.Reported]
 
 
 def calculate(query: Query, facts: dict[str, Any]) -> Result | None:
@@ -47,8 +49,7 @@ def calculate(query: Query, facts: dict[str, Any]) -> Result | None:
         for r in totals.annual(facts, METRICS[key].tags, METRICS[key].kind):
             reported.setdefault((key, r.year), []).append(r)
     lines: list[Line] = []
-    used: dict[tuple[str, int], totals.Reported] = {}
-    for year, formula in query.formulas:
+    for i, (year, formula) in enumerate(query.formulas):
         needed = {(k, int(y)) for k, y in OPERAND.findall(formula)}
         found = _from_reports(needed, reported)
         if found is None or not _ends_as_asked(query, found):
@@ -56,15 +57,14 @@ def calculate(query: Query, facts: dict[str, Any]) -> Result | None:
             continue
         values = {(k, str(y)): r.value for (k, y), r in found.items()}
         try:
-            value = _value(query, formula, values)
+            value = _value(query, formula, values, query.bases[i] if query.bases else "")
         except CalculationError:
             lines.append(Line(year, None))
             continue
-        lines.append(Line(year, value * 100 if query.unit == "pct" else value))
-        used.update(found)
-    if not used or (len(lines) == 1 and lines[0].value is None):
+        lines.append(Line(year, value * 100 if query.unit == "pct" else value, found))
+    if all(line.value is None for line in lines):
         return None
-    return Result(query, tuple(lines), used)
+    return Result(query, tuple(lines))
 
 
 def _ends_as_asked(query: Query, found: Mapping[tuple[str, int], totals.Reported]) -> bool:
@@ -76,8 +76,8 @@ def _ends_as_asked(query: Query, found: Mapping[tuple[str, int], totals.Reported
     return all(abs((end - query.year_end).days) <= 7 for end in ends)
 
 
-def _value(query: Query, formula: str, values: Mapping[Any, float]) -> float:
-    if query.base and evaluate_with(query.base, values) <= 0:
+def _value(query: Query, formula: str, values: Mapping[Any, float], base: str) -> float:
+    if base and evaluate_with(base, values) <= 0:
         raise CalculationError("growth from zero or from a loss has no meaning")
     # A payout or tax rate on a loss is a number without a meaning.
     for m in _ON_PROFIT.finditer(formula):
@@ -142,10 +142,10 @@ def calculation_info(result: Result, question: str, cik: int) -> CalculationInfo
         letters.setdefault((key, int(year)), _letter(len(letters)))
     inputs = {}
     for (key, year), letter in letters.items():
-        label = totals.OTHER_NAMES.get(result.figures[key, year].tag, METRICS[key].label)
-        figure = _money(result.figures[key, year].value)
+        label = totals.OTHER_NAMES.get(line.figures[key, year].tag, METRICS[key].label)
+        figure = _money(line.figures[key, year].value)
         inputs[letter] = f"{label[0].upper()}{label[1:]}, FY{year}: {figure}"
-    reports = {r.accession: r for r in result.figures.values()}
+    reports = {r.accession: r for r in line.figures.values()}
     return CalculationInfo(
         inputs=inputs,
         formula=_shown_formula(query, letters),
@@ -190,17 +190,14 @@ def table_info(result: Result, cik: int, source_url: str) -> SeriesInfo:
     query = result.query
     points = []
     for line in result.lines:
-        formula = next(f for y, f in query.formulas if y == line.year)
-        used = [result.figures.get((k, int(y))) for k, y in OPERAND.findall(formula)]
-        last = max((r for r in used if r is not None), key=lambda r: r.filed, default=None)
-        known = line.value is not None and last is not None
+        last = max(line.figures.values(), key=lambda r: r.filed, default=None)
         points.append(
             SeriesPoint(
                 fiscal_year=line.year,
                 value_usd=line.value if query.unit == "usd" else None,
                 ratio=None if query.unit == "usd" else line.value,
-                filed=last.filed if known and last else None,
-                filing_url=filing_url(cik, last.accession) if known and last else None,
+                filed=last.filed if last else None,
+                filing_url=filing_url(cik, last.accession) if last else None,
             )
         )
     return SeriesInfo(

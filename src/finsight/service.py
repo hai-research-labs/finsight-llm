@@ -130,8 +130,7 @@ class AnswerService:
         if req.previous and companies and not req.context and not req.filters:
             from finsight.rag.followup import complete
 
-            shown = {ticker: display_name(name) for ticker, name in companies.items()}
-            question = complete(question, req.previous, shown) or question
+            question = complete(question, req.previous, self._shown_names()) or question
         changed = question != req.question
         req = req.model_copy(update={"question": question, "previous": None})
         return req, question if changed else None
@@ -167,6 +166,32 @@ class AnswerService:
         held = reports.get(tickers[0])
         years = suggest_years(req.question, held if isinstance(held, list) else (), latest)
         return years if asked_item(years[0], tickers[0], companies) else []
+
+    def _shown_names(self) -> dict[str, str]:
+        """Ticker -> company name as it is shown, for the companies of the library."""
+        companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
+        return {ticker: display_name(name) for ticker, name in companies.items()}
+
+    def _several_companies(self, req: AskRequest) -> list[str] | None:
+        """For a question that compares companies: the question for each of them."""
+        if req.context or (req.filters and req.filters.ticker):
+            return None
+        from finsight.rag.companies import one_at_a_time  # rag imports this module
+
+        return one_at_a_time(req.question, self._shown_names())
+
+    def _growth_rates(self, req: AskRequest) -> list[str]:
+        """For the growth of an item over several years: a question for each meaning. Only
+        when the answer can come from SEC data."""
+        if req.context or not (self.series and self.series_answers):
+            return []
+        from finsight.sec.formulas import growth_choices
+
+        company = self.series.company(req.question, req.filters.ticker if req.filters else None)
+        if company is None:
+            return []
+        ticker, name = company
+        return growth_choices(req.question, ticker, {ticker: display_name(name)})
 
     def _nothing_asked(self, req: AskRequest) -> tuple[str, list[str]] | None:
         """For a question that names one listed company and nothing to look up ("ok adobe
@@ -258,6 +283,17 @@ class AnswerService:
         if not verdict.ok:
             return respond(verdict.message, [], verdict)
 
+        each = self._several_companies(req)
+        if each is not None:
+            with tracer.step("clarify") as t:
+                t.ok = False
+                t.detail = "The question compares companies; one can be asked about at a time"
+            several = Verdict(ok=False, reason=Reason.SEVERAL_COMPANIES)
+            text = several.message
+            if each:
+                text = "I can only answer about one company at a time for now. Please choose one."
+            return respond(text, [], several).model_copy(update={"suggestions": each})
+
         options = clarify_margin(req.question)
         if options:
             with tracer.step("clarify") as t:
@@ -286,6 +322,19 @@ class AnswerService:
             text, choices = nothing_asked
             return respond(text, [], Verdict(ok=False, reason=Reason.NO_ITEM)).model_copy(
                 update={"suggestions": choices}
+            )
+
+        rates = self._growth_rates(req)
+        if rates:
+            with tracer.step("clarify") as t:
+                t.ok = False
+                t.detail = "Growth over several years: one rate, or one for each year"
+            text = (
+                "Growth over several years can mean the total growth, the growth in each year, "
+                "or the average yearly growth rate (CAGR). Please choose one."
+            )
+            return respond(text, [], Verdict(ok=False, reason=Reason.AMBIGUOUS)).model_copy(
+                update={"suggestions": rates}
             )
 
         key = _cache_key(req)

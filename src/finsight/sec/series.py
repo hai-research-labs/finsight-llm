@@ -108,17 +108,19 @@ def _years_text(points: Sequence[SeriesPoint]) -> str:
     return listed(years)
 
 
-def _why_missing(year: int) -> str:
+def _why_missing(year: int, unit: str) -> str:
     if year < _FIRST_YEAR:
         return f"not available: the SEC's figure data starts around {_FIRST_YEAR}"
-    return "not reported in a 10-K"
+    # A growth rate from a loss, for example, has no meaning.
+    also = "" if unit == "usd" else ", or no meaningful result"
+    return f"not reported in a 10-K{also}"
 
 
 def _point_text(point: SeriesPoint, unit: str) -> str:
     if point.ratio is not None:
         return f"{point.ratio:,.1f}%" if unit == "pct" else f"{point.ratio:,.2f}"
     if point.value_usd is None:
-        return _why_missing(point.fiscal_year)
+        return _why_missing(point.fiscal_year, unit)
     return money(point.value_usd)
 
 

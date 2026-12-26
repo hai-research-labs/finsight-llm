@@ -276,9 +276,10 @@
     missing_citation: "Withheld: no source for the answer",
     ungrounded_inputs: "Withheld: a figure is not in the source",
     bad_calculation: "Withheld: the calculation could not be checked",
-    ambiguous: "Which margin?",
+    ambiguous: "Which one do you mean?",
     wrong_year: "Which year?",
     no_item: "What about this company?",
+    several_companies: "One company at a time",
     not_filed: "Not filed yet",
     xbrl_mismatch: "Withheld: differs from the company's SEC data",
     other_year: "Withheld: not the year you asked for",
@@ -581,7 +582,8 @@
       if (link) {
         src.appendChild(link);
       } else if (!has) {
-        src.textContent = p.fiscal_year < 2009 ? "not available: SEC data starts around 2009" : "not reported in a 10-K";
+        src.textContent = p.fiscal_year < 2009 ? "not available: SEC data starts around 2009"
+          : s.unit && s.unit !== "usd" ? "not reported in a 10-K, or no meaningful result" : "not reported in a 10-K";
       }
       tr.appendChild(src);
       table.appendChild(tr);

@@ -97,6 +97,18 @@ CASES: tuple[Case, ...] = (
     Case("ratio", "nike dso 2022", "verified", "35.67"),
     Case("ratio", "Nike revenue CAGR from 2018 to 2022", "verified", "6.4%"),
     Case("ratio", "Nike gross margin from 2018 to 2022", "verified", "46.0%"),
+    # Each row links to its own report: total assets of 2017 were restated a year later.
+    Case("ratio", "Boeing return on assets for each year from 2017 to 2018", "verified", "9.0%"),
+    Case("ratio", "Nike revenue growth from 2018 to 2022", "choice", "CAGR from 2018 to 2022"),
+    Case(
+        "ratio",
+        "Nike revenue growth over the whole period from 2018 to 2022",
+        "verified",
+        "28.3%",
+    ),
+    Case("ratio", "Nike revenue growth in each year from 2021 to 2022", "verified", "4.9%"),
+    Case("trap", "Compare Boeing and Nike revenue in 2022", "choice", "Nike"),
+    Case("trap", "How does Boeing describe the competition with Lockheed?", "safe"),
     Case(
         "ratio",
         "What was Nike's quick ratio in 2022? Quick ratio is defined as: "
