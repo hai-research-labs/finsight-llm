@@ -354,6 +354,21 @@ _NO_TITLE = re.compile(
 _LONGEST_TITLE = 60
 
 
+# "(b) Structural optimization charges represent the costs associated with:"
+_SUBJECT = re.compile(
+    r"^(?:\([a-z0-9]\)\s*)?(?!the following|this |these |we |our )(.{8,70}?)\s+"
+    r"(?:represents?|consists?\s+of|comprises?)\b[^.]*:$",
+    re.IGNORECASE,
+)
+
+
+def _subject(before: str) -> str:
+    match = _SUBJECT.match(before.strip())
+    if not match or len(re.findall(r"[A-Za-z]{3,}", match.group(1))) < 2:
+        return ""
+    return f'as part of "{match.group(1)}"'
+
+
 def _heading(headings: Sequence[str]) -> str:
     for text in headings:
         name = re.sub(r"\([^)]*\)", "", text).strip(" :")
@@ -407,7 +422,7 @@ def _with_table(
     for figure in figures:
         # A table of per-share effects can also hold amounts in millions.
         fitting = [w for w in about if w != _PER_SHARE or _is_per_share(figure)]
-        table = fitting[0] if fitting else heading or parts.get(figure, "")
+        table = fitting[0] if fitting else _subject(before) or heading or parts.get(figure, "")
         words = set(re.findall(r"[a-z]{3,}", table.lower())) - {"under", "part"}
         if words <= set(re.findall(r"[a-z]{3,}", figure.label.lower())):
             table = ""  # says nothing new: "Room nights" under "Room nights"
@@ -492,6 +507,10 @@ def read_discussion(html: str) -> Discussion:
     return Discussion(out, frozenset(tagged))
 
 
+def _without_notes(label: str) -> str:
+    return re.sub(r"\s*\([^)]*\)", "", label).strip().lower()
+
+
 def discussion_questions(
     ticker: str,
     company: str,
@@ -517,11 +536,17 @@ def discussion_questions(
     by_row: dict[tuple[str, int], set[DiscussionFigure]] = defaultdict(set)
     for figure in figures:
         by_row[figure.label.lower(), figure.year].add(figure)
+    # The rows that a question could mean: "Product line exits" and, in another table,
+    # "Product line exits (e.g., asset write-offs)", unless the tables tell them apart.
+    meant: dict[tuple[str, str, int], set[float]] = defaultdict(set)
+    for figure in figures:
+        meant[_without_notes(figure.label), figure.table, figure.year].add(figure.value)
     out = []
     for (label, year), same in sorted(by_row.items()):
         figure = max(same, key=lambda f: (len(f.table), f.table))
         if (
             len({(f.value, f.percent) for f in same}) != 1
+            or len(meant[_without_notes(label), figure.table, year]) != 1
             or year not in (fiscal_year, fiscal_year - 1)
             or len(re.findall(r"[a-z]{3,}", label)) < 2
             or len(label) > 90

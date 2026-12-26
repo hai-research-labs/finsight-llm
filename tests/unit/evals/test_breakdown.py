@@ -237,6 +237,28 @@ def test_a_question_names_what_its_table_is_about() -> None:
     assert found["Lease"] == "per barrel of oil equivalent"
 
 
+def test_the_same_row_in_two_tables_needs_the_name_of_its_table() -> None:
+    def ask_about(first: str, second: str) -> list[str]:
+        page = "<p>Item 7. Management</p>"
+        for before, row in (
+            (first, "Product line exits|37"),
+            (second, "Product line exits (assets)|55"),
+        ):
+            page += f"<p>{before}</p>" + table("|2025", row, "Other|1", "Unit costs|2")
+        figures = read_discussion(page).figures
+        questions = discussion_questions("SYK", "Stryker", 2025, figures, [])
+        return [q.question for q in questions if "exits" in q.question]
+
+    assert not ask_about("Charges in millions", "Charges in millions")
+    assert ask_about(
+        "(b) Structural optimization charges represent the costs associated with:",
+        "(c) Goodwill and other impairments represent the costs associated with:",
+    )[0] == (
+        'What does Stryker report for "Product line exits" as part of '
+        '"Structural optimization charges" in fiscal 2025?'
+    )
+
+
 def test_an_unadjusted_figure_is_not_called_adjusted() -> None:
     adjusted = tables_named("Adjusted (Non-GAAP)", "|2025", "Net income|2,816", "Sales|9,000")
     assert "non-GAAP" in adjusted["Net income"]

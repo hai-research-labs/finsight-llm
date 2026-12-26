@@ -90,8 +90,8 @@ what lies beyond them. `scripts/build_breakdown.py` builds two sets with the sam
 | | Development set | Final test |
 | --- | --- | --- |
 | Purpose | Finding faults; may be read | One run, when the release is ready |
-| Companies | The 42 known test companies | At least 40 that no training data, test or library here contains |
-| Questions | 517 (300 part, 21 ambiguous, 196 discussion) | At least 500 |
+| Companies | The 42 known test companies | 58 that no training data, test or library here contains |
+| Questions | 517 (300 part, 21 ambiguous, 196 discussion) | 508 (394 part, 20 ambiguous, 94 discussion) |
 | Chosen by | Fixed list | A secret random number, from the 1,500 largest companies |
 | Reports | Fiscal 2025 and 2026 | Filed from April 2026 on |
 
@@ -111,3 +111,7 @@ names the group of companies, the basis (adjusted, per share, per barrel), the t
 
 **Limits.** Figures of the discussion are read only from plain tables, so text and complex tables are not covered. The wording rules were made
 from the 28 cases, so some questions of the final test can still be unclear. Nobody may open it to look, and it is reported with this limit.
+
+**Fixed before the first run.** The final test was sealed with commit e68f51e. One rule came right after it: no question is made from a row that stands in two
+tables of a report with different figures, unless the tables have names that tell them apart. The sealed file is not replaced. When it is run, questions that
+this rule would leave out are not scored, and their number is reported. In the development set the rule concerned one of 196 discussion questions.

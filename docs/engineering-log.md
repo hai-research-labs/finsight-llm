@@ -23,6 +23,8 @@ of 2024. A second reading by position found this in 175 of 3,509 figures. The re
 **Right figure, unclear question.** A review of all 196 discussion questions found every figure right and 28 questions unclear, because a row lost what its table is about.
 Norfolk Southern's "diluted earnings per share" is $11.85 adjusted and $11.57 as reported. The questions now name the table's scope and basis. The first version of this rule
 called Paychex's operating margin of 38.6% adjusted, although the adjusted one stands below it (43.2%); a table that marks its adjusted rows itself no longer gets the word.
+The second reading of the 28 left one unclear: Stryker lists "Product line exits" under two charges ($37 and $55 million). The question now names the charge from the
+sentence above the table, and a row that two tables share is left out if nothing tells them apart.
 **Tests.** `test_breakdown.py`, `test_leakage.py`, `test_build_breakdown.py`, `test_inline.py`.
 
 ## 2026-12-25 · A push that seemed to be stuck
