@@ -119,6 +119,41 @@ def test_figures_of_one_report_are_used_together() -> None:
     )
 
 
+def test_each_row_of_a_table_links_to_the_report_it_was_calculated_from() -> None:
+    """2021 is an input for 2021 and, restated, for 2022: 500 / 400 and 600 / 480."""
+    reply = ask("Nike revenue growth in each year from 2020 to 2022")
+    assert reply.series is not None and reply.verification == "sec_verified"
+    points = {p.fiscal_year: p for p in reply.series.points}
+    assert points[2020].ratio is None  # 2019 is missing
+    assert points[2021].ratio == pytest.approx(25.0) and points[2021].filed == "2021-07-20"
+    assert points[2022].ratio == pytest.approx(25.0) and points[2022].filed == "2022-07-20"
+    assert str(points[2021].filing_url).endswith("/000032018721000001/")
+
+    query = read("Nike revenue growth in each year from 2021 to 2022", "NKE", COMPANIES)
+    result = query and calculate(query, FACTS)
+    assert result
+    inputs = [{y: r.value / 1e6 for (_, y), r in line.figures.items()} for line in result.lines]
+    assert inputs == [{2020: 400, 2021: 500}, {2021: 480, 2022: 600}]
+
+
+def test_growth_over_several_years_asks_which_growth_is_meant() -> None:
+    reply = ask("Nike revenue growth from 2020 to 2022")
+    assert reply.refused and reply.reason == "ambiguous" and "CAGR" in reply.answer
+    total, each_year, cagr = reply.suggestions
+    answers = [ask(q) for q in (total, each_year, cagr)]
+    assert [a.verification for a in answers] == ["sec_verified"] * 3
+    assert answers[0].calculation and answers[0].calculation.result == "50.0%"  # 400 to 600
+    assert answers[1].series and [p.fiscal_year for p in answers[1].series.points] == [2021, 2022]
+    assert answers[2].calculation and answers[2].calculation.result == "22.5%"
+
+
+def test_the_choice_of_a_growth_rate_needs_sec_data() -> None:
+    question = "Nike revenue growth from 2020 to 2022"
+    assert ask(question, context="Revenue | 400 | 500 | 600").reason != "ambiguous"
+    alone = AnswerService(FakeLLM(reply="no")).answer(AskRequest(question=question))
+    assert alone.reason != "ambiguous"
+
+
 def test_table_of_a_ratio_with_a_missing_year() -> None:
     reply = ask("Nike gross margin from 2019 to 2022")
     assert reply.series is not None and reply.series.unit == "pct"

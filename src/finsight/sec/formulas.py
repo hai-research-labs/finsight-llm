@@ -46,7 +46,8 @@ class Query:
     unit: Unit
     decimals: int
     period: str  # "fiscal 2022"
-    base: str = ""  # growth only: the figure of the first year, which must be above zero
+    # Growth only: for each formula the figure of the first year, which must be above zero.
+    bases: tuple[str, ...] = ()
     root: int = 0  # a yearly growth rate over this many years: value ** (1 / root) - 1
     points: bool = False  # a change between two percentages
     year_end: date | None = None  # the last day of the last year, when the question names it
@@ -330,7 +331,8 @@ _YEAR_ENDED = re.compile(
 _LISTED_YEARS = re.compile(
     r"(?<!between )\b(?:19|20)\d{2}\s*(?:,|&|and|or)\s*(?:in )?(?:19|20)\d{2}\b"
 )
-_EACH_YEAR = re.compile(r"\b(?:for )?(?:each|every|per|by) (?:fiscal )?year\b|\bover time\b")
+_EACH_YEAR = re.compile(r"\b(?:for |in )?(?:each|every|per|by) (?:fiscal )?year\b|\bover time\b")
+_WHOLE_PERIOD = re.compile(r"\bover the whole period\b")
 _LEAD = re.compile(
     r"^(?:(?:(?:and|so|hey|hi|please|can you|could you|tell me|give me|show me|calculate"
     r"|compute|work out"
@@ -434,7 +436,10 @@ def _read(question: str, ticker: str, companies: Mapping[str, str]) -> Query | N
     if not years or (len(named) > 1 and several is None):
         return None
     listed_years = _LISTED_YEARS.search(main) is not None
-    main = _tidy(_PERIOD.sub(" ", _EACH_YEAR.sub(" ", main)).replace("?", " "))
+    each_year = _EACH_YEAR.search(main) is not None or listed_years
+    whole_period = _WHOLE_PERIOD.search(main) is not None
+    main = _WHOLE_PERIOD.sub(" ", _EACH_YEAR.sub(" ", main))
+    main = _tidy(_PERIOD.sub(" ", main).replace("?", " "))
 
     average = _AVERAGE_OVER.search(main)
     if average and len(years) == 1:
@@ -490,27 +495,36 @@ def _read(question: str, ticker: str, companies: Mapping[str, str]) -> Query | N
         unit = "pct"
     decimals = {"pct": 1, "ratio": 2, "usd": 0}[unit]
     first, last = years[0], years[-1]
-    base = ""
+    bases: tuple[str, ...] = ()
     period = f"fiscal {last}"
     points = False
     root = 0
     if cagr:
         if len(years) < 2 or unit != "usd":
             return None
-        base, root = formula(first), last - first
-        formulas: tuple[tuple[int, str], ...] = ((last, f"{formula(last)} / {base}"),)
+        bases, root = (formula(first),), last - first
+        formulas: tuple[tuple[int, str], ...] = ((last, f"{formula(last)} / {bases[0]}"),)
         label, period, unit, decimals = f"{label} CAGR", f"fiscal {first} to {last}", "pct", 1
     elif growth:
-        if len(years) > 2 or listed_years:
-            return None  # one growth rate, or one for each year?
-        first = first if len(years) > 1 else last - 1
-        now, before = formula(last), formula(first)
-        period = f"fiscal {first} to {last}"
+        if unit == "usd" and growth["word"] == "change" and not percent:
+            return None  # in dollars or in percent
+        if each_year and len(years) > 1:
+            if unit != "usd" or whole_period:
+                return None
+            pairs = [(y, y - 1) for y in years]
+            period = f"fiscal {_span(years)}"
+        elif len(years) > 2 and unit == "usd" and not whole_period:
+            return None  # one growth rate, or one for each year? (growth_choices asks)
+        else:
+            pairs = [(last, first if len(years) > 1 else last - 1)]
+            period = f"fiscal {pairs[0][1]} to {last}"
+        now, before = formula(last), formula(pairs[0][1])
         if unit == "usd":
-            if growth["word"] == "change" and not percent:
-                return None  # in dollars or in percent
-            base = before
-            formulas = ((last, f"({now} - {before}) / {before}"),)
+            bases = tuple(formula(start) for _, start in pairs)
+            formulas = tuple(
+                (end, f"({formula(end)} - {base}) / {base}")
+                for (end, _), base in zip(pairs, bases, strict=True)
+            )
             label, unit, decimals = f"{label} growth", "pct", 1
         else:
             formulas = ((last, f"{now} - {before}"),)
@@ -537,12 +551,31 @@ def _read(question: str, ticker: str, companies: Mapping[str, str]) -> Query | N
         unit,
         decimals,
         period,
-        base=base,
+        bases=bases,
         root=root,
         points=points,
         year_end=ended[0] if ended else None,
         said_percent=percent or not rounding,
     )
+
+
+def growth_choices(question: str, ticker: str, companies: Mapping[str, str]) -> list[str]:
+    """For "Apple revenue growth from 2020 to 2024", which can mean one growth rate or one for
+    each year: a question for each meaning. Empty when the question is clear."""
+    several = several_years(question)
+    if several is None or read(question, ticker, companies) is not None:
+        return []
+    total = read(f"{question.rstrip(' ?.')} over the whole period", ticker, companies)
+    if total is None or not total.label.endswith(" growth"):
+        return []
+    first, last = several[0][0], several[0][-1]
+    name, item = companies[ticker], total.label
+    choices = [
+        f"{name} {item} over the whole period from {first} to {last}",
+        f"{name} {item} in each year from {first + 1} to {last}",
+        f"{name} {item.removesuffix(' growth')} CAGR from {first} to {last}",
+    ]
+    return [c for c in choices if read(c, ticker, companies) is not None]
 
 
 def _date(m: re.Match[str]) -> date:

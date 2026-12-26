@@ -299,6 +299,18 @@ def test_spelling_is_corrected_and_reported() -> None:
     assert result.interpreted == "What were total net sales in 2023?"
 
 
+def test_a_comparison_of_companies_is_offered_one_by_one_without_the_model() -> None:
+    llm = FakeLLM(reply="should not be asked")
+    index = SimpleNamespace(companies={"AAPL": "Apple Inc.", "BA": "BOEING CO"}, chunks=[])
+    service = AnswerService(llm, retriever=SimpleNamespace(index=index))
+    result = service.answer(AskRequest(question="Compare Boeing and Apple revenue in 2022"))
+    assert result.refused and result.reason == "several_companies" and not llm.calls
+    assert result.suggestions == [
+        "What was Boeing Co's revenue in fiscal 2022?",
+        "What was Apple Inc.'s revenue in fiscal 2022?",
+    ]
+
+
 def test_ambiguous_margin_asks_which_one_without_calling_the_model() -> None:
     llm = FakeLLM()
     result = AnswerService(llm=llm).answer(

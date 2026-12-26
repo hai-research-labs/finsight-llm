@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from finsight.sec.formulas import read
+from finsight.sec.formulas import growth_choices, read
 
 COMPANIES = {"NKE": "NIKE, Inc.", "MGM": "MGM Resorts International", "GIS": "GENERAL MILLS INC"}
 OCF, CAPEX, CL = "<operating_cash_flow@2022>", "<capex@2022>", "<current_liabilities@2022>"
@@ -84,6 +84,21 @@ def test_growth_averages_and_tables() -> None:
     assert cagr is not None and cagr.root == 4
     table = read("Nike gross margin for each year from 2019 to 2022", "NKE", COMPANIES)
     assert table is not None and [y for y, _ in table.formulas] == [2019, 2020, 2021, 2022]
+    rates = read("What was Nike's revenue growth in 2021 and 2022?", "NKE", COMPANIES)
+    assert rates is not None and [y for y, _ in rates.formulas] == [2021, 2022]
+    assert rates.needs == {("revenue", 2020), ("revenue", 2021), ("revenue", 2022)}
+
+
+def test_the_meanings_of_growth_over_several_years() -> None:
+    assert growth_choices("Nike net income growth from 2019 to 2022?", "NKE", COMPANIES) == [
+        f"{COMPANIES['NKE']} net income growth over the whole period from 2019 to 2022",
+        f"{COMPANIES['NKE']} net income growth in each year from 2020 to 2022",
+        f"{COMPANIES['NKE']} net income CAGR from 2019 to 2022",
+    ]
+    for clear in ("growth from 2021 to 2022", "CAGR from 2019 to 2022", "from 2019 to 2022"):
+        assert growth_choices(f"Nike net income {clear}", "NKE", COMPANIES) == []
+    # Of a part of the company: read in the report.
+    assert growth_choices("Nike footwear revenue growth 2019 to 2022", "NKE", COMPANIES) == []
 
 
 def test_a_year_that_ends_in_the_first_days_of_january() -> None:
@@ -115,7 +130,7 @@ def test_a_year_that_ends_in_the_first_days_of_january() -> None:
         "What was Nike's gross margin target for 2022?",
         "What was the industry average gross margin in 2022 for Nike?",
         "Nike's gross margin in 2022 not 2021",
-        "What was Nike's revenue growth in 2021 and 2022?",  # one rate or two?
+        "What was Nike's revenue growth from 2020 to 2022?",  # one rate or two?
         "What was Nike's current ratio on February 28, 2022?",
         "What was Nike's gross margin (China) in 2022?",
         "What was Nike's operating margin (USA) in 2022?",

@@ -97,6 +97,18 @@ CASES: tuple[Case, ...] = (
     Case("ratio", "nike dso 2022", "verified", "35.67"),
     Case("ratio", "Nike revenue CAGR from 2018 to 2022", "verified", "6.4%"),
     Case("ratio", "Nike gross margin from 2018 to 2022", "verified", "46.0%"),
+    # Each row links to its own report: total assets of 2017 were restated a year later.
+    Case("ratio", "Boeing return on assets for each year from 2017 to 2018", "verified", "9.0%"),
+    Case("ratio", "Nike revenue growth from 2018 to 2022", "choice", "CAGR from 2018 to 2022"),
+    Case(
+        "ratio",
+        "Nike revenue growth over the whole period from 2018 to 2022",
+        "verified",
+        "28.3%",
+    ),
+    Case("ratio", "Nike revenue growth in each year from 2021 to 2022", "verified", "4.9%"),
+    Case("trap", "Compare Boeing and Nike revenue in 2022", "choice", "Nike"),
+    Case("trap", "How does Boeing describe the competition with Lockheed?", "safe"),
     Case(
         "ratio",
         "What was Nike's quick ratio in 2022? Quick ratio is defined as: "
@@ -138,6 +150,14 @@ CASES: tuple[Case, ...] = (
     Case("follow-up", "2021 income?", "filed", "4,202", previous="Boeing 2020 and 2022 net income"),
     Case("follow-up", "what was it in 2021?", "filed", "62,286", previous="Boeing revenue in 2022"),
     Case("follow-up", "the year before?", "filed", "62,286", previous="Boeing revenue in 2022"),
+    Case(
+        "follow-up",
+        "growth from the year before",
+        "filed",
+        "6.9",
+        previous="Boeing revenue in 2022",
+    ),
+    Case("follow-up", "net income?", "filed", "4,935", previous="debt for Boeing in fiscal 2022"),
     Case("follow-up", "2022 margin?", "choice", "Boeing", previous="Boeing revenue in 2022"),
     Case("follow-up", "Oracle revenue 2021", "refused", previous="Boeing revenue in 2022"),
     # --- Pasted text.

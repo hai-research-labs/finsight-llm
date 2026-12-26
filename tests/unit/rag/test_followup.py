@@ -88,6 +88,22 @@ SALES = "Adobe 2025 net sales"
         (SALES, "and the year before?", "Adobe net sales in fiscal 2024"),
         (SALES, "next year", "Adobe net sales in fiscal 2026"),
         (SALES, "net income the previous year", "net income for Adobe Inc. in fiscal 2024"),
+        # The year before is what the question's own year is compared with.
+        (SALES, "growth from the previous year", "revenue growth for Adobe Inc. from 2024 to 2025"),
+        (SALES, "growth over the prior year?", "revenue growth for Adobe Inc. from 2024 to 2025?"),
+        (SALES, "growth compared to 2020", "revenue growth for Adobe Inc. from 2020 to 2025"),
+        (SALES, "growth in the previous year", "revenue growth for Adobe Inc. in fiscal 2024"),
+        # After a question that a follow-up became.
+        (
+            "margin for Adobe Inc. in fiscal 2025?",
+            "net margin",
+            "net margin for Adobe Inc. in fiscal 2025",
+        ),
+        (
+            "debt for Adobe Inc. in fiscal 2021",
+            "net income?",
+            "net income for Adobe Inc. in fiscal 2021?",
+        ),
         # An item that is not in the SEC data.
         (SALES, "eps 2020", "eps for Adobe Inc. in fiscal 2020"),
         (SALES, "What are its main risks?", "What are Adobe Inc.'s main risks in fiscal 2025?"),
@@ -116,6 +132,8 @@ def test_what_is_left_out_is_taken_from_the_question_before(
         "Target income 2024",
         "gross 2020",
         "revenue compared to last quarter",
+        "net income over the previous year",  # a change, not one year
+        "sales versus 2024",
         "Should I buy it?",
         "adobe",
         "ok",
@@ -171,6 +189,7 @@ def test_the_year_before_several_years_is_not_guessed() -> None:
         ("Microsoft revenue 2024", "Microsoft revenue 2024"),
         ("why did it fall?", SALES),  # a remark: the next question is still about Adobe
         ("thanks", SALES),
+        ("and before?", SALES),
         ("should i buy it?", SALES),
         ("Tesla revenue 2025", "Tesla revenue 2025"),  # "2024?" must not mean Adobe after this
         ("why did tesla fall?", "why did tesla fall?"),

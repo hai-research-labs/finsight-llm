@@ -58,6 +58,13 @@ _NEXT_TO = re.compile(
     r" year))|(?:year (?:after|later)|(?:next|following) year))(?: (?:that|it))?(?=\W*$)",
     re.IGNORECASE,
 )
+# A year after one of these words is what another year is compared with: "growth from 2024".
+_BASIS = re.compile(
+    r"\b(?P<word>from|over|on|than|since|versus|vs\.?|compared (?:to|with)|relative to)"
+    r" (?:fiscal |FY ?)?(?P<year>(?:19|20)\d{2})(?=\W*$)",
+    re.IGNORECASE,
+)
+_GROWTH = re.compile(r"\bgr(?:ow|ew|own|owth)\b", re.IGNORECASE)
 # A short name for an item -> its full name, by the item of the question before ("" for any
 # other). "margin" alone stays open, and the page then asks which margin is meant.
 _PROFIT = {"gross": "gross profit", "operating": "operating income", "": "net income"}
@@ -76,12 +83,13 @@ _NO_ITEM_TEXT = "gross operating current total fiscal annual percent percentage 
 _ITEMS = (FINANCE_TERMS - set(_NO_ITEM_TEXT.split())) | _ABBREVIATED
 _IN_NAMES = {"capital", "liquidity", "key"}
 _BESIDE_ITEMS = (FINANCE_TERMS - _IN_NAMES) | (
-    _ABBREVIATED | {"main", "major", "biggest", "largest", "per"}
+    _ABBREVIATED | {"net", "main", "major", "biggest", "largest", "per"}
 )
 # Words that a remark on the last answer may use, besides the ordinary ones.
 _REMARK_TEXT = """
     why how fall fell drop dropped rise rose grow grew happen happened should buy sell think
     good bad ok okay sure right wrong correct no yes sorry pls great cool nice or not so
+    net before after earlier
 """
 _REMARK = (ORDINARY_WORDS - _IN_NAMES) | WITHOUT_MEANING | _ABBREVIATED | set(_REMARK_TEXT.split())
 _OWN = re.compile(r"\b(?:its|their|the company's)\b", re.IGNORECASE)
@@ -98,7 +106,16 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     if len(old_years) == 1 and not years_in(question):
         (old,) = old_years
         question = _NEXT_TO.sub(lambda m: str(old - 1 if m["before"] else old + 1), question)
-    period, old_period = _period(question), _period(previous)
+    basis = _BASIS.search(question)
+    if basis and len(years_in(question)) == 1:
+        start, end = int(basis["year"]), max(old_years, default=0)
+        if _GROWTH.search(question):
+            if len(old_years) != 1 or start >= end:
+                return None
+            question = f"{question[: basis.start()]}from {start} to {end}{question[basis.end() :]}"
+        elif basis["word"].lower() != "from":
+            return None  # "net income over 2024" asks for a change, not for one year
+    period, old_period = period_of(question), period_of(previous)
     if period is None or old_period is None:
         return None  # not clear which years are meant
     ticker = named[0] if named else before[0]
@@ -122,7 +139,10 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     # were meant: "Adobe revenue in Q3 2025" and "Target and Adobe revenue 2025" are not.
     old_item = asked_item(_PERIOD.sub("", previous), before[0], known)
     if not (
-        old_item or read(previous, before[0], known) or asks_nothing(previous, before[0], known)
+        old_item
+        or read(previous, before[0], known)
+        or asks_nothing(previous, before[0], known)
+        or (_finance_only(previous, before[0], known) and not _OTHER_PERIOD.search(previous))
     ):
         return None
     lead = _LEAD.match(question)
@@ -145,12 +165,18 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     if full:
         body = re.sub(rf"\b{' '.join(left)}\b", full, body, count=1, flags=re.IGNORECASE)
     done = _join(body, period, "?" if question.rstrip().endswith("?") else "")
-    # Certain when nothing but a known item is left of it ("margin": the page asks which one).
+    # Certain when nothing but a known item is left of it. With words that cannot be the name
+    # of a company, the report is asked ("debt 2020"), or the page asks back ("margin").
     if asked_item(body, ticker, known) or read(done, ticker, known) or left == ["margin"]:
         return done
-    # With words that cannot be the name of a company, the report is asked: "debt 2020".
-    plain = not named and set(left) <= _BESIDE_ITEMS and not _ITEMS.isdisjoint(left)
+    plain = not named and _finance_only(body, ticker, known)
     return done if plain and not _OTHER_PERIOD.search(question) else None
+
+
+def _finance_only(text: str, ticker: str, companies: Mapping[str, str]) -> bool:
+    """True when finance terms are all that is left beside the company, and one is an item."""
+    left = set(words_left(_PERIOD.sub("", text), ticker, companies))
+    return left <= _BESIDE_ITEMS and not _ITEMS.isdisjoint(left)
 
 
 def carried(question: str, previous: str | None, companies: Mapping[str, str]) -> str:
@@ -169,7 +195,7 @@ def _may_name_ticker(question: str, named: Collection[str] = ()) -> bool:
     return any(w.lower() in WITHOUT_MEANING or _LEAD.match(w) for w in capitals)
 
 
-def _period(text: str) -> str | None:
+def period_of(text: str) -> str | None:
     """ " in fiscal 2025", " from 2020 to 2022", "" without a year, None when unclear."""
     years = sorted(years_in(text))
     if len(years) < 2:

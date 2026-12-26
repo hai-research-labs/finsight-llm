@@ -109,9 +109,44 @@ what lies beyond them. `scripts/build_breakdown.py` builds two sets with the sam
 could not be answered without seeing the table, such as "net income" from a table that covers only the companies that owe Linde's debt. Each question now
 names the group of companies, the basis (adjusted, per share, per barrel), the total or the heading that its table is about, and "at the end of" the year for a balance.
 
+**Check of the tagged figures.** 50 of the 300 questions on a part, at least one for each company, were compared with the tables printed in the reports. All 50 figures
+were right. One name was not the report's own: ServiceNow's tag says "License and Service" where the report prints "Subscription". Questions whose segment, product or
+region has another name in print are therefore not scored, in both sets. In the development set these are 15 of 517.
+
+**How it is scored.** `scripts/eval_breakdown.py` asks the questions as a visitor would, from the 42 reports they were made from. An answer is right with the right
+figure, unit and sign; an ambiguous question needs both figures. Each failure gets the first stage that went wrong: reading the question, search, model, calculator or
+check. A right answer that is counted as wrong is found by reading the failures, not by a rule.
+
+**Starting point.** The version before step 3 answered 502 development questions on 2026-12-26 (15 more are not scored, because the report prints another name for the part).
+
+| | Questions | Right | Wrong | Withheld by a check | Not answered |
+|---|---|---|---|---|---|
+| Segment, product or region, tagged in the report | 285 | 93 (33%) | 23 | 9 | 160 |
+| Management discussion | 196 | 82 (42%) | 35 | 12 | 67 |
+| Name with two figures | 21 | 0 | 4 (one figure of two) | 0 | 17 |
+| **All** | **502** | **175 (35%)** | **62** | **21** | **244** |
+
+Of the 237 answers shown, 175 are right (74%). Of the 327 others, 159 fail in the search, 132 in the model although it had the figure, 15 are right answers that a check
+withheld (one of them with a misread digit), 15 have the right number with a wrong unit or sign, and 6 were taken for another question.
+
+These numbers contain 19 corrections from reading the failures and the right answers. The scoring rule now accepts a calculated 11.2% where the report prints 11% (4 answers).
+Fifteen answers in the discussion have the right number and an invented unit, such as "$88 million" for 88 million rental car days, or the wrong sign. The rule cannot see this,
+because a figure "as printed" has no unit in the question set. They are counted as wrong by hand, and a later version must be read in the same way.
+
+The 530 known number questions gave 433 right (82%), against 429 in the earlier run with the same model. All times and answers are from the laptop's GPU.
+
 **Limits.** Figures of the discussion are read only from plain tables, so text and complex tables are not covered. The wording rules were made
 from the 28 cases, so some questions of the final test can still be unclear. Nobody may open it to look, and it is reported with this limit.
 
 **Fixed before the first run.** The final test was sealed with commit e68f51e. One rule came right after it: no question is made from a row that stands in two
 tables of a report with different figures, unless the tables have names that tell them apart. The sealed file is not replaced. When it is run, questions that
 this rule would leave out are not scored, and their number is reported. In the development set the rule concerned one of 196 discussion questions.
+
+**Rules for the one run of the final test**
+
+1. Before the file is opened, its companies are compared again with everything used since (library, user tests, questions tried by hand). Only the count is printed.
+2. The release and v0.5.6 answer it in the same run, because "not fewer answers than before" needs both.
+3. Tagged and discussion questions get separate scores. The app will answer the tagged ones from the same tags that the right answers come from, so a fault of the reader
+   would count as right there. Only the discussion questions are an independent test.
+4. Each score is given with its 95% range. With 94 discussion questions a score of 95% is known to about 4 points, so "not decided" is a possible result.
+5. Figures from the notes are covered only for goodwill, segments and the like. The test says nothing about others.

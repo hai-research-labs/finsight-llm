@@ -9,6 +9,51 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · Measuring where an answer goes wrong
+
+**Why.** Before segment, product and region figures are looked up in the reports' tags (step 3 of A1), the starting point must be known, and also why answers fail. Only
+failures of the model would be a reason to train it.
+**Change.** `scripts/eval_breakdown.py` asks the development questions with the search, checks and SEC data of the site, and `evals/diagnosis.py` names the first stage
+that failed. The passages and the model's own words are kept, so that every failure can be read. A stopped run can go on.
+**First version of the search check.** It asked for every word of the segment's name in the passage. CSX prints "Rail" for its segment "Rail Operations" and many reports print
+"U.S.", so 16 of 158 failures were blamed on the search although the figure was there. Half of the words are now enough, and "U.S." counts as United States.
+**First run.** 502 questions, 175 right (35%); the table is in [data.md](data.md#test-sets-for-a1). Almost all wrong answers are real figures from the passages, but of another year, segment
+or total. In 109 of 285 questions about a segment, product or region the passages did not hold the figure, and in 76 more the model had it and did not find the right cell.
+**Second correction of the search check.** It took any rounded number for the figure, so a "3" somewhere in the table stood for $2,834 million, and 39 failures were blamed on the
+model instead of the search. A rounded number now needs three digits, or two with its unit.
+**Seen on the way.** The check against SEC data compares a part with the company's total ("Distribution and transportation, capital expenditures") and withheld 10 right answers.
+**Tests.** `test_diagnosis.py`.
+
+## 2026-12-26 · Ratio tables linked to the wrong report
+
+**Found by.** An outside review, as a possible fault ([#115](https://github.com/hai-research-labs/finwren/issues/115)). Reproduced on staging.
+**Symptom.** In "Boeing return on assets from 2017 to 2018", the row for 2017 linked to the 10-K filed in 2019, but 9.0% was calculated from the one filed in 2018. In saved SEC
+data 390 of 676 rows had such a link. The percentages were right; in 11 rows a reader recalculating from the linked report would get another one.
+**Cause.** The inputs of all years were kept in one dictionary by item and year. The total assets of 2017 are an input for 2017 and 2018, and the later row replaced them.
+**Change.** Each row keeps its own inputs, and its date and link come from them.
+**Tests.** `test_ratios.py`, with a figure that is restated a year later.
+
+## 2026-12-26 · Two companies, and growth over several years
+
+**Found by.** The same review ([#116](https://github.com/hai-research-labs/finwren/issues/116), [#117](https://github.com/hai-research-labs/finwren/issues/117)).
+**Symptom.** "Compare Microsoft and Apple revenue in 2025" waited 27 seconds for "Insufficient verified data". "Apple revenue growth from 2024 to 2026" was left to the model.
+**Change.** `rag/companies.py` recognizes a question that puts companies side by side and offers the question for each one. For growth over more than two years the page asks which is
+meant: over the whole period, in each year, or the yearly average (CAGR). All three are calculated from SEC data. A change in a margin over several years is one difference
+and is answered at once.
+**Limits.** A question that only mentions a second company is left alone, and so is a comparison worded in a way the rules do not know. Comparing companies itself comes later (A3).
+**Tests.** `test_companies.py`, `test_formulas.py`, `test_ratios.py`, `scripts/user_tests.py`.
+
+## 2026-12-26 · A follow-up showed the growth of the wrong year
+
+**Found by.** The audit of the change below, on staging and before a release.
+**Symptom.** After "Adobe 2025 net sales", "growth from the previous year" showed the growth of 2024 (10.8%), marked as SEC verified. The figure was right for the
+year shown, but the question was about 2025. Also, after "margin?" or "debt 2021" the next follow-up got "Company not found" again.
+**Cause.** (1) "The previous year" was always replaced by that year, also where it only names what a year is compared with. (2) The rules did not accept a question that
+they had completed themselves when its item is not in the SEC data.
+**Change.** After from, over, versus and similar words, growth now runs from the earlier year to the year of the question before ("from 2024 to 2025"). "Net income over the
+previous year" is left alone, since it asks for a change. A question made only of finance terms can be continued from.
+**Tests.** `test_followup.py`, `scripts/user_tests.py`.
+
 ## 2026-12-26 · Short follow-ups lost the company
 
 **Found by.** The owner: after "adobe 2017 and 2025 net income", the question "2020 income?" got "Company not found".
