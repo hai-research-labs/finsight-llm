@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from finsight.sec.edgar import EdgarClient, EdgarError
+from finsight.sec.edgar import EdgarClient, EdgarError, FilingHistory
 
 
 def edgar_handler(request: httpx.Request) -> httpx.Response:
@@ -54,3 +54,40 @@ def test_edgar_finds_and_fetches_10k() -> None:
 def test_edgar_requires_contact_user_agent() -> None:
     with pytest.raises(EdgarError):
         EdgarClient("")
+
+
+def test_history_reads_the_oldest_page_and_the_former_names() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/submissions/CIK0000000007.json":
+            files = [
+                {"name": "newer.json", "filingFrom": "2015-01-01"},
+                {"name": "oldest.json", "filingFrom": "1995-01-01"},
+            ]
+            recent = {"form": ["10-Q", "10-K"], "filingDate": ["2026-10-30", "2026-08-01"]}
+            return httpx.Response(
+                200,
+                json={
+                    "formerNames": [{"name": "Old Steel Inc"}],
+                    "filings": {"recent": recent, "files": files},
+                },
+            )
+        assert request.url.path == "/submissions/oldest.json"
+        return httpx.Response(200, json={"form": ["10-K405"], "filingDate": ["1997-03-01"]})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    history = EdgarClient("Test test@example.com", client=http, min_interval_s=0).history(7)
+    assert history == FilingHistory(("Old Steel Inc",), latest="2026-08-01", first="1997-03-01")
+
+
+def test_the_largest_companies_once_each() -> None:
+    companies = {
+        "0": {"cik_str": 1, "ticker": "GOOGL", "title": "Alphabet"},
+        "1": {"cik_str": 1, "ticker": "GOOG", "title": "Alphabet"},
+        "2": {"cik_str": 2, "ticker": "NUE", "title": "Nucor"},
+        "3": {"cik_str": 3, "ticker": "X", "title": "Another"},
+    }
+    http = httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=companies))
+    )
+    client = EdgarClient("Test test@example.com", client=http, min_interval_s=0)
+    assert client.largest(2) == [("GOOGL", 1, "Alphabet"), ("NUE", 2, "Nucor")]

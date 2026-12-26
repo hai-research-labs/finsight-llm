@@ -33,8 +33,10 @@ repos:
         types: [python]
         pass_filenames: false
       - id: pytest
-        name: pytest
-        entry: uv run pytest -q
+        # The name is shown when the hook starts, its output only at the end.
+        name: running all tests, this can take a few minutes
+        # A test that hangs for 2 minutes ends the run with an error instead of blocking the push.
+        entry: uv run pytest -q -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true
         language: system
         pass_filenames: false
         stages: [pre-push]

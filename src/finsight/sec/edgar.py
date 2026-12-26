@@ -38,6 +38,15 @@ class FilingRef:
         )
 
 
+@dataclass(frozen=True)
+class FilingHistory:
+    """What the SEC lists under one number: earlier names, and when 10-Ks were filed."""
+
+    former_names: tuple[str, ...]
+    latest: str  # filing date of the newest 10-K, "2026-10-30"; empty without one
+    first: str  # of the oldest one
+
+
 class EdgarError(RuntimeError):
     pass
 
@@ -66,18 +75,22 @@ class EdgarClient:
             raise EdgarError(f"GET {url} -> HTTP {resp.status_code}")
         return resp
 
-    def lookup(self, ticker: str) -> tuple[int, str]:
-        """Ticker -> (CIK, company name)."""
+    def _listed(self) -> dict[str, tuple[int, str]]:
         if self._tickers is None:
             data: dict[str, dict[str, Any]] = self._get(TICKERS_URL).json()
             self._tickers = {
                 str(v["ticker"]).upper(): (int(v["cik_str"]), str(v["title"]))
                 for v in data.values()
             }
+        return self._tickers
+
+    def lookup(self, ticker: str) -> tuple[int, str]:
+        """Ticker -> (CIK, company name)."""
         key = ticker.upper().replace(".", "-")
-        if key not in self._tickers:
+        listed = self._listed()
+        if key not in listed:
             raise EdgarError(f"Unknown ticker: {ticker}")
-        return self._tickers[key]
+        return listed[key]
 
     def find_10k(self, ticker: str, fiscal_year: int | None = None) -> FilingRef:
         """Latest 10-K, or the one for `fiscal_year` (finsight.sec.fiscal).
@@ -105,8 +118,36 @@ class EdgarClient:
                 pages.append(self._get(EXTRA_URL.format(name=extra.pop(0))).json())
         raise EdgarError(f"No 10-K found for {ticker} (fiscal year {fiscal_year})")
 
+    def largest(self, count: int) -> list[tuple[str, int, str]]:
+        """(ticker, CIK, name) of the first companies on the SEC's list, which begins with
+        the largest ones. A company with several share classes appears once."""
+        seen: dict[int, tuple[str, int, str]] = {}
+        for ticker, (cik, name) in self._listed().items():
+            seen.setdefault(cik, (ticker, cik, name))
+        return list(seen.values())[:count]
+
+    def history(self, cik: int) -> FilingHistory:
+        submissions = self._get(SUBMISSIONS_URL.format(cik=cik)).json()
+        pages = [submissions["filings"]["recent"]]
+        if extra := submissions["filings"].get("files"):
+            oldest = min(extra, key=lambda f: str(f["filingFrom"]))
+            pages.append(self._get(EXTRA_URL.format(name=oldest["name"])).json())
+        filed = [
+            day
+            for page in pages
+            for form, day in zip(page["form"], page["filingDate"], strict=False)
+            if form in {"10-K", "10-K405"}
+        ]
+        names = tuple(str(n["name"]) for n in submissions.get("formerNames") or [])
+        return FilingHistory(names, max(filed, default=""), min(filed, default=""))
+
     def fetch_html(self, ref: FilingRef) -> str:
         return self._get(ref.url).text
+
+    def fetch_labels(self, ref: FilingRef) -> dict[str, Any]:
+        """The company's own words for its tags (finsight.sec.inline.labels)."""
+        words: dict[str, Any] = self._get(ref.url.rsplit("/", 1)[0] + "/MetaLinks.json").json()
+        return words
 
     def company_facts(self, cik: int) -> dict[str, Any]:
         """All XBRL facts the company has reported (every 10-K/10-Q), as JSON."""

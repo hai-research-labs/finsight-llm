@@ -75,3 +75,39 @@ training examples, 657 + 106 validation. Prompts are about 300 tokens
    companies separately to show this does not inflate scores.
 4. **Two evaluation modes:** with the gold evidence given as sources (tests the
    model alone), and with retrieved sources (tests the full RAG system).
+
+## Test sets for A1
+
+The tests so far ask for items of the whole company, which the app looks up in SEC data. The new questions ask for
+what lies beyond them. `scripts/build_breakdown.py` builds two sets with the same rules and different wording.
+
+| Kind | Example | Where the right answer comes from |
+| --- | --- | --- |
+| Part | Revenue of one segment, product or region | The tags inside the report, with no model involved |
+| Ambiguous | A segment's sales, given with and without sales to other segments | Both figures; an answer must name both or ask |
+| Discussion | "Outside steel shipments" in the management discussion, which carries no tags | The table, read by row and by the year above the column |
+
+| | Development set | Final test |
+| --- | --- | --- |
+| Purpose | Finding faults; may be read | One run, when the release is ready |
+| Companies | The 42 known test companies | At least 40 that no training data, test or library here contains |
+| Questions | 517 (300 part, 21 ambiguous, 196 discussion) | At least 500 |
+| Chosen by | Fixed list | A secret random number, from the 1,500 largest companies |
+| Reports | Fiscal 2025 and 2026 | Filed from April 2026 on |
+
+**Keeping the final test unseen**
+
+1. The script prints and saves only counts. The questions go into one file whose SHA-256 is published in `docs/final-test.json` before any result.
+2. A company is compared by SEC number, ticker, name and earlier names. Companies whose first 10-K is from 2022 or later are left out,
+   because a young SEC number can be an old company under a new one.
+3. Every question is compared with all training examples: the company, the report, the question's words, and the figure together with the
+   company's name. The script stops if anything is found. For the development set nothing was found in 22,057 examples. As a control, 60
+   questions taken from the training data were all recognised by their words, and 54 also by their figure; the other six have fewer
+   than four digits, which are too common to compare.
+
+**Review of the discussion questions.** All 196 were compared with the tables printed in the reports. Every figure was right, but 28 questions (14%)
+could not be answered without seeing the table, such as "net income" from a table that covers only the companies that owe Linde's debt. Each question now
+names the group of companies, the basis (adjusted, per share, per barrel), the total or the heading that its table is about, and "at the end of" the year for a balance.
+
+**Limits.** Figures of the discussion are read only from plain tables, so text and complex tables are not covered. The wording rules were made
+from the 28 cases, so some questions of the final test can still be unclear. Nobody may open it to look, and it is reported with this limit.
