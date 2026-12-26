@@ -22,6 +22,7 @@ import re
 from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, replace
+from datetime import date
 from itertools import pairwise
 from typing import Any, Literal
 
@@ -135,6 +136,14 @@ def _too_close(values: Sequence[float]) -> bool:
     return any(a - b < _TOO_CLOSE * abs(a) for a, b in pairwise(values))
 
 
+def _year_names(facts: Sequence[TaggedFact], fiscal_year: int) -> dict[date, int]:
+    """The last day of each full year in a report -> the company's name for the year, where
+    the report itself is for `fiscal_year`."""
+    ends = {f.end for f in facts if 350 <= f.days <= 380}
+    after_start = bool(ends) and fiscal_year_of(max(ends).isoformat()) > fiscal_year
+    return {end: fiscal_year_of(end.isoformat(), after_start) for end in ends}
+
+
 def _fiscal_year(fact: TaggedFact, year_ends: Mapping[Any, int]) -> int | None:
     """The fiscal year of a full-year amount or of a balance on its last day."""
     if fact.start is not None and not 350 <= fact.days <= 380:
@@ -171,7 +180,7 @@ def part_questions(
     wording: Wording = "development",
 ) -> list[Question]:
     """One question for each item and part of the two latest years, clear or ambiguous."""
-    year_ends = {f.end: fiscal_year_of(f.end.isoformat()) for f in facts if 350 <= f.days <= 380}
+    year_ends = _year_names(facts, fiscal_year)
     item_of = {tag: key for key, (_, tags) in ITEMS.items() for tag in tags}
     found: dict[tuple[str, str, int], dict[str, list[float]]] = defaultdict(
         lambda: defaultdict(list)
@@ -525,9 +534,11 @@ def discussion_questions(
     `statement_rows` are the words that the financial statements and notes use. "Net income"
     in the discussion is that item in other units, or an adjusted one, so it is left out, and
     so is "Rebar sales" (in tons) where the notes give revenue from "Rebar"."""
+    names = _year_names(facts, fiscal_year)
+    after_start = any(name != fiscal_year_of(end.isoformat()) for end, name in names.items())
     tagged = defaultdict(set)
     for fact in facts:
-        tagged[fiscal_year_of(fact.end.isoformat())].add(f"{abs(fact.value):.4g}")
+        tagged[fiscal_year_of(fact.end.isoformat(), after_start)].add(f"{abs(fact.value):.4g}")
 
     def is_tagged(figure: DiscussionFigure) -> bool:
         scales = (0.01,) if figure.percent else (1.0, 1e3, 1e6, 1e9)

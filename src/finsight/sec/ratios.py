@@ -19,6 +19,7 @@ from finsight.checks.units import asked_unit
 from finsight.schemas import CalculationInfo, Filing, SeriesInfo, SeriesPoint
 from finsight.sec import totals
 from finsight.sec.facts import METRICS
+from finsight.sec.fiscal import year_end_note
 from finsight.sec.formulas import OPERAND, Query, evaluate_with
 
 _ON_PROFIT = re.compile(r"/ \(*<(?P<key>net_income|pretax_income)@(?P<year>\d{4})>")
@@ -177,9 +178,11 @@ def _shown_formula(query: Query, letters: Mapping[tuple[str, int], str]) -> str:
 def calculation_text(result: Result, info: CalculationInfo) -> str:
     """The answer in words (MCP clients, logs), in the form the model uses too."""
     query = result.query
+    last = max((r.period_end for r in result.lines[0].figures.values()), default=None)
     inputs = "\n".join(f"{name} = {value}" for name, value in info.inputs.items())
+    period = f"{query.period}{year_end_note(last)}"
     return (
-        f"{query.label[0].upper()}{query.label[1:]} of {query.company}, {query.period}, "
+        f"{query.label[0].upper()}{query.label[1:]} of {query.company}, {period}, "
         f"calculated from the figures filed with the SEC:\n{inputs}\n"
         f"Formula: {info.formula}\nAnswer: {info.result}"
     )
@@ -191,11 +194,13 @@ def table_info(result: Result, cik: int, source_url: str) -> SeriesInfo:
     points = []
     for line in result.lines:
         last = max(line.figures.values(), key=lambda r: r.filed, default=None)
+        end = max((r.period_end for r in line.figures.values()), default=None)
         points.append(
             SeriesPoint(
                 fiscal_year=line.year,
                 value_usd=line.value if query.unit == "usd" else None,
                 ratio=None if query.unit == "usd" else line.value,
+                period_end=end,
                 filed=last.filed if last else None,
                 filing_url=filing_url(cik, last.accession) if last else None,
             )

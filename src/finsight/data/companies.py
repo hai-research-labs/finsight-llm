@@ -16,6 +16,10 @@ FINANCEBENCH_TICKERS: dict[str, str] = {
     "Verizon": "VZ", "Walmart": "WMT",
 }  # fmt: skip
 
+# FinanceBench names a year by the calendar year it ends in, also where the company does not:
+# (ticker, year in FinanceBench) -> the company's own name for that year.
+FINANCEBENCH_YEARS: dict[tuple[str, int], int] = {("ULTA", 2023): 2022}
+
 # SFT v2/v3 training companies (none of them in FinanceBench) and the ones held out
 # for its validation split. Shared by the data builders and the held-out test set.
 TRAIN_TICKERS = [

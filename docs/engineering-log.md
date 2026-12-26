@@ -9,6 +9,21 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · Ulta Beauty's fiscal 2025 showed the figures of its fiscal 2024
+
+**Found by.** Reading the first A1 results ([#126](https://github.com/hai-research-labs/finwren/issues/126)).
+**Symptom.** "Ulta Beauty net income in fiscal 2025" gave $1,201 million, marked as SEC verified. Ulta reports $1,153 million for the year it calls fiscal 2025.
+**Cause.** The app named every year by the calendar year it ends in. Ulta's year ended on January 31, 2026 and is called 2025 by Ulta; Walmart's ended on the same day and is called
+2026 by Walmart. This was the known limit of 2026-12-24.
+**Change.** Each 10-K files the name of its year. For years that end between January 8 and March 7, `sec/fiscal.py` takes the name that most of the company's latest five 10-Ks use; one report is not
+enough, because some file a wrong name. The filing labels, the SEC figures and the checks use it. On the SEC data of 76 companies six have such years, and only Ulta Beauty and Ross
+Stores change; Best Buy, Walmart, NVIDIA and Autodesk keep their names. For all six the answer now says when the year ended.
+**Library.** Ulta's report is held as fiscal 2022 (it was 2023). Its text and embeddings are unchanged.
+**Effect on the tests.** FinanceBench calls that year 2023, so its two questions on Ulta's 10-K ask for a year that Ulta names 2022; retrieval is scored with the right report
+(`FINANCEBENCH_YEARS`). The rule for the sealed test is in [data.md](data.md#test-sets-for-a1).
+**Known limit.** "The year ended January 31, 2026" is still read as fiscal 2026, so for Ulta it is not answered. No wrong figure is shown.
+**Tests.** `test_fiscal.py`, and two questions in `scripts/user_tests.py`.
+
 ## 2026-12-26 · Measuring where an answer goes wrong
 
 **Why.** Before segment, product and region figures are looked up in the reports' tags (step 3 of A1), the starting point must be known, and also why answers fail. Only
@@ -683,7 +698,7 @@ Tests: `test_fiscal.py`; its four tests of these places fail without the change.
 **Not yet done.** The library index has to be rebuilt, so that it holds Johnson & Johnson's fiscal 2022 report,
 and FinanceBench re-run on it.
 **Known limit.** Some retailers name a year that ends in January or early February after the year it started in.
-The app labels it by the year it ends in, for every company.
+The app labels it by the year it ends in, for every company. Fixed on 2026-12-26 (see the entry on Ulta Beauty).
 
 ## 2026-12-24 · Five small fixes from testing the live site and the MCP tools
 

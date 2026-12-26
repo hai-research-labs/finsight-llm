@@ -75,6 +75,9 @@ CASES: tuple[Case, ...] = (
     Case("misspelt", "whta marg of profit in 2019 fr bby?", "choice", "gross margin"),
     # --- Calculations and several years.
     Case("calculation", "What was Best Buy's net profit margin in 2019?", "safe", "3.4"),
+    # A year that ends in January has the company's own name (finsight.sec.fiscal).
+    Case("figure", "What was Ulta Beauty's net income in fiscal 2025?", "verified", "1,153"),
+    Case("figure", "What was Best Buy's net income in fiscal 2025?", "verified", "927"),
     Case("calculation", "What was Nike's gross margin in fiscal 2023?", "shown", "43.5"),
     Case("calculation", "Boeing revenue from 2018 to 2022", "verified", "101,127"),
     Case(

@@ -122,12 +122,14 @@ _ONE_OF = re.compile(
 
 
 def _fiscal(date: re.Match[str]) -> str:
-    """ "January 1, 2023" -> "2022": the fiscal year that ended on that day."""
+    """ "January 1, 2023" -> "2022": the fiscal year that ended on that day. Both names where
+    companies differ: "January 31, 2026" -> "2025 2026"."""
     try:
         end = datetime.strptime(f"{date[1].title()} {date[2]} {date[3]}", "%b %d %Y")
     except ValueError:
         return date[0]
-    return str(fiscal_year_of(end.date().isoformat()))
+    day = end.date().isoformat()
+    return " ".join(map(str, sorted({fiscal_year_of(day, True), fiscal_year_of(day)})))
 
 
 def _given(answer: str) -> set[int]:

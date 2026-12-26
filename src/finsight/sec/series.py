@@ -31,6 +31,7 @@ from finsight.schemas import SeriesInfo, SeriesPoint
 from finsight.sec import totals
 from finsight.sec.asked import asked_item
 from finsight.sec.facts import METRICS, Metric
+from finsight.sec.fiscal import year_end_note
 from finsight.sec.formulas import Query, read
 from finsight.sec.ratios import Result, calculate, filing_url
 from finsight.sec.years import listed, several_years, years_in
@@ -131,7 +132,7 @@ def series_text(info: SeriesInfo) -> str:
         "as first reported in each year's 10-K (SEC XBRL data):"
     ]
     for p in info.points:
-        lines.append(f"FY{p.fiscal_year}: {_point_text(p, info.unit)}")
+        lines.append(f"FY{p.fiscal_year}{year_end_note(p.period_end)}: {_point_text(p, info.unit)}")
     return "\n".join(lines)
 
 
