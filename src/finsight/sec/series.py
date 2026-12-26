@@ -103,7 +103,7 @@ def money(value: float) -> str:
 
 def _years_text(points: Sequence[SeriesPoint]) -> str:
     """ "2018\u20132022" without a gap, else "2018, 2020 and 2022"."""
-    years = [p.fiscal_year for p in points]
+    years = list(dict.fromkeys(p.fiscal_year for p in points))
     if len(years) > 1 and years[-1] - years[0] == len(years) - 1:
         return f"{years[0]}\u2013{years[-1]}"
     return listed(years)
@@ -127,12 +127,15 @@ def _point_text(point: SeriesPoint, unit: str) -> str:
 
 def series_text(info: SeriesInfo) -> str:
     """Plain-text answer (MCP clients, logs); the chat page shows a table."""
+    metric = info.metric[0].upper() + info.metric[1:]
     lines = [
-        f"{info.metric.capitalize()} of {info.company}, fiscal {_years_text(info.points)}, "
+        f"{metric} of {info.company}, fiscal {_years_text(info.points)}, "
         "as first reported in each year's 10-K (SEC XBRL data):"
     ]
     for p in info.points:
-        lines.append(f"FY{p.fiscal_year}{year_end_note(p.period_end)}: {_point_text(p, info.unit)}")
+        note = f" ({p.note})" if p.note else ""
+        year = f"FY{p.fiscal_year}{year_end_note(p.period_end)}"
+        lines.append(f"{year}: {_point_text(p, info.unit)}{note}")
     return "\n".join(lines)
 
 

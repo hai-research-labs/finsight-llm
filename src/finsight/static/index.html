@@ -85,6 +85,7 @@
   .series td.bar span { display:block; height:10px; border-radius:0 3px 3px 0; background:var(--accent); opacity:.55; }
   @media (max-width:480px) { .series td.bar, .series th:nth-child(3) { display:none; } }
   .series .ended { display:block; font-size:12px; color:var(--muted); white-space:nowrap; }
+  .series .which { white-space:normal; }
   .series td.src { font-size:12.5px; white-space:nowrap; }
   .series .note, .calc .note { padding:6px 10px; background:var(--bg); color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); }
   details.sources { margin-top:10px; font-size:13px; }
@@ -559,7 +560,7 @@
   function seriesBlock(s) {
     const wrap = document.createDocumentFragment();
     // "2018\u20132022" without a gap, else "2018, 2020 and 2022".
-    const years = s.points.map((p) => p.fiscal_year), last = years[years.length - 1];
+    const years = [...new Set(s.points.map((p) => p.fiscal_year))], last = years[years.length - 1];
     const span = years.length > 1 && last - years[0] === years.length - 1 ? years[0] + "\u2013" + last
       : years.slice(0, -1).join(", ") + (years.length > 1 ? " and " : "") + last;
     const title = s.metric.charAt(0).toUpperCase() + s.metric.slice(1) + " of " + displayName(s.company) + ", fiscal " + span;
@@ -578,6 +579,7 @@
       const name = el("td", "", "FY" + p.fiscal_year);
       const ended = yearEnd(p.period_end);
       if (ended) name.appendChild(el("small", "ended", "ended " + ended));
+      if (p.note) name.appendChild(el("small", "ended which", p.note));
       tr.appendChild(name);
       const value = valueOf(p), has = value !== null;
       tr.appendChild(el("td", "v", has ? written(value) : "\u2013"));

@@ -5,9 +5,6 @@ from __future__ import annotations
 from datetime import date
 
 from finsight.evals.breakdown import (
-    PRODUCT,
-    REGION,
-    SEGMENT,
     DiscussionFigure,
     company_name,
     discussion_questions,
@@ -17,6 +14,9 @@ from finsight.evals.breakdown import (
 )
 from finsight.sec.inline import TaggedFact
 
+SEGMENT = "us-gaap:StatementBusinessSegmentsAxis"
+PRODUCT = "srt:ProductOrServiceAxis"
+REGION = "srt:StatementGeographicalAxis"
 SALES = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
 OWN = ("srt:ConsolidationItemsAxis", "us-gaap:OperatingSegmentsMember")
 BETWEEN = ("srt:ConsolidationItemsAxis", "us-gaap:IntersegmentEliminationMember")
