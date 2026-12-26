@@ -9,6 +9,16 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · Measuring where an answer goes wrong
+
+**Why.** Before segment, product and region figures are looked up in the reports' tags (step 3 of A1), the starting point must be known, and also why answers fail. Only
+failures of the model would be a reason to train it.
+**Change.** `scripts/eval_breakdown.py` asks the development questions with the search, checks and SEC data of the site, and `evals/diagnosis.py` names the first stage
+that failed. The passages and the model's own words are kept, so that every failure can be read. A stopped run can go on.
+**First version of the search check.** It asked for every word of the segment's name in the passage. CSX prints "Rail" for its segment "Rail Operations" and many reports print
+"U.S.", so 16 of 158 failures were blamed on the search although the figure was there. Half of the words are now enough, and "U.S." counts as United States.
+**Tests.** `test_diagnosis.py`.
+
 ## 2026-12-26 · A follow-up showed the growth of the wrong year
 
 **Found by.** The audit of the change below, on staging and before a release.

@@ -73,7 +73,7 @@ _AMOUNT = re.compile(
 )
 
 
-def _amounts(text: str) -> list[tuple[float, int, str]]:
+def amounts(text: str) -> list[tuple[float, int, str]]:
     """(number, decimals, unit) of every figure except years; unit "" when none is written."""
     text = _YEAR.sub(" ", re.sub(r"\[Source \d+(?:, Source \d+)*\]", "", text))
     out = []
@@ -87,7 +87,7 @@ def _amounts(text: str) -> list[tuple[float, int, str]]:
 def value_match(prediction: str, gold: str, question: str) -> bool | None:
     """Is the amount of the gold answer among those of the prediction, units considered?
     None when the gold answer has no number other than years."""
-    wanted = _amounts(gold)
+    wanted = amounts(gold)
     if not wanted:
         return None
     asked = asked_unit(question) or ""
@@ -99,7 +99,7 @@ def value_match(prediction: str, gold: str, question: str) -> bool | None:
 
     for reference, decimals, unit in wanted:
         unit = unit or asked
-        for value, _, shown in _amounts(prediction):
+        for value, _, shown in amounts(prediction):
             if shown == "%" and unit != "%":
                 # "1.42%" for a ratio of 0.01, unless the question asks for a percentage.
                 if unit or (not percent and abs(reference) < 1):
