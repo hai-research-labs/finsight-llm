@@ -9,6 +9,17 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · A follow-up showed the growth of the wrong year
+
+**Found by.** The audit of the change below, on staging and before a release.
+**Symptom.** After "Adobe 2025 net sales", "growth from the previous year" showed the growth of 2024 (10.8%), marked as SEC verified. The figure was right for the
+year shown, but the question was about 2025. Also, after "margin?" or "debt 2021" the next follow-up got "Company not found" again.
+**Cause.** (1) "The previous year" was always replaced by that year, also where it only names what a year is compared with. (2) The rules did not accept a question that
+they had completed themselves when its item is not in the SEC data.
+**Change.** After from, over, versus and similar words, growth now runs from the earlier year to the year of the question before ("from 2024 to 2025"). "Net income over the
+previous year" is left alone, since it asks for a change. A question made only of finance terms can be continued from.
+**Tests.** `test_followup.py`, `scripts/user_tests.py`.
+
 ## 2026-12-26 · Short follow-ups lost the company
 
 **Found by.** The owner: after "adobe 2017 and 2025 net income", the question "2020 income?" got "Company not found".
