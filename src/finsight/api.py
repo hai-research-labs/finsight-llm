@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
     from finsight.rag.live import CompanyLoader
     from finsight.rag.store import QdrantIndex
+    from finsight.sec.parts import PartsLookup
     from finsight.sec.series import SeriesLookup
 
 log = logging.getLogger("finsight")
@@ -143,6 +144,18 @@ def build_series(settings: Settings, retriever: Retriever) -> SeriesLookup | Non
     return SeriesLookup(lambda: EdgarClient(user_agent), companies, years=years)
 
 
+def build_parts(settings: Settings) -> PartsLookup | None:
+    """Figures of segments, products and regions from the tags of the reports."""
+    if "@" not in settings.sec_edgar_user_agent:
+        return None
+    from finsight.sec.edgar import EdgarClient
+    from finsight.sec.parts import PartsLookup
+
+    database = settings.database_file
+    directory = database.with_name("parts") if database else None
+    return PartsLookup(lambda: EdgarClient(settings.sec_edgar_user_agent), directory)
+
+
 def disk_used_pct(path: str = "/") -> int:
     """Used share of the disk holding the container's files, in percent.
 
@@ -210,6 +223,7 @@ def create_app(
         log.info("model ready: %s", model.name)
         app.state.loader = build_loader(settings, app.state.service.retriever)
         app.state.service.series = build_series(settings, app.state.service.retriever)
+        app.state.service.parts = build_parts(settings)
         app.state.service.xbrl_check = settings.xbrl_check
         saver = asyncio.create_task(save_meter_rows())
         try:

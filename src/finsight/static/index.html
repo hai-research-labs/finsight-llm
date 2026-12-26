@@ -84,6 +84,8 @@
   .series td.bar { width:34%; }
   .series td.bar span { display:block; height:10px; border-radius:0 3px 3px 0; background:var(--accent); opacity:.55; }
   @media (max-width:480px) { .series td.bar, .series th:nth-child(3) { display:none; } }
+  .series .ended { display:block; font-size:12px; color:var(--muted); white-space:nowrap; }
+  .series .which { white-space:normal; }
   .series td.src { font-size:12.5px; white-space:nowrap; }
   .series .note, .calc .note { padding:6px 10px; background:var(--bg); color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); }
   details.sources { margin-top:10px; font-size:13px; }
@@ -548,10 +550,17 @@
   }
 
   // Multi-year answer: one row per fiscal year, each linked to the 10-K it was filed in.
+  // When a year ended, where companies name it in two ways (finsight.sec.fiscal): from
+  // January 8 to the first days of March.
+  function yearEnd(day) {
+    if (!day || day.slice(5) < "01-08" || day.slice(5) > "03-07") return "";
+    return new Date(day + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  }
+
   function seriesBlock(s) {
     const wrap = document.createDocumentFragment();
     // "2018\u20132022" without a gap, else "2018, 2020 and 2022".
-    const years = s.points.map((p) => p.fiscal_year), last = years[years.length - 1];
+    const years = [...new Set(s.points.map((p) => p.fiscal_year))], last = years[years.length - 1];
     const span = years.length > 1 && last - years[0] === years.length - 1 ? years[0] + "\u2013" + last
       : years.slice(0, -1).join(", ") + (years.length > 1 ? " and " : "") + last;
     const title = s.metric.charAt(0).toUpperCase() + s.metric.slice(1) + " of " + displayName(s.company) + ", fiscal " + span;
@@ -567,7 +576,11 @@
     const max = Math.max(...s.points.map((p) => Math.abs(valueOf(p) || 0))) || 1;
     for (const p of s.points) {
       const tr = document.createElement("tr");
-      tr.appendChild(el("td", "", "FY" + p.fiscal_year));
+      const name = el("td", "", "FY" + p.fiscal_year);
+      const ended = yearEnd(p.period_end);
+      if (ended) name.appendChild(el("small", "ended", "ended " + ended));
+      if (p.note) name.appendChild(el("small", "ended which", p.note));
+      tr.appendChild(name);
       const value = valueOf(p), has = value !== null;
       tr.appendChild(el("td", "v", has ? written(value) : "\u2013"));
       const bar = el("td", "bar");

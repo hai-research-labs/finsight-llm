@@ -9,6 +9,36 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · Segment, product and region figures come from the report's tags
+
+**Why.** The app answered 93 of 285 questions about a segment, product or region (33%). In 109 of them the search had not found the figure, and in 76 the model had it but did not
+find the right cell. The SEC's data file has only figures of the whole company ([#118](https://github.com/hai-research-labs/finwren/issues/118)).
+**Change.** The report itself tags these figures with the item, the period and the part. `sec/parts.py` reads the tags, names each part as the company does, and finds the figure without the
+search and the model. A report is downloaded and read when it is first asked about, and its figures are kept beside the database, so the library does not have to be built again.
+**When it does not answer.** Every word of the question must belong to the item or to the part. "Steel mills cost of sales" and "sales growth in Japan" go to the search as before. "Steel" at Nucor fits several
+parts, so the page asks which one. When a report gives a part in two ways, with and without sales to other segments, both are shown with their meaning.
+**Result.** All 300 clear and 21 ambiguous development questions are right, also in six other wordings of the 300. None of 623 questions about whole companies is taken for one about a part. These right answers come
+from the same tags, so this shows that questions are read correctly, not that the tags are. The tags were compared with 50 printed tables before ([data.md](data.md#test-sets-for-a1)).
+A stored report answers in about 2 ms; the first question on a report also waits for its download and about a second of reading.
+**Found on the way.** The legal ending "/ MA" with a space was kept in a company's name, so "Vertex Pharmaceuticals" was not removed from the search words.
+**Limits.** Reports before 2019 have no such tags. Where the tag has another name than the table ("License and Service" for "Subscription" at ServiceNow), the search answers. One year at a time.
+**Tests.** `test_parts.py`, and five questions in `scripts/user_tests.py`.
+
+## 2026-12-26 · Ulta Beauty's fiscal 2025 showed the figures of its fiscal 2024
+
+**Found by.** Reading the first A1 results ([#126](https://github.com/hai-research-labs/finwren/issues/126)).
+**Symptom.** "Ulta Beauty net income in fiscal 2025" gave $1,201 million, marked as SEC verified. Ulta reports $1,153 million for the year it calls fiscal 2025.
+**Cause.** The app named every year by the calendar year it ends in. Ulta's year ended on January 31, 2026 and is called 2025 by Ulta; Walmart's ended on the same day and is called
+2026 by Walmart. This was the known limit of 2026-12-24.
+**Change.** Each 10-K files the name of its year. For years that end between January 8 and March 7, `sec/fiscal.py` takes the name that most of the company's latest five 10-Ks use; one report is not
+enough, because some file a wrong name. The filing labels, the SEC figures and the checks use it. On the SEC data of 76 companies six have such years, and only Ulta Beauty and Ross
+Stores change; Best Buy, Walmart, NVIDIA and Autodesk keep their names. For all six the answer now says when the year ended.
+**Library.** Ulta's report is held as fiscal 2022 (it was 2023). Its text and embeddings are unchanged.
+**Effect on the tests.** FinanceBench calls that year 2023, so its two questions on Ulta's 10-K ask for a year that Ulta names 2022; retrieval is scored with the right report
+(`FINANCEBENCH_YEARS`). The rule for the sealed test is in [data.md](data.md#test-sets-for-a1).
+**Known limit.** "The year ended January 31, 2026" is still read as fiscal 2026, so for Ulta it is not answered. No wrong figure is shown.
+**Tests.** `test_fiscal.py`, and two questions in `scripts/user_tests.py`.
+
 ## 2026-12-26 · Measuring where an answer goes wrong
 
 **Why.** Before segment, product and region figures are looked up in the reports' tags (step 3 of A1), the starting point must be known, and also why answers fail. Only
@@ -683,7 +713,7 @@ Tests: `test_fiscal.py`; its four tests of these places fail without the change.
 **Not yet done.** The library index has to be rebuilt, so that it holds Johnson & Johnson's fiscal 2022 report,
 and FinanceBench re-run on it.
 **Known limit.** Some retailers name a year that ends in January or early February after the year it started in.
-The app labels it by the year it ends in, for every company.
+The app labels it by the year it ends in, for every company. Fixed on 2026-12-26 (see the entry on Ulta Beauty).
 
 ## 2026-12-24 · Five small fixes from testing the live site and the MCP tools
 

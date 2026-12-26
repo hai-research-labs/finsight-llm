@@ -27,7 +27,7 @@ from collections.abc import Sequence
 
 from finsight.config import get_settings
 from finsight.data import FinanceBenchExample, load_financebench
-from finsight.data.companies import FINANCEBENCH_TICKERS
+from finsight.data.companies import FINANCEBENCH_TICKERS, FINANCEBENCH_YEARS
 from finsight.evals.scoring import first_hit_rank
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.index import FastEmbedder, HybridIndex
@@ -38,7 +38,10 @@ from finsight.rag.store import QdrantIndex, connect
 def target_filing(ex: FinanceBenchExample) -> tuple[str, int] | None:
     m = re.search(r"_(\d{4})_10K$", ex.doc_name, re.IGNORECASE)
     ticker = FINANCEBENCH_TICKERS.get(ex.company)
-    return (ticker, int(m.group(1))) if m and ticker else None
+    if not m or not ticker:
+        return None
+    year = int(m.group(1))
+    return ticker, FINANCEBENCH_YEARS.get((ticker, year), year)
 
 
 def summarize(rows: Sequence[dict[str, object]], ks: Sequence[int]) -> dict[str, float | int]:

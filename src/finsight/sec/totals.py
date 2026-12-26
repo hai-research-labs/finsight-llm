@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
-from finsight.sec.fiscal import fiscal_year_of
+from finsight.sec.fiscal import fiscal_year_of, named_after_start
 
 Kind = Literal["duration", "instant"]  # income or cash-flow item, or balance-sheet item
 # Groups of tags. The first group that a report uses counts; the later ones are for
@@ -96,26 +96,29 @@ def _full_year(start: str | None, end: str) -> bool:
 _FOR_THE_YEAR = ("NetIncomeLoss", "NetCashProvidedByUsedInOperatingActivities")
 
 
-def _year_ends(us_gaap: Mapping[str, Any]) -> dict[int, list[date]]:
+def _year_ends(us_gaap: Mapping[str, Any], after_start: bool) -> dict[int, list[date]]:
     ends: dict[int, set[date]] = {}
     for tag in _FOR_THE_YEAR:
         for r in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
             end = r.get("end")
             if r.get("form") == "10-K" and end and _full_year(r.get("start"), end):
-                ends.setdefault(fiscal_year_of(end), set()).add(date.fromisoformat(end))
+                ends.setdefault(fiscal_year_of(end, after_start), set()).add(
+                    date.fromisoformat(end)
+                )
     return {year: sorted(days) for year, days in ends.items()}
 
 
-def _at_year_end(end: str, year_ends: Mapping[int, list[date]]) -> bool:
+def _at_year_end(end: str, year: int, year_ends: Mapping[int, list[date]]) -> bool:
     """A 10-K can hold a balance of another day too, such as the end of a quarter."""
-    days = year_ends.get(fiscal_year_of(end))
+    days = year_ends.get(year)
     return not days or any(abs((date.fromisoformat(end) - d).days) <= 7 for d in days)
 
 
 def annual(facts: Mapping[str, Any], tags: Tags, kind: Kind) -> list[Reported]:
     """The item's value for each fiscal year of each 10-K, from SEC company facts."""
     us_gaap: Mapping[str, Any] = facts.get("facts", {}).get("us-gaap", {})
-    year_ends = _year_ends(us_gaap) if kind == "instant" else {}
+    after_start = named_after_start(us_gaap)
+    year_ends = _year_ends(us_gaap, after_start) if kind == "instant" else {}
     # (accession, period end) -> tag -> value
     reports: dict[tuple[str, str], dict[str, float]] = {}
     filed: dict[tuple[str, str], str] = {}
@@ -126,7 +129,9 @@ def annual(facts: Mapping[str, Any], tags: Tags, kind: Kind) -> list[Reported]:
                 continue
             if kind == "duration" and not _full_year(r.get("start"), end):
                 continue
-            if kind == "instant" and not _at_year_end(end, year_ends):
+            if kind == "instant" and not _at_year_end(
+                end, fiscal_year_of(end, after_start), year_ends
+            ):
                 continue
             key = (str(r.get("accn", "")), str(end))
             reports.setdefault(key, {}).setdefault(tag, float(r["val"]))
@@ -139,7 +144,7 @@ def annual(facts: Mapping[str, Any], tags: Tags, kind: Kind) -> list[Reported]:
         totals = [v for v in values if abs(v) >= floor]
         out.append(
             Reported(
-                year=fiscal_year_of(end),
+                year=fiscal_year_of(end, after_start),
                 value=totals[0],
                 period_end=end,
                 filed=filed[accession, end],

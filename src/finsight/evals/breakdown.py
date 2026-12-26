@@ -20,7 +20,7 @@ from __future__ import annotations
 import random
 import re
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
 from typing import Any, Literal
@@ -28,9 +28,10 @@ from typing import Any, Literal
 from bs4 import BeautifulSoup, Tag
 
 from finsight.rag.retriever import short_name
-from finsight.sec import totals
 from finsight.sec.fiscal import fiscal_year_of
 from finsight.sec.inline import TaggedFact
+from finsight.sec.parts import BALANCES, ITEMS, part_figures, without_rounded, year_names
+from finsight.sec.parts import Kind as PartKind
 
 Kind = Literal["part", "ambiguous", "discussion"]
 Unit = Literal["USD", "percent", "as printed"]
@@ -55,11 +56,11 @@ class Question:
 
 # ---- figures of a part of the company -------------------------------------------------
 
-SEGMENT = "us-gaap:StatementBusinessSegmentsAxis"
-PRODUCT = "srt:ProductOrServiceAxis"
-REGION = "srt:StatementGeographicalAxis"
-_CONSOLIDATION = re.compile(r":ConsolidationItemsAxis$")
-_WHERE = {SEGMENT: "in its {part} segment", PRODUCT: "from {part}", REGION: "in {part}"}
+_WHERE: dict[PartKind, str] = {
+    "segment": "in its {part} segment",
+    "product": "from {part}",
+    "region": "in {part}",
+}
 
 # How the questions are put. The final test uses other words than the development set, so
 # that rules and prompts fitted to one wording show it. {item} is "revenue", {where} is
@@ -85,28 +86,6 @@ _DISCUSSION: dict[Wording, tuple[str, ...]] = {
     ),
 }
 
-_PRETAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxes"
-# Item -> its words in a question and the tags that hold it.
-ITEMS: dict[str, tuple[str, frozenset[str]]] = {
-    "revenue": ("revenue", frozenset(tag for group in totals.REVENUE for tag in group)),
-    "operating_income": ("operating income", frozenset({"OperatingIncomeLoss"})),
-    "pretax_income": (
-        "income before income taxes",
-        frozenset(
-            {
-                f"{_PRETAX}ExtraordinaryItemsNoncontrollingInterest",
-                f"{_PRETAX}MinorityInterestAndIncomeLossFromEquityMethodInvestments",
-            }
-        ),
-    ),
-    "depreciation": (
-        "depreciation and amortization",
-        frozenset(tag for group in totals.DEPRECIATION for tag in group),
-    ),
-    "capex": ("capital expenditure", frozenset({"SegmentExpenditureAdditionToLongLivedAssets"})),
-    "total_assets": ("total assets", frozenset({"Assets"})),
-    "goodwill": ("goodwill", frozenset({"Goodwill"})),
-}
 # Parts that are sums or remainders and not a name a person would ask for.
 _NOT_A_NAME = re.compile(
     r"\b(?:total|others?|corporate|eliminations?|reportable|segments?|unallocated|reconcil\w*|"
@@ -118,40 +97,13 @@ _WORDS = frozenset({"air", "gas", "oil", "and", "the", "new", "old", "one", "all
 _TOO_CLOSE = 0.01  # figures nearer than this count as the same when an answer is scored
 
 
-def _different(values: Iterable[float]) -> list[float]:
-    """The values without rounded repetitions: "$2.1 billion" in the text is the $2,073
-    million of the table. The most exact one stays."""
-    kept: list[float] = []
-    for value in sorted(set(values), key=lambda v: -len(f"{abs(v):.0f}".rstrip("0"))):
-        digits = f"{abs(value):.0f}"
-        exact = digits.rstrip("0")
-        step = 10.0 ** (len(digits) - len(exact)) if len(exact) >= 2 else 0.0
-        if all(abs(value - other) > step / 2 for other in kept):
-            kept.append(value)
-    return sorted(kept, reverse=True)
-
-
 def _too_close(values: Sequence[float]) -> bool:
     return any(a - b < _TOO_CLOSE * abs(a) for a, b in pairwise(values))
 
 
-def _fiscal_year(fact: TaggedFact, year_ends: Mapping[Any, int]) -> int | None:
-    """The fiscal year of a full-year amount or of a balance on its last day."""
-    if fact.start is not None and not 350 <= fact.days <= 380:
-        return None
-    return year_ends.get(fact.end)
-
-
-def _part_name(label: str, axis: str) -> str:
-    """The part as it stands in a sentence: "TAIWAN" -> "Taiwan", "Agency revenues" -> "Agency"."""
-    name = re.sub(r"^the\s+", "", label.strip(), flags=re.IGNORECASE)
-    if axis == PRODUCT:
-        name = re.sub(r"\s+revenues?$", "", name, flags=re.IGNORECASE)
-    if name.isupper() and len(name) > 4:
-        name = name.title()
-    if axis == SEGMENT:
-        return name
-    return f"the {name}" if re.match(r"(?:united|netherlands|u\.?s\b)", name, re.I) else name
+def _in_a_sentence(part: str, kind: PartKind) -> str:
+    the = kind != "segment" and re.match(r"(?:united|netherlands|u\.?s\b)", part, re.IGNORECASE)
+    return f"the {part}" if the else part
 
 
 def company_name(title: str) -> str:
@@ -171,46 +123,27 @@ def part_questions(
     wording: Wording = "development",
 ) -> list[Question]:
     """One question for each item and part of the two latest years, clear or ambiguous."""
-    year_ends = {f.end: fiscal_year_of(f.end.isoformat()) for f in facts if 350 <= f.days <= 380}
-    item_of = {tag: key for key, (_, tags) in ITEMS.items() for tag in tags}
-    found: dict[tuple[str, str, int], dict[str, list[float]]] = defaultdict(
+    found: dict[tuple[str, str, int], dict[PartKind, list[float]]] = defaultdict(
         lambda: defaultdict(list)
     )
-    for fact in facts:
-        item = item_of.get(fact.tag.split(":")[-1])
-        year = _fiscal_year(fact, year_ends)
-        if item is None or fact.unit != "USD" or year not in (fiscal_year, fiscal_year - 1):
-            continue
-        # "Operating segments" says that the figure is a segment's own, before corporate items.
-        members = [
-            (axis, member)
-            for axis, member in fact.members
-            if not (_CONSOLIDATION.search(axis) and member.endswith(":OperatingSegmentsMember"))
-        ]
-        if len(members) != 1 or members[0][0] not in _WHERE:
-            continue
-        axis, member = members[0]
-        # A company may use its words for the US in a table on pensions: "U.S. Plans".
-        label = "United States" if member == "country:US" else words.get(member, "")
-        if len(label) < 3 or _NOT_A_NAME.search(label):
-            continue
-        part = _part_name(label, axis)
-        found[item, part, year][axis].append(fact.value)
+    for f in part_figures(facts, words, fiscal_year):
+        if f.year in (fiscal_year, fiscal_year - 1) and not _NOT_A_NAME.search(f.label):
+            found[f.item, _in_a_sentence(f.part, f.kind), f.year][f.kind].append(f.value)
 
     out = []
-    for (item, part, year), by_axis in sorted(found.items()):
-        values = _different(v for some in by_axis.values() for v in some)
-        axis = next(a for a in _WHERE if a in by_axis)
+    for (item, part, year), by_kind in sorted(found.items()):
+        values = without_rounded(v for some in by_kind.values() for v in some)
+        kind = next(k for k in _WHERE if k in by_kind)
         clear = len(values) == 1
         if (clear and not values[0]) or _too_close(values):
             continue  # a dash, or two figures that an answer cannot tell apart
-        balance = item in {"total_assets", "goodwill"}
+        balance = item in BALANCES
         text = _phrase(
             (_PART if clear else _AMBIGUOUS)[wording],
             company=company,
             company_s=possessive(company),
             item=ITEMS[item][0],
-            where=_WHERE[axis].format(part=part),
+            where=_WHERE[kind].format(part=part),
             part=part,
             when=f"{'at the end of' if balance else 'in'} fiscal {year}",
         )
@@ -525,9 +458,11 @@ def discussion_questions(
     `statement_rows` are the words that the financial statements and notes use. "Net income"
     in the discussion is that item in other units, or an adjusted one, so it is left out, and
     so is "Rebar sales" (in tons) where the notes give revenue from "Rebar"."""
+    names = year_names((f.end for f in facts if 350 <= f.days <= 380), fiscal_year)
+    after_start = any(name != fiscal_year_of(end.isoformat()) for end, name in names.items())
     tagged = defaultdict(set)
     for fact in facts:
-        tagged[fiscal_year_of(fact.end.isoformat())].add(f"{abs(fact.value):.4g}")
+        tagged[fiscal_year_of(fact.end.isoformat(), after_start)].add(f"{abs(fact.value):.4g}")
 
     def is_tagged(figure: DiscussionFigure) -> bool:
         scales = (0.01,) if figure.percent else (1.0, 1e3, 1e6, 1e9)

@@ -70,6 +70,7 @@ class SeriesPoint(BaseModel):
     period_end: str | None = None  # "2026-01-31"
     filed: str | None = None  # date of the 10-K the value comes from
     filing_url: str | None = None  # folder of that 10-K on sec.gov
+    note: str | None = None  # which of several figures of one year this is
 
     @property
     def known(self) -> bool:

@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from finsight.sec.fiscal import fiscal_year_of
+from finsight.sec.fiscal import fiscal_year_of, named_after_start, two_names
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
@@ -30,6 +30,7 @@ class FilingRef:
     primary_document: str
     report_date: str  # period of report, "2023-09-30"
     fiscal_year: int
+    filed: str = ""  # date, "2023-11-03"
 
     @property
     def url(self) -> str:
@@ -64,6 +65,7 @@ class EdgarClient:
         self._min_interval_s = min_interval_s
         self._last = 0.0
         self._tickers: dict[str, tuple[int, str]] | None = None
+        self._after_start: dict[int, bool] = {}  # by CIK
 
     def _get(self, url: str) -> httpx.Response:
         wait = self._min_interval_s - (time.monotonic() - self._last)
@@ -102,21 +104,31 @@ class EdgarClient:
 
         while pages:
             page = pages.pop(0)
-            for form, acc, doc, period in zip(
+            unknown = [""] * len(page["form"])
+            for form, acc, doc, period, filed in zip(
                 page["form"],
                 page["accessionNumber"],
                 page["primaryDocument"],
                 page["reportDate"],
+                page.get("filingDate", unknown),
                 strict=False,
             ):
                 if form != "10-K" or not period:
                     continue
-                year = fiscal_year_of(period)
+                year = fiscal_year_of(period, two_names(period) and self._named_after_start(cik))
                 if fiscal_year is None or year == fiscal_year:
-                    return FilingRef(ticker.upper(), company, cik, acc, doc, period, year)
+                    return FilingRef(ticker.upper(), company, cik, acc, doc, period, year, filed)
             if not pages and extra and fiscal_year is not None:
                 pages.append(self._get(EXTRA_URL.format(name=extra.pop(0))).json())
         raise EdgarError(f"No 10-K found for {ticker} (fiscal year {fiscal_year})")
+
+    def _named_after_start(self, cik: int) -> bool:
+        """The company's way to name its years (finsight.sec.fiscal). The list of filings
+        does not hold it, so it is read from the SEC data."""
+        if cik not in self._after_start:
+            facts = self.company_facts(cik).get("facts", {}).get("us-gaap", {})
+            self._after_start[cik] = named_after_start(facts)
+        return self._after_start[cik]
 
     def largest(self, count: int) -> list[tuple[str, int, str]]:
         """(ticker, CIK, name) of the first companies on the SEC's list, which begins with

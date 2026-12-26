@@ -284,7 +284,7 @@ class CompanyLoader:
         except EdgarError:
             if fiscal_year is None:
                 raise
-            # Retailers' fiscal years end in January: FY2022 can be filed as 2023.
+            # The visitor may name a year ending in January differently from the company.
             return edgar.find_10k(ticker, fiscal_year + 1)
 
     def _run(self, key: str, on_done: Callable[[LoadStatus], None] | None = None) -> None:

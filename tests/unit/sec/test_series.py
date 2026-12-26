@@ -148,7 +148,7 @@ def test_service_answers_a_range_without_the_model() -> None:
         AskRequest(question="What was Walmart's total revenue from 2018 to 2021?")
     )
     assert not result.refused and result.series is not None
-    assert "FY2018: $500,000 million" in result.answer
+    assert "FY2018 (ended January 31, 2018): $500,000 million" in result.answer
     assert "FY2021: not reported in a 10-K" in result.answer
     assert result.trace is not None
     assert [s.name for s in result.trace.steps] == ["input checks", "SEC figures"]
@@ -161,7 +161,7 @@ def test_a_list_of_years_gives_those_years_and_says_which_are_missing() -> None:
     assert [p.fiscal_year for p in result.series.points] == [2001, 2020]
     assert "fiscal 2001 and 2020" in result.answer
     assert "FY2001: not available: the SEC's figure data starts around 2009" in result.answer
-    assert "FY2020: $524,000 million" in result.answer
+    assert "FY2020 (ended January 31, 2020): $524,000 million" in result.answer
 
 
 def test_service_falls_back_when_the_sec_is_unreachable() -> None:

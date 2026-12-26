@@ -50,6 +50,7 @@ from finsight.schemas import (
 
 if TYPE_CHECKING:
     from finsight.sec.asked import Asked
+    from finsight.sec.parts import PartsLookup
     from finsight.sec.series import SeriesLookup
 
 log = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ class AnswerService:
     cache_size: int = 0
     # Multi-year questions answered from SEC XBRL data (None = off; they are declined).
     series: SeriesLookup | None = None
+    parts: PartsLookup | None = None  # figures of segments, products and regions
     # Check each standard figure of an answer against the company's SEC XBRL
     # data before it is shown (finsight.sec.xbrl_check). Needs `series` for SEC access.
     xbrl_check: bool = False
@@ -365,6 +367,14 @@ class AnswerService:
                 return respond(text, [], Verdict(True)).model_copy(
                     update={**update, "verification": "sec_verified"}
                 )
+            part = self._from_tags(req, tracer, step)
+            if part is not None:
+                text, update = part
+                if "series" in update:
+                    return respond(text, [], Verdict(True)).model_copy(
+                        update={**update, "verification": "sec_verified"}
+                    )
+                return respond(text, [], Verdict(False, Reason.AMBIGUOUS)).model_copy(update=update)
             not_filed = self._not_filed(req, tracer)
             if not_filed is not None:
                 text, choice = not_filed
@@ -560,6 +570,56 @@ class AnswerService:
             )
             t.attributes["output.value"] = info.source_url
         return (series_text(info), {"series": info}) if found else None
+
+    def _from_tags(
+        self, req: AskRequest, tracer: Tracer, step: Callable[[str, str], None]
+    ) -> tuple[str, dict[str, Any]] | None:
+        """The answer without the model, when the question asks for a figure of a segment,
+        product or region that the report tags; or parts to choose from, when several fit.
+        None: search the report instead."""
+        from finsight.sec.parts import ITEMS, parts_info, read
+        from finsight.sec.series import series_text
+
+        if self.series is None or self.parts is None:
+            return None
+        company = self.series.company(req.question, req.filters.ticker if req.filters else None)
+        if company is None:
+            return None
+        ticker, name = company
+        reading = read(req.question, ticker, {ticker: name})
+        if reading is None:
+            return None
+        if reading.year is None and req.filters and req.filters.year:
+            reading = replace(reading, year=req.filters.year)
+        step("search", "Looking up the figure in the report")
+        with tracer.step("report tags", kind="TOOL") as t:
+            t.attributes["input.value"] = req.question
+            try:
+                hit = self.parts.find(reading, {ticker: name})
+            except Exception as e:  # SEC unreachable: fall back to the search
+                log.warning("tagged figures of %s failed: %s", ticker, e)
+                t.ok = False
+                t.detail = "The report's tags could not be read; searching the report"
+                return None
+            if hit is None:
+                t.ok = False
+                t.detail = "No tagged figure has this name; searching the report"
+                return None
+            found, ref = hit
+            item = ITEMS[found.item][0]
+            if found.parts:
+                t.ok = False
+                t.detail = f"{len(found.parts)} parts of the company fit these words"
+                choices = [f"{display_name(name)} {p} {item} {found.year}" for p in found.parts]
+                return (
+                    f"The report has no figure under exactly this name for fiscal {found.year}. "
+                    "Did you mean one of these?",
+                    {"suggestions": choices[:4]},
+                )
+            t.detail = f"{found.figures[0].part}: tagged in the 10-K for fiscal {found.year}"
+            info = parts_info(found, name, ref)
+            t.attributes["output.value"] = info.source_url
+        return series_text(info), {"series": info}
 
     def _not_filed(self, req: AskRequest, tracer: Tracer) -> tuple[str, str] | None:
         """For a figure of a fiscal year after the company's last 10-K: a message that says so,

@@ -16,7 +16,7 @@ import os
 import re
 
 from finsight.data import load_financebench
-from finsight.data.companies import FINANCEBENCH_TICKERS
+from finsight.data.companies import FINANCEBENCH_TICKERS, FINANCEBENCH_YEARS
 from finsight.paths import DATA_DIR, FINANCEBENCH_RAW
 from finsight.rag.filings import filing_chunks as text_chunks
 from finsight.rag.index import Chunk, FastEmbedder, HybridIndex
@@ -34,7 +34,8 @@ def financebench_targets() -> list[tuple[str, int]]:
         m = re.search(r"_(\d{4})_10K$", ex.doc_name, re.IGNORECASE)
         ticker = FINANCEBENCH_TICKERS.get(ex.company)
         if m and ticker:
-            targets.add((ticker, int(m.group(1))))
+            year = int(m.group(1))
+            targets.add((ticker, FINANCEBENCH_YEARS.get((ticker, year), year)))
     return sorted(targets)
 
 
@@ -66,7 +67,7 @@ def main() -> None:
             except EdgarError:
                 if year is None:
                     raise
-                # Retailers' fiscal years end in January: FY2022 can be reported as 2023.
+                # The benchmark may name a year ending in January differently.
                 ref = client.find_10k(ticker, year + 1)
             if (ref.ticker, ref.fiscal_year) in seen:
                 continue

@@ -40,7 +40,7 @@ _GENERIC_FIRST = {"american", "general", "united", "international", "national", 
 def short_name(company: str) -> str:
     """'APPLE INC.' -> 'apple', 'CORNING INC /NY' -> 'corning', 'AMAZON COM INC' -> 'amazon'."""
     name = company.lower().replace(",", " ")
-    name = re.sub(r"\s*/\w+/?$", "", name).strip()  # EDGAR state suffixes: "/NY", "/NEW"
+    name = re.sub(r"\s*/\s*\w+\s*/?$", "", name).strip()  # EDGAR state suffixes: "/NY", "/ MA"
     while True:
         stripped = _LEGAL_SUFFIX.sub("", name).strip(" .")
         stripped = re.sub(r"\s+com$", "", stripped)  # "AMAZON COM"

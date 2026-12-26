@@ -142,6 +142,9 @@ from the 28 cases, so some questions of the final test can still be unclear. Nob
 tables of a report with different figures, unless the tables have names that tell them apart. The sealed file is not replaced. When it is run, questions that
 this rule would leave out are not scored, and their number is reported. In the development set the rule concerned one of 196 discussion questions.
 
+A second rule came later: a year that ends in January is now named as the company names it. In the sealed file it still has the calendar year it ends in, so
+questions on companies that name it otherwise are not scored for either version, and their number is reported.
+
 **Rules for the one run of the final test**
 
 1. Before the file is opened, its companies are compared again with everything used since (library, user tests, questions tried by hand). Only the count is printed.

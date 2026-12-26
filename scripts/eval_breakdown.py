@@ -38,7 +38,8 @@ from finsight.rag.filings import filing_chunks
 from finsight.rag.index import Chunk, FastEmbedder, HybridIndex
 from finsight.rag.parse import html_to_text
 from finsight.schemas import AskRequest, Filters
-from finsight.sec.edgar import FilingRef
+from finsight.sec.edgar import EdgarError, FilingRef
+from finsight.sec.parts import PartsLookup
 from finsight.service import AnswerService, Passage, Retriever
 
 QUESTIONS_DIR = DATA_DIR / "eval" / "breakdown"
@@ -71,14 +72,35 @@ class RecordingRetriever:
         return self.passages
 
 
+class StoredReports:
+    """The reports that the questions were made from, in place of the SEC's site."""
+
+    def __init__(self) -> None:
+        self.filings = json.loads((QUESTIONS_DIR / "filings.json").read_text("utf-8"))
+
+    def find_10k(self, ticker: str, fiscal_year: int | None = None) -> FilingRef:
+        f = self.filings.get(ticker)
+        # A report also holds the year before its own.
+        if f is None or fiscal_year not in (None, f["fiscal_year"], f["fiscal_year"] - 1):
+            raise EdgarError(f"No 10-K found for {ticker} (fiscal year {fiscal_year})")
+        return FilingRef(ticker, f["company"], 0, f["accession"], "", "", int(f["fiscal_year"]))
+
+    def fetch_html(self, ref: FilingRef) -> str:
+        return gzip.decompress((REPORTS_DIR / f"{ref.ticker}.htm.gz").read_bytes()).decode("utf-8")
+
+    def fetch_labels(self, ref: FilingRef) -> dict[str, Any]:
+        packed = (REPORTS_DIR / f"{ref.ticker}.labels.json.gz").read_bytes()
+        words: dict[str, Any] = json.loads(gzip.decompress(packed))
+        return words
+
+
 def build_index() -> None:
-    filings = json.loads((QUESTIONS_DIR / "filings.json").read_text("utf-8"))
+    reports = StoredReports()
     chunks: list[Chunk] = []
-    for ticker, f in filings.items():
-        page = gzip.decompress((REPORTS_DIR / f"{ticker}.htm.gz").read_bytes()).decode("utf-8")
-        ref = FilingRef(ticker, f["company"], 0, f["accession"], "", "", int(f["fiscal_year"]))
-        chunks += filing_chunks(ref, html_to_text(page))
-    print(f"building the search index: {len(chunks):,} passages of {len(filings)} reports")
+    for ticker in reports.filings:
+        ref = reports.find_10k(ticker)
+        chunks += filing_chunks(ref, html_to_text(reports.fetch_html(ref)))
+    print(f"building the search index: {len(chunks):,} passages of {len(reports.filings)} reports")
     HybridIndex.build(chunks, FastEmbedder()).save(INDEX_DIR)
 
 
@@ -100,6 +122,7 @@ class Runner:
             answer_format=settings.answer_format,
         )
         self.service.series = build_series(settings, self.retriever)
+        self.service.parts = PartsLookup(StoredReports)
         self.service.xbrl_check = settings.xbrl_check
 
     def ask(self, question: Question) -> dict[str, Any]:
