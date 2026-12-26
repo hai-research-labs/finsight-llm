@@ -78,9 +78,12 @@ def test_your_session_counts_the_questions_of_this_chat(page: Page, site: Site) 
 
 @pytest.mark.parametrize("path", PAGES)
 def test_every_page_fits_the_screen_and_its_links_work(page: Page, site: Site, path: str) -> None:
-    page.goto(site.url + path)
+    page.goto(site.url + path, wait_until="networkidle")  # also the figures that a script adds
     expect(page.locator("h1").first).to_be_visible()
     root = "document.documentElement"
+    assert page.evaluate(f"{root}.scrollWidth <= {root}.clientWidth + 1")
+    # The visitor's device may have a wider font than the one that runs this test.
+    page.add_style_tag(content="* { font-family: 'DejaVu Sans', Verdana !important; }")
     assert page.evaluate(f"{root}.scrollWidth <= {root}.clientWidth + 1")
     links = page.eval_on_selector_all("a[href]", "all => all.map(a => a.href)")
     for link in {link for link in links if link.startswith(site.url)}:

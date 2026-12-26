@@ -21,6 +21,8 @@ as the server does and ask it about figures, tables, ratios, parts and follow-up
 [testing.md](testing.md) lists the edge-case, whole-app and user tests of each feature and each closed issue, and `test_feature_list.py` fails when something new is not on it.
 **Found by the new tests.** The MCP server that runs on a user's own computer (`mcp_server.py`) answered without the SEC data: no ratios, no figures of segments and products, and never the label "SEC verified",
 although its description promises it. The public address `/mcp` was not affected. Both now build the answering service with the same function (`build_service` in `api.py`).
+The browser test then stopped its own pull request: on a phone with a wide font the response-time table made the Performance page wider than the screen. It passed on the
+development machine, whose font is narrower. The headings of that table now wrap, and every page is also measured with a wide font.
 **Limits.** The tests use a stand-in for the language model; `scripts/user_tests.py` asks the real one on staging. How a page looks is still judged by a person.
 **Tests.** `tests/browser`, `tests/integration`, `test_feature_list.py`.
 
