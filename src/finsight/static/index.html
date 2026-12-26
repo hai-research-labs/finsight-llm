@@ -563,7 +563,8 @@
     const years = [...new Set(s.points.map((p) => p.fiscal_year))], last = years[years.length - 1];
     const span = years.length > 1 && last - years[0] === years.length - 1 ? years[0] + "\u2013" + last
       : years.slice(0, -1).join(", ") + (years.length > 1 ? " and " : "") + last;
-    const title = s.metric.charAt(0).toUpperCase() + s.metric.slice(1) + " of " + displayName(s.company) + ", fiscal " + span;
+    const metric = /^.[A-Z]/.test(s.metric) ? s.metric : s.metric.charAt(0).toUpperCase() + s.metric.slice(1);  // "iPhone" stays
+    const title = metric + " of " + displayName(s.company) + ", fiscal " + span;
     wrap.appendChild(el("div", "text headline", title));
     const box = el("div", "series");
     const table = document.createElement("table");

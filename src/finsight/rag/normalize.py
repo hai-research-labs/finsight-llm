@@ -51,6 +51,7 @@ _KEEP_WORDS = """
     latest last previous next each per according average describe explain list show give tell
     business model market markets customers customer competition competitors strategy
     plan plans primary key name named used uses using also only both other same
+    grow earn product
 """
 _KEEP: frozenset[str] = frozenset(_KEEP_WORDS.split())
 ORDINARY_WORDS: frozenset[str] = FINANCE_TERMS | _KEEP

@@ -98,6 +98,10 @@ def test_the_meanings_of_growth_over_several_years() -> None:
     for clear in ("growth from 2021 to 2022", "CAGR from 2019 to 2022", "from 2019 to 2022"):
         assert growth_choices(f"Nike net income {clear}", "NKE", COMPANIES) == []
     # Of a part of the company: read in the report.
+    for spoken in ("How much did Nike's net income grow", "Average net income growth of Nike"):
+        assert len(growth_choices(f"{spoken} from 2019 to 2022?", "NKE", COMPANIES)) == 3
+    one_year = read("How much did Nike's net income grow in 2022?", "NKE", COMPANIES)
+    assert one_year is not None and one_year.period == "fiscal 2021 to 2022"
     assert growth_choices("Nike footwear revenue growth 2019 to 2022", "NKE", COMPANIES) == []
 
 

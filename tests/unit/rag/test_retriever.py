@@ -12,6 +12,15 @@ from finsight.schemas import Filters
 from tests.helpers import HashEmbedder
 
 
+def test_a_brand_names_its_company_when_no_company_is_named() -> None:
+    companies = {"AMZN": "AMAZON COM INC", "AAPL": "Apple Inc."}
+    assert detect_tickers("What was AWS revenue in 2024?", companies) == ["AMZN"]
+    assert detect_tickers("iPhone sales 2025", companies) == ["AAPL"]
+    assert detect_tickers("Does Apple use AWS?", companies) == ["AAPL"]
+    assert detect_tickers("paws and claws revenue", companies) == []
+    assert detect_tickers("iPhone sales 2025", {"MSFT": "MICROSOFT CORP"}) == []
+
+
 def test_detect_tickers_by_symbol_and_name() -> None:
     companies = {"AAPL": "Apple Inc.", "MSFT": "MICROSOFT CORP", "T": "AT&T Inc."}
     assert detect_tickers("How did Apple's sales change?", companies) == ["AAPL"]

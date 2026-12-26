@@ -310,6 +310,11 @@ _GROWTH = re.compile(
     r"\b(?:(?:year[- ](?:over|on)[- ]year|yoy|y/y|annual|percent(?:age)?) |% )*"
     r"(?P<word>change|growth(?: rate)?)(?: (?:in|of))?\b(?: (?:year[- ](?:over|on)[- ]year|yoy))?"
 )
+# "how much did revenue grow in 2024" -> "what was revenue growth in 2024"
+_DID_GROW = re.compile(
+    r"\b(?:by )?how (?:much|fast) (?:did|has) (?P<item>\S.*?) gr(?:ow|own)\b(?: by)?"
+)
+_AVERAGE_GROWTH = re.compile(r"\b(?:average|avg|mean)(?: (?:annual|yearly))?\b", re.IGNORECASE)
 # "FY2018 - FY2020", "for the year ended 2021", "at the end of 2021", "from 2016 to 2017"
 _JOIN = r"(?:in|for|of|at|from|between|during|over|the|fiscal|fy|years?|end|ended|ending|as|to|and)"
 _PERIOD = re.compile(
@@ -412,6 +417,7 @@ def read(question: str, ticker: str, companies: Mapping[str, str]) -> Query | No
 def _read(question: str, ticker: str, companies: Mapping[str, str]) -> Query | None:
     text = _without_company(question, ticker, companies)
     text = re.sub(r"\bfy ?(?=(?:19|20)\d{2}\b)|\(s\)", "", in_full(text))
+    text = _DID_GROW.sub(r"what was \g<item> growth", text)
     ended = [_date(m) for m in _YEAR_ENDED.finditer(text)]
     if len(ended) > 1:
         return None
@@ -565,7 +571,9 @@ def growth_choices(question: str, ticker: str, companies: Mapping[str, str]) -> 
     several = several_years(question)
     if several is None or read(question, ticker, companies) is not None:
         return []
-    total = read(f"{question.rstrip(' ?.')} over the whole period", ticker, companies)
+    # The average growth of several years can be the CAGR too, so it gets the same choices.
+    plain = _AVERAGE_GROWTH.sub(" ", question).rstrip(" ?.")
+    total = read(f"{plain} over the whole period", ticker, companies)
     if total is None or not total.label.endswith(" growth"):
         return []
     first, last = several[0][0], several[0][-1]

@@ -33,6 +33,15 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "XYZ": ("square",),
     "MMM": ("3m",),
 }
+# Products and services that belong to one company only. They name it when the question names
+# no company, and stay in the question, because the question is about them.
+BRANDS: dict[str, tuple[str, ...]] = {
+    "AAPL": ("iphone", "ipad"),
+    "AMZN": ("aws",),
+    "GOOGL": ("youtube",),
+    "MSFT": ("azure", "linkedin", "xbox"),
+    "META": ("instagram", "whatsapp"),
+}
 # First words too common to identify a company on their own.
 _GENERIC_FIRST = {"american", "general", "united", "international", "national", "first", "best"}
 
@@ -142,8 +151,13 @@ def without_names(question: str, tickers: Iterable[str], companies: dict[str, st
 
 
 def detect_tickers(question: str, companies: dict[str, str]) -> list[str]:
-    """Tickers whose symbol, name or alias appear in the question (mention)."""
-    return [t for t, company in companies.items() if mention(t, company).search(question)]
+    """Tickers whose symbol, name or alias appear in the question (mention), else those of
+    the brands in it: "AWS revenue in 2024" is about Amazon."""
+    named = [t for t, company in companies.items() if mention(t, company).search(question)]
+    if named:
+        return named
+    words = set(re.findall(r"[a-z]+", question.lower()))
+    return [t for t, brands in BRANDS.items() if t in companies and words.intersection(brands)]
 
 
 def detect_year(question: str) -> int | None:

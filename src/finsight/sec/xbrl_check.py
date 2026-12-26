@@ -246,9 +246,10 @@ def cross_check(answer: str, facts: dict[str, Any]) -> CrossCheck:
 
 def money(value: float) -> str:
     """$34,616 million, as the answers write it."""
-    if value >= 1e6:
-        return f"${value / 1e6:,.0f} million"
-    return f"${value:,.0f}"
+    sign = "-" if value < 0 else ""
+    if abs(value) >= 1e6:
+        return f"{sign}${abs(value) / 1e6:,.0f} million"
+    return f"{sign}${abs(value):,.0f}"
 
 
 def explain(result: CrossCheck, company: str) -> str:

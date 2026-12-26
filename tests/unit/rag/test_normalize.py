@@ -43,6 +43,8 @@ def test_misspelt_terms_are_corrected(question: str, expected: str) -> None:
         "What are the main risk factors for Boeing?",
         "Describe Apple's business model",
         "What does Costco sell?",
+        "How did iPhone sales grow at Apple in 2025?",
+        "How much did Apple earn with its largest product?",
         "Who audits Apple and what was their opinion?",
         "What was Marinus Pharmaceuticals' revenue?",  # a company name, not "margin"
         "This explains and describes what Apple compared",

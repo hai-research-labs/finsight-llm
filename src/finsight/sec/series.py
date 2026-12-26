@@ -98,7 +98,7 @@ def annual_values(facts: dict[str, Any], metric: Metric, years: Iterable[int]) -
 
 
 def money(value: float) -> str:
-    return f"${value / 1e6:,.0f} million"
+    return f"{'-' if value < 0 else ''}${abs(value) / 1e6:,.0f} million"
 
 
 def _years_text(points: Sequence[SeriesPoint]) -> str:
@@ -125,11 +125,15 @@ def _point_text(point: SeriesPoint, unit: str) -> str:
     return money(point.value_usd)
 
 
+def _first_upper(name: str) -> str:
+    """A name at the start of a sentence; "iPhone" keeps its own capitals."""
+    return name if name[1:2].isupper() else name[0].upper() + name[1:]
+
+
 def series_text(info: SeriesInfo) -> str:
     """Plain-text answer (MCP clients, logs); the chat page shows a table."""
-    metric = info.metric[0].upper() + info.metric[1:]
     lines = [
-        f"{metric} of {info.company}, fiscal {_years_text(info.points)}, "
+        f"{_first_upper(info.metric)} of {info.company}, fiscal {_years_text(info.points)}, "
         "as first reported in each year's 10-K (SEC XBRL data):"
     ]
     for p in info.points:
