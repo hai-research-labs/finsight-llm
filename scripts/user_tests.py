@@ -135,6 +135,10 @@ CASES: tuple[Case, ...] = (
     Case("follow-up", "ok boeing 2021", "filed", "62,286", previous="Boeing 2022 revenue"),
     Case("follow-up", "and Nike?", "filed", "46,710", previous="Boeing revenue in 2022"),
     Case("follow-up", "net income?", "filed", "4,935", previous="Boeing revenue in 2022"),
+    Case("follow-up", "2021 income?", "filed", "4,202", previous="Boeing 2020 and 2022 net income"),
+    Case("follow-up", "what was it in 2021?", "filed", "62,286", previous="Boeing revenue in 2022"),
+    Case("follow-up", "the year before?", "filed", "62,286", previous="Boeing revenue in 2022"),
+    Case("follow-up", "2022 margin?", "choice", "Boeing", previous="Boeing revenue in 2022"),
     Case("follow-up", "Oracle revenue 2021", "refused", previous="Boeing revenue in 2022"),
     # --- Pasted text.
     Case("pasted", "What was total net sales in 2026?", "shown", "478,834", context=PASTED),

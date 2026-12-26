@@ -173,6 +173,7 @@ def test_ask_returns_contract(client: TestClient) -> None:
         "trace",
         "series",
         "interpreted",
+        "carried",
         "suggestions",
     }
     assert body["refused"] is False

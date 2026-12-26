@@ -3,19 +3,22 @@
     Adobe net sales 2026   ->  ok adobe 2025     =  Adobe net sales in fiscal 2025
     Adobe net sales 2025   ->  and Microsoft?    =  Microsoft Corp net sales in fiscal 2025
     Adobe net sales 2025   ->  net income?       =  net income for Adobe Inc. in fiscal 2025?
+    Adobe net income 2025  ->  2020 income?      =  net income for Adobe Inc. in fiscal 2020?
 
 Only the company, the item and the years are carried over, by rules and without the model,
 and the page shows the completed question. A question is left as it is when it is complete,
 or when it holds a word the rules do not know: that may be the name of another company.
+`carried` says which question the next follow-up is completed from.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
+from finsight.rag.normalize import FINANCE_TERMS, ORDINARY_WORDS
 from finsight.rag.retriever import detect_tickers, mention
-from finsight.sec.asked import WITHOUT_MEANING, asked_item, asks_nothing
+from finsight.sec.asked import WITHOUT_MEANING, asked_item, asks_nothing, words_left
 from finsight.sec.formulas import read
 from finsight.sec.years import listed, several_years, years_in
 
@@ -42,6 +45,45 @@ _OTHER_PERIOD = re.compile(
 # Words without meaning that are stock tickers when written in capitals: NOW, SO, ALL, IT, ON.
 _CAPITALS = re.compile(r"\b[A-Z]+\b")
 _NOT_TICKERS = {"FY", "I", "OK", "USD"}
+# "same for 2020", "what was it in 2020?", "no, i meant 2020" ask for the same item again.
+_AGAIN = re.compile(
+    r"\b(?:(?:the )?same(?: thing)?|(?:i |we )?(?:meant?|want)|(?:show|give|tell) (?:me|us)"
+    r"|what(?:'s| is| was| were) (?:it|that|this)|how much(?: (?:is|was) (?:it|that|this))?"
+    r"|no|sorry|pls|plz|please|again|instead)\b",
+    re.IGNORECASE,
+)
+# "the year before" is a year only when the question before is about one year.
+_NEXT_TO = re.compile(
+    r"\b(?:the |a )?(?:(?P<before>(?:year (?:before|earlier|prior)|(?:previous|prior|preceding)"
+    r" year))|(?:year (?:after|later)|(?:next|following) year))(?: (?:that|it))?(?=\W*$)",
+    re.IGNORECASE,
+)
+# A short name for an item -> its full name, by the item of the question before ("" for any
+# other). "margin" alone stays open, and the page then asks which margin is meant.
+_PROFIT = {"gross": "gross profit", "operating": "operating income", "": "net income"}
+_SHORT = {
+    **dict.fromkeys(("income", "profit", "profits", "earnings"), _PROFIT),
+    "margin": {"gross": "gross margin", "operating": "operating margin", "net": "net margin"},
+    "growth": {"net": "net income growth", "operating": "operating income growth"}
+    | {"gross": "gross profit growth", "": "revenue growth"},
+    "cash flow": {"free": "free cash flow", "": "operating cash flow"},
+}
+# Not in FINANCE_TERMS, where they are too short for the spelling rule.
+_ABBREVIATED = {"eps", "tax", "sg&a", "r&d", "fcf", "capex", "cogs"}
+# Finance terms that name no item by themselves, words that may stand beside an item, and
+# ordinary words that also begin or end the name of a company ("Growth Capital").
+_NO_ITEM_TEXT = "gross operating current total fiscal annual percent percentage basic statement"
+_ITEMS = (FINANCE_TERMS - set(_NO_ITEM_TEXT.split())) | _ABBREVIATED
+_IN_NAMES = {"capital", "liquidity", "key"}
+_BESIDE_ITEMS = (FINANCE_TERMS - _IN_NAMES) | (
+    _ABBREVIATED | {"main", "major", "biggest", "largest", "per"}
+)
+# Words that a remark on the last answer may use, besides the ordinary ones.
+_REMARK_TEXT = """
+    why how fall fell drop dropped rise rose grow grew happen happened should buy sell think
+    good bad ok okay sure right wrong correct no yes sorry pls great cool nice or not so
+"""
+_REMARK = (ORDINARY_WORDS - _IN_NAMES) | WITHOUT_MEANING | _ABBREVIATED | set(_REMARK_TEXT.split())
 _OWN = re.compile(r"\b(?:its|their|the company's)\b", re.IGNORECASE)
 
 
@@ -52,17 +94,18 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     before, named = detect_tickers(previous, known), detect_tickers(question, known)
     if len(before) != 1 or len(named) > 1 or _MONTH.search(previous) or _MONTH.search(question):
         return None
+    old_years = years_in(previous)
+    if len(old_years) == 1 and not years_in(question):
+        (old,) = old_years
+        question = _NEXT_TO.sub(lambda m: str(old - 1 if m["before"] else old + 1), question)
     period, old_period = _period(question), _period(previous)
     if period is None or old_period is None:
         return None  # not clear which years are meant
     ticker = named[0] if named else before[0]
-    if any(
-        w.lower() in WITHOUT_MEANING or _LEAD.match(w)
-        for w in set(_CAPITALS.findall(question)) - {*named, *_NOT_TICKERS}
-    ):
+    if _may_name_ticker(question, named):
         return None  # "NOW net income" is about ServiceNow
     same = ticker == before[0]
-    if asks_nothing(question, ticker, known):
+    if asks_nothing(_AGAIN.sub(" ", question), ticker, known):
         if not period and same:
             return None  # "ok", or the company's name alone
         if _OTHER_PERIOD.search(previous):
@@ -77,10 +120,9 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
         return None  # complete
     # Only a question that is understood completely says for certain which company and years
     # were meant: "Adobe revenue in Q3 2025" and "Target and Adobe revenue 2025" are not.
+    old_item = asked_item(_PERIOD.sub("", previous), before[0], known)
     if not (
-        asked_item(_PERIOD.sub("", previous), before[0], known)
-        or read(previous, before[0], known)
-        or asks_nothing(previous, before[0], known)
+        old_item or read(previous, before[0], known) or asks_nothing(previous, before[0], known)
     ):
         return None
     lead = _LEAD.match(question)
@@ -96,9 +138,35 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     elif named:
         return None  # another company and no year: a question of its own
     body = _PERIOD.sub("", body)
+    left = words_left(body, ticker, known)
+    names = _SHORT.get(" ".join(left), {})
+    kind = old_item.label.lower().split()[0] if old_item else ""
+    full = names.get(kind) or names.get("")
+    if full:
+        body = re.sub(rf"\b{' '.join(left)}\b", full, body, count=1, flags=re.IGNORECASE)
     done = _join(body, period, "?" if question.rstrip().endswith("?") else "")
-    # Certain only when nothing but a known item is left of it.
-    return done if asked_item(body, ticker, known) or read(done, ticker, known) else None
+    # Certain when nothing but a known item is left of it ("margin": the page asks which one).
+    if asked_item(body, ticker, known) or read(done, ticker, known) or left == ["margin"]:
+        return done
+    # With words that cannot be the name of a company, the report is asked: "debt 2020".
+    plain = not named and set(left) <= _BESIDE_ITEMS and not _ITEMS.isdisjoint(left)
+    return done if plain and not _OTHER_PERIOD.search(question) else None
+
+
+def carried(question: str, previous: str | None, companies: Mapping[str, str]) -> str:
+    """The question that the next follow-up is completed from: this one, or still the one
+    before it when this one is a remark that names no company ("why did it fall?"). A word
+    that may be the name of another company ("Tesla revenue 2025") ends what was before."""
+    if not previous or detect_tickers(question, dict(companies)) or _may_name_ticker(question):
+        return question
+    words = words_left(question, "", companies)
+    return previous if set(words) <= _REMARK else question
+
+
+def _may_name_ticker(question: str, named: Collection[str] = ()) -> bool:
+    """True for a word such as NOW or ALL in capitals that is not a company named here."""
+    capitals = set(_CAPITALS.findall(question)) - {*named, *_NOT_TICKERS}
+    return any(w.lower() in WITHOUT_MEANING or _LEAD.match(w) for w in capitals)
 
 
 def _period(text: str) -> str | None:
