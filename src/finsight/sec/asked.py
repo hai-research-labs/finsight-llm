@@ -161,6 +161,11 @@ def _item(words: list[str]) -> str | None:
     return next((key for names, key in _NAMES if re.fullmatch(names, left)), None)
 
 
+def words_left(question: str, ticker: str, companies: Mapping[str, str]) -> list[str]:
+    """The words that say what is asked: without the company, years and filler words."""
+    return _left(_TELL_US.sub(" ", without_names(question, [ticker], dict(companies))))
+
+
 def asks_nothing(question: str, ticker: str, companies: Mapping[str, str]) -> bool:
     """True when the question names the company, perhaps years, and nothing it wants to know."""
     # without_names keeps the name when nothing else is left, hence the added word.

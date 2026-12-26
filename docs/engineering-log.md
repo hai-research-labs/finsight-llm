@@ -9,6 +9,21 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · Short follow-ups lost the company
+
+**Found by.** The owner: after "adobe 2017 and 2025 net income", the question "2020 income?" got "Company not found".
+**Cause.** Two faults. (1) The rules knew "net income" but not "income" alone, and a word they do not know may be the name of a company, so nothing was added.
+The same happened to "margin", "growth", "what was it in 2020?", "same for 2020" and "the year before". (2) The page then kept "2020 income?" as the question
+to continue from, so even "2020 net income?" failed after it.
+**Change.** `rag/followup.py` reads a short name by the item before it: "income" is operating income after operating income, and net income otherwise. "Margin" after
+revenue stays open, and the page asks which one. Items outside the SEC data ("debt 2020", "main risks") are completed too when every word is a finance
+term, so that none can be a company. The server now returns the question to continue from (`carried`): a remark such as "why did it fall?" no longer ends the chat's
+subject, but "Tesla revenue 2025" does, so "2024?" after it cannot turn into Adobe. "New chat" stood in the heading, out of view while reading; it is now above the question box.
+**Review.** About 1,000 questions with 60 company names, many made of ordinary words, were tried after a question about Adobe. "Growth Capital revenue" and
+"Liquidity Services revenue" became questions about Adobe; such words now stop the completion, and also end what was before.
+**Limits.** "Why did it fall?" itself is still not answered (A4), nor are "compare with 2020" and "last 5 years".
+**Tests.** `test_followup.py`, `scripts/user_tests.py`.
+
 ## 2026-12-25 · Test questions beyond the standard items
 
 **Why.** The 530 number questions ask for items of the whole company, which the app checks against SEC data. Segments, products, regions and the

@@ -38,6 +38,7 @@
   .examples { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
   .examples[hidden] { display:none; }
   .chip { font:inherit; font-size:12.5px; padding:5px 11px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+  #newchat { margin-bottom:10px; }
   .chip:hover { border-color:var(--accent); color:var(--accent); }
   .row { display:flex; gap:8px; }
   textarea, input { width:100%; font:inherit; color:var(--fg); background:var(--bg); padding:9px 11px; border:1px solid var(--line); border-radius:9px; }
@@ -176,7 +177,6 @@
     <div class="panel chat">
       <div class="panel-head">
         <h2>Your questions</h2>
-        <button type="button" class="linkbtn" id="newchat" hidden>New chat</button>
       </div>
       <div id="log" aria-live="polite">
         <div class="empty" id="empty"><b>Try an example below</b>or type your own question. A follow-up such as &ldquo;and in 2024?&rdquo; works too. The company list shows which companies you can ask about.</div>
@@ -188,6 +188,7 @@
           <button type="button" class="chip">Walmart's net income from 2018 to 2026</button>
           <button type="button" class="chip">What was Costco's revenue growth from 2020 to 2021?</button>
         </div>
+        <button type="button" class="chip" id="newchat" title="Clear this chat and start again" hidden>New chat</button>
         <div class="row">
           <input id="question" maxlength="1000" placeholder="e.g. What was Walmart's net income in fiscal 2026?" required autocomplete="off" aria-label="Your question">
           <button id="send" class="send" type="submit">Ask</button>
@@ -833,7 +834,7 @@
           } else if (msg.result) {
             progress.close();
             chat.pending = null;
-            chat.previous = context ? null : msg.result.interpreted || question;
+            chat.previous = msg.result.carried || null;
             showAnswer(msg.result, question, !!context);
             finished = true;
           } else if (msg.error) {

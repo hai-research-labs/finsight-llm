@@ -199,9 +199,14 @@ class AnswerService:
 
     def answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question (see _answer), after correcting its spelling and completing it."""
+        from finsight.rag.followup import carried  # rag imports this module
+
+        companies = getattr(getattr(self.retriever, "index", None), "companies", None) or {}
+        previous = req.previous
         req, interpreted = self._normalized(req)
+        keep = None if req.context else carried(req.question, previous, companies)
         result = self._answer(req, on_step)
-        return result.model_copy(update={"interpreted": interpreted}) if interpreted else result
+        return result.model_copy(update={"interpreted": interpreted, "carried": keep})
 
     def _answer(self, req: AskRequest, on_step: StepCallback | None = None) -> AskResponse:
         """Answer one question. `on_step(key, text)` reports each stage as it

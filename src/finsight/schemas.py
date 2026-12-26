@@ -139,5 +139,8 @@ class AskResponse(BaseModel):
     # The question as searched, when spelling was corrected ("Marin" -> "margin") or a
     # follow-up was completed ("and in 2024?").
     interpreted: str | None = None
+    # What to send as `previous` with the next question. Not always this question: after
+    # "why did it fall?" a follow-up is still about the company and item before it.
+    carried: str | None = None
     # Versions of an ambiguous question, or of one with a misspelt company, to choose from.
     suggestions: list[str] = []

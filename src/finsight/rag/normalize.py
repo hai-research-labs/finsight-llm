@@ -53,6 +53,7 @@ _KEEP_WORDS = """
     plan plans primary key name named used uses using also only both other same
 """
 _KEEP: frozenset[str] = frozenset(_KEEP_WORDS.split())
+ORDINARY_WORDS: frozenset[str] = FINANCE_TERMS | _KEEP
 
 _WORD = re.compile(r"[A-Za-z]{4,}")
 # "net" is too short for the spelling rule, so it is corrected only before these words.
