@@ -1,0 +1,21 @@
+{
+  "sha256": "0977016a1dc7892c80eed2b366d2db6f393aef25f18fded8ef58eaac912619f0",
+  "sealed": "2026-12-26",
+  "questions": 508,
+  "companies": 58,
+  "by_kind": {
+    "ambiguous": 20,
+    "discussion": 94,
+    "part": 394
+  },
+  "rules": {
+    "chosen_from_largest": 1500,
+    "filed_from": "2026-04-01",
+    "first_10k_before": "2022",
+    "per_company": {
+      "part": 7,
+      "ambiguous": 2,
+      "discussion": 4
+    }
+  }
+}

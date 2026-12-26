@@ -9,6 +9,29 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-25 · Test questions beyond the standard items
+
+**Why.** The 530 number questions ask for items of the whole company, which the app checks against SEC data. Segments, products, regions and the
+management discussion are not in that data, so neither the faults there nor a gain could be measured. This set comes first in A1 ([data.md](data.md#test-sets-for-a1)).
+**One name, two figures.** Sherwin-Williams reports $3,166.4 million for its Consumer Brands Group and also $8,554.6 million, which includes sales
+to its other segments. A question for "the revenue" of that segment has two right answers. Such questions are kept as their own kind and not scored as if one were wrong.
+**Label from another table.** The report's words for a tag can come from a note on another subject: Danaher's tag for the United States is called
+"U.S. Pension Benefits". Countries now keep their own name, and labels about pensions, costs or remainders are not used.
+**Share read as an amount.** The first version of the table reader counted along the row. In "2025 | % of sales | 2024" it took the share of 2025 for the amount
+of 2024. A second reading by position found this in 175 of 3,509 figures. The reader now takes the figure below the year's heading, and nothing if there are two.
+**Tons read as dollars.** Nucor's "Rebar fabrication sales" are tons in the discussion, while the notes give revenue for the same words. Rows whose words the statements and notes also use are left out.
+**Right figure, unclear question.** A review of all 196 discussion questions found every figure right and 28 questions unclear, because a row lost what its table is about.
+Norfolk Southern's "diluted earnings per share" is $11.85 adjusted and $11.57 as reported. The questions now name the table's scope and basis. The first version of this rule
+called Paychex's operating margin of 38.6% adjusted, although the adjusted one stands below it (43.2%); a table that marks its adjusted rows itself no longer gets the word.
+The second reading of the 28 left one unclear: Stryker lists "Product line exits" under two charges ($37 and $55 million). The question now names the charge from the
+sentence above the table, and a row that two tables share is left out if nothing tells them apart.
+**Tests.** `test_breakdown.py`, `test_leakage.py`, `test_build_breakdown.py`, `test_inline.py`.
+
+## 2026-12-25 · A push that seemed to be stuck
+
+**Found by.** The owner: `git push` showed nothing for minutes. This time git was waiting for the sign-in to GitHub, but the test run before each push is just as silent.
+**Change.** The hook now says that all tests are running. A test that hangs for two minutes ends the push with an error instead of blocking it.
+
 ## 2026-12-25 · A year without its own report was looked up in older ones
 
 **Found by.** The user tests on staging: "and Nike?" after "Boeing revenue in 2022" got no answer.
