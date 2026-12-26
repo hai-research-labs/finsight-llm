@@ -9,6 +9,16 @@ Paths in an entry are those of its date. On 2026-12-24 the modules moved into `s
 `build_sft_v2.py`, `build_sft_v3.py` and `build_sft_sw.py` are `build_sft_corpus.py`, `build_sft_distilled.py` and
 `build_sft_show_work.py`, and `training/configs/` keeps one file per model. Earlier versions are in the git history.
 
+## 2026-12-26 · "From 2020?" after a growth question gave the growth of 2020
+
+**Found by.** The audit of PR 129.
+**Symptom.** After "Adobe revenue growth in 2025", the follow-up "from 2020?" showed 15.2%, the growth from 2019 to 2020, marked as SEC verified. The visitor asked for 2020 to 2025.
+**Cause.** A year after "from" was taken as the first year of a change only when the follow-up itself had the word "growth".
+**Change.** `rag/followup.py` also looks at the question before: after growth, or after figures of several years, "from 2020?" moves the first year and keeps the last one.
+"Growth from 2024 to 2025" counts as a question about 2025, so "the year before" works after it. "How much did Adobe revenue grow from 2020 to 2024?" and "average revenue growth" now get the three choices too;
+before, they went to the model and were withheld after about 30 seconds.
+**Tests.** `test_followup.py`, `test_formulas.py`, and two questions in `scripts/user_tests.py`.
+
 ## 2026-12-26 · Segment, product and region figures come from the report's tags
 
 **Why.** The app answered 93 of 285 questions about a segment, product or region (33%). In 109 of them the search had not found the figure, and in 76 the model had it but did not

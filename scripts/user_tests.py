@@ -116,7 +116,15 @@ CASES: tuple[Case, ...] = (
         "28.3%",
     ),
     Case("ratio", "Nike revenue growth in each year from 2021 to 2022", "verified", "4.9%"),
-    Case("trap", "Compare Boeing and Nike revenue in 2022", "choice", "Nike"),
+    Case("ratio", "How much did Nike revenue grow from 2018 to 2022?", "choice", "CAGR"),
+    Case(
+        "follow-up",
+        "from 2020?",
+        "choice",
+        "from 2020 to 2022",
+        previous="Nike revenue growth in 2022",
+    ),
+    Case("trap", "Compare Boeing and Nike revenue in 2022", "choice", "NIKE"),
     Case("trap", "How does Boeing describe the competition with Lockheed?", "safe"),
     Case(
         "ratio",

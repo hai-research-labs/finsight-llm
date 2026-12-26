@@ -37,6 +37,29 @@ SALES = "Adobe 2025 net sales"
             "2022?",
             "Costco revenue growth in fiscal 2022",
         ),
+        # Another first year for a change, or for a row of years.
+        (
+            "Adobe revenue growth in 2025",
+            "from 2020?",
+            "Adobe revenue growth from 2020 to 2025",
+        ),
+        (
+            "Adobe revenue growth from 2024 to 2025",
+            "net income growth from the previous year",
+            "net income growth for Adobe Inc. from 2024 to 2025",
+        ),
+        (
+            "Adobe revenue growth from 2024 to 2025",
+            "and the year before?",
+            "Adobe revenue growth in fiscal 2024",
+        ),
+        ("Adobe revenue from 2020 to 2025", "from 2018?", "Adobe revenue from 2018 to 2025"),
+        ("Adobe revenue in 2025", "from 2020?", "Adobe revenue in fiscal 2020"),
+        (
+            "Adobe revenue in 2025",
+            "did it grow from the previous year?",
+            "revenue growth for Adobe Inc. from 2024 to 2025?",
+        ),
         # Another company.
         (SALES, "and Microsoft?", "Microsoft Corp net sales in fiscal 2025"),
         (

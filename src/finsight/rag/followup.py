@@ -65,6 +65,10 @@ _BASIS = re.compile(
     re.IGNORECASE,
 )
 _GROWTH = re.compile(r"\bgr(?:ow|ew|own|owth)\b", re.IGNORECASE)
+_CHANGE = re.compile(r"\b(?:gr(?:ow|ew|own|owth)|cagr|change)\b", re.IGNORECASE)
+_DID_IT_GROW = re.compile(
+    r"\b(?:how (?:much|fast) )?(?:did|has) (?:it|they|that) gr(?:ow|own)\b", re.I
+)
 # A short name for an item -> its full name, by the item of the question before ("" for any
 # other). "margin" alone stays open, and the page then asks which margin is meant.
 _PROFIT = {"gross": "gross profit", "operating": "operating income", "": "net income"}
@@ -102,15 +106,26 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     before, named = detect_tickers(previous, known), detect_tickers(question, known)
     if len(before) != 1 or len(named) > 1 or _MONTH.search(previous) or _MONTH.search(question):
         return None
+    ticker = named[0] if named else before[0]
     old_years = years_in(previous)
-    if len(old_years) == 1 and not years_in(question):
-        (old,) = old_years
+    changed = _CHANGE.search(previous) is not None
+    # "Growth from 2024 to 2025" is the growth of 2025.
+    one_year = len(old_years) == 1 or (
+        changed and len(old_years) == 2 and max(old_years) - min(old_years) == 1
+    )
+    question = _DID_IT_GROW.sub("growth", question)
+    if one_year and not years_in(question):
+        old = max(old_years)
         question = _NEXT_TO.sub(lambda m: str(old - 1 if m["before"] else old + 1), question)
     basis = _BASIS.search(question)
     if basis and len(years_in(question)) == 1:
         start, end = int(basis["year"]), max(old_years, default=0)
-        if _GROWTH.search(question):
-            if len(old_years) != 1 or start >= end:
+        # After growth in 2025, or figures up to 2025, "from 2020?" gives another first year.
+        moved = (changed or len(old_years) > 1) and asks_nothing(
+            _AGAIN.sub(" ", _BASIS.sub(" ", question)), ticker, known
+        )
+        if moved or _GROWTH.search(question):
+            if start >= end or not (moved or one_year):
                 return None
             question = f"{question[: basis.start()]}from {start} to {end}{question[basis.end() :]}"
         elif basis["word"].lower() != "from":
@@ -118,7 +133,6 @@ def complete(question: str, previous: str, companies: Mapping[str, str]) -> str 
     period, old_period = period_of(question), period_of(previous)
     if period is None or old_period is None:
         return None  # not clear which years are meant
-    ticker = named[0] if named else before[0]
     if _may_name_ticker(question, named):
         return None  # "NOW net income" is about ServiceNow
     same = ticker == before[0]
